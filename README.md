@@ -1,5 +1,7 @@
 # Skies of Arcadia Legends: Recompiled
 
+<a href="https://recomplauncher.com/game/skiesofarcadialegends-recomp"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
+
 A native port of **Skies of Arcadia Legends** (GameCube) to **Windows, Linux, macOS and Android**, made by
 static recompilation: the game's PowerPC code is translated ahead of time into native code. It adds
 widescreen, 60 fps, camera control, save states and quality-of-life options.
