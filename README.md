@@ -337,6 +337,9 @@ Your imported game, saves and settings are kept in:
 | **macOS** | `~/Library/Application Support/Skies of Arcadia Legends` |
 | **Android** | The app's own storage. Uninstalling deletes it: back up first (**Settings → Saves → Back up saves**), or move it out. |
 
+Started from [RecompLauncher](https://recomplauncher.com), they're kept in the `recompdata` folder inside the
+game's folder there instead, which RecompLauncher moves, backs up and removes with the game.
+
 To keep them somewhere else, open **Settings → Disc → Data folder → Change...** and pick a folder or
 drive: everything moves there (into a folder named *Skies of Arcadia Legends*) and the launcher starts
 again on it. **Move Back to the Default** returns it. Picking a folder that already holds this port's
