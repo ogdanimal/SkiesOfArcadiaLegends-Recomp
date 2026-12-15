@@ -1,0 +1,113 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "name": "Skies of Arcadia Legends: Recompiled",
+  "repo": "ogdanimal/SkiesOfArcadiaLegends-Recomp",
+  "inputs": [
+    {
+      "id": "game",
+      "label": "Your Skies of Arcadia Legends disc (GameCube)",
+      "help": "The USA, European or Japanese release (GEAE8P, GEAP8P or GEAJ8P), as .rvz, .iso, .gcm, .gcz, .wia or .ciso. It's imported and patched for this port once; the disc image itself isn't changed.",
+      "formats": [{ "type": "file", "extensions": ["rvz", "iso", "gcm", "gcz", "wia", "ciso"] }],
+      "check": { "ids": ["GEAE8P", "GEAP8P", "GEAJ8P"] },
+      "dumps": [
+        { "name": "USA", "size": 1459978240, "crc32": "23e347b6" },
+        { "name": "Europe", "size": 1459978240, "crc32": "a8e18c76" },
+        { "name": "Japan", "size": 1459978240, "crc32": "3da0e910" }
+      ]
+    }
+  ],
+  "start": {
+    "program": [
+      "Skies of Arcadia Legends.exe",
+      "Skies of Arcadia Legends.app",
+      "SkiesOfArcadiaLegends-x86_64.AppImage",
+      "SkiesOfArcadiaLegends"
+    ],
+    "args": ["--play"]
+  },
+  "prepare": {
+    "program": [
+      "Skies of Arcadia Legends.exe",
+      "Skies of Arcadia Legends.app",
+      "SkiesOfArcadiaLegends-x86_64.AppImage",
+      "SkiesOfArcadiaLegends"
+    ],
+    "args": ["--prepare", "--game={input:game}"],
+    "label": "Importing your disc and patching it for this port",
+    "done": ["{data}/default-game.txt"],
+    "keeps_copy": true
+  },
+  "saves": ["{data}/GC", "{data}/StateSaves", "{data}/Config", "{data}/config.ini"],
+  "config": [
+    {
+      "id": "main",
+      "format": "ini",
+      "file": [{ "path": "{data}/Config/Dolphin.ini" }]
+    }
+  ],
+  "settings": [
+    {
+      "id": "frame_rate",
+      "label": "Frame rate",
+      "help": "60 fps adds in-between frames for smoother motion. Display refresh adds one for every refresh of the screen (120 Hz and up). 30 fps is the original.",
+      "choices": [
+        { "label": "30 fps (original)", "set": { "Skies/FrameMode": "0" } },
+        { "label": "60 fps", "set": { "Skies/FrameMode": "1" } },
+        { "label": "Display refresh", "set": { "Skies/FrameMode": "2" } }
+      ],
+      "defaults": { "Skies/FrameMode": "0" }
+    },
+    {
+      "id": "battle_speed",
+      "label": "Battle speed",
+      "group": "Gameplay",
+      "help": "How fast battles play while Z is held.",
+      "choices": [
+        { "label": "Normal", "set": { "Skies/BattleSpeed": "1" } },
+        { "label": "2x", "set": { "Skies/BattleSpeed": "2" } },
+        { "label": "3x", "set": { "Skies/BattleSpeed": "3" } },
+        { "label": "4x", "set": { "Skies/BattleSpeed": "4" } }
+      ],
+      "defaults": { "Skies/BattleSpeed": "1" }
+    },
+    {
+      "id": "encounters",
+      "label": "Random battles",
+      "group": "Gameplay",
+      "help": "How often random battles happen.",
+      "choices": [
+        { "label": "Off", "set": { "Skies/Encounters": "0" } },
+        { "label": "1/4", "set": { "Skies/Encounters": "25" } },
+        { "label": "1/2", "set": { "Skies/Encounters": "50" } },
+        { "label": "Normal", "set": { "Skies/Encounters": "100" } },
+        { "label": "2x", "set": { "Skies/Encounters": "200" } },
+        { "label": "4x", "set": { "Skies/Encounters": "400" } }
+      ],
+      "defaults": { "Skies/Encounters": "100" }
+    },
+    {
+      "id": "hold_b",
+      "label": "Hold B",
+      "group": "Gameplay",
+      "help": "No random battles while B is held.",
+      "choices": [
+        { "label": "Off", "set": { "Skies/HoldB": "0" } },
+        { "label": "No battles while held", "set": { "Skies/HoldB": "1" } }
+      ],
+      "defaults": { "Skies/HoldB": "0" }
+    }
+  ],
+  "folders": {
+    "game": [{ "path": "{data}/games" }],
+    "logs": [{ "path": "{data}/Logs" }]
+  },
+  "actions": [
+    { "id": "logs", "label": "Open Logs Folder", "open": "logs" }
+  ],
+  "system": {
+    "windows": { "version": "10.0.15063" },
+    "linux": { "glibc": "2.35" },
+    "macos": { "version": "13" }
+  }
+}

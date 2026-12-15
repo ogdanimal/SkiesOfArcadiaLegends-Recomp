@@ -806,6 +806,16 @@ bool VideoInit(bool headless)
     std::error_code ec;
     std::filesystem::create_directories(s_aurora_user, ec);
   }
+  // Started by RecompLauncher: the shader caches in its folder for the game too, under cache/
+  // (left out of its save backups), not the system's per-user app folder
+  static std::string s_aurora_cache;
+  if (const char* launcher = std::getenv("RECOMPLAUNCHER_DATA");
+      launcher && *launcher && !SettingsUserDir().empty())
+  {
+    s_aurora_cache = (std::filesystem::path(SettingsUserDir()) / "cache" / "Aurora").string();
+    std::error_code ec;
+    std::filesystem::create_directories(s_aurora_cache, ec);
+  }
   const char* w = std::getenv("SKIES_WIDTH");
   const char* h = std::getenv("SKIES_HEIGHT");
   // The DOL is in memory by now, so the window can open at the picture's shape (960 lines high).
@@ -828,7 +838,7 @@ bool VideoInit(bool headless)
       .native_window_height = 0,
       .native_window_scale = 0.f,
       .user_path = s_aurora_user.empty() ? nullptr : s_aurora_user.c_str(),
-      .cache_path = nullptr,
+      .cache_path = s_aurora_cache.empty() ? nullptr : s_aurora_cache.c_str(),
       .log_sink = [](const char* line) { Log("%s", line); },  // through the host's log (paths redacted)
   };
   char arg0[] = "skies-standalone";

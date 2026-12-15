@@ -131,6 +131,8 @@ copy /y release\skies-widescreen.dolpatch %P%\patches\ >nul || exit /b 1
 if defined MODULE_EU copy /y release\skies-widescreen-eu.dolpatch %P%\patches\ >nul || exit /b 1
 if defined MODULE_JP copy /y release\skies-widescreen-jp.dolpatch %P%\patches\ >nul || exit /b 1
 for %%F in (README.md CREDITS.md THIRD-PARTY.md) do copy /y release\%%F %P%\ >nul || exit /b 1
+rem RecompLauncher's file (its setup step and Play), at the top of the zip beside the exes
+copy /y recomplauncher.json %P%\ >nul || exit /b 1
 copy /y COPYING %P%\COPYING.txt >nul || exit /b 1
 copy /y lib\ModernGekko\vendor\dolphin\Externals\licenses.md %P%\THIRD-PARTY-DOLPHIN.md >nul || exit /b 1
 xcopy /e /i /q /y lib\ModernGekko\vendor\dolphin\LICENSES %P%\licenses >nul || exit /b 1

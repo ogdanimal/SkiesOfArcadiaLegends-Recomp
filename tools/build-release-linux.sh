@@ -94,6 +94,8 @@ package)
   [ -n "$MODULE_EU" ] && cp release/skies-widescreen-eu.dolpatch "$P/patches/"
   [ -n "$MODULE_JP" ] && cp release/skies-widescreen-jp.dolpatch "$P/patches/"
   cp release/README.md release/CREDITS.md release/THIRD-PARTY.md "$P/"
+  # RecompLauncher's file (its setup step and Play), at the top of the tarball
+  cp recomplauncher.json "$P/"
   cp release/skies-logo.png "$P/icon.png"
   cp COPYING "$P/COPYING.txt"
   cp lib/ModernGekko/vendor/dolphin/Externals/licenses.md "$P/THIRD-PARTY-DOLPHIN.md"
@@ -122,7 +124,9 @@ appimage)
   # (the two programs are copied in by linuxdeploy, which points them at usr/lib)
   rm -rf "$A" "$OUT"; mkdir -p "$A/usr/bin"
   cp -r "$P/." "$A/usr/bin/"
-  rm "$A/usr/bin/SkiesOfArcadiaLegends" "$A/usr/bin/skies-run"
+  rm "$A/usr/bin/SkiesOfArcadiaLegends" "$A/usr/bin/skies-run" "$A/usr/bin/recomplauncher.json"
+  # RecompLauncher reads its file from the AppImage's root (/recomplauncher.json)
+  cp recomplauncher.json "$A/"
   ICON=build/skies-of-arcadia-legends.png
   cp release/skies-logo.png "$ICON"
   cat > build/skies-of-arcadia-legends.desktop <<'EOF'

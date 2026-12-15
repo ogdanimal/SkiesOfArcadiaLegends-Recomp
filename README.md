@@ -1,5 +1,7 @@
 # Skies of Arcadia Legends: Recompiled
 
+<a href="https://recomplauncher.com/game/skiesofarcadialegends-recomp"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
+
 A native port of **Skies of Arcadia Legends** (GameCube) to **Windows, Linux, macOS and Android**, made by
 static recompilation: the game's PowerPC code is translated ahead of time into native code. It adds
 widescreen, 60 fps, camera control, save states and quality-of-life options.
@@ -336,6 +338,9 @@ Your imported game, saves and settings are kept in:
 | **Linux** | `~/.local/share/Skies of Arcadia Legends` |
 | **macOS** | `~/Library/Application Support/Skies of Arcadia Legends` |
 | **Android** | The app's own storage. Uninstalling deletes it: back up first (**Settings → Saves → Back up saves**), or move it out. |
+
+Started from [RecompLauncher](https://recomplauncher.com), they're kept in the `recompdata` folder inside the
+game's folder there instead, which RecompLauncher moves, backs up and removes with the game.
 
 To keep them somewhere else, open **Settings → Disc → Data folder → Change...** and pick a folder or
 drive: everything moves there (into a folder named *Skies of Arcadia Legends*) and the launcher starts

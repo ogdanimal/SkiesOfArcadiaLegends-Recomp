@@ -131,6 +131,8 @@ EOF
   for f in "$APP"/Contents/MacOS/*; do codesign --force --sign - "$f"; done
   codesign --force --sign - "$APP"
   cp release/README.md release/CREDITS.md release/THIRD-PARTY.md "$P/"
+  # RecompLauncher's file (its setup step and Play), at the top of the zip beside the app
+  cp recomplauncher.json "$P/"
   cp COPYING "$P/COPYING.txt"
   cp lib/ModernGekko/vendor/dolphin/Externals/licenses.md "$P/THIRD-PARTY-DOLPHIN.md"
   cp -R lib/ModernGekko/vendor/dolphin/LICENSES/. "$P/licenses/"
