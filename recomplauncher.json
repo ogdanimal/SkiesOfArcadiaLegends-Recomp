@@ -6,8 +6,8 @@
   "inputs": [
     {
       "id": "game",
-      "label": "Your Skies of Arcadia Legends GameCube disc image: the USA, European or Japanese release (GEAE8P, GEAP8P or GEAJ8P), as .rvz, .iso, .gcm, .gcz, .wia or .ciso.",
-      "help": "It's imported and patched for this port once; the disc image itself isn't changed.",
+      "label": "Your Skies of Arcadia Legends disc (GameCube)",
+      "help": "The USA, European or Japanese release (GEAE8P, GEAP8P or GEAJ8P), as .rvz, .iso, .gcm, .gcz, .wia or .ciso. It's imported and patched for this port once; the disc image itself isn't changed.",
       "formats": [{ "type": "file", "extensions": ["rvz", "iso", "gcm", "gcz", "wia", "ciso"] }],
       "check": { "ids": ["GEAE8P", "GEAP8P", "GEAJ8P"] },
       "dumps": [
