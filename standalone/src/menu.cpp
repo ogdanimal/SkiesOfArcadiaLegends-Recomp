@@ -36,6 +36,7 @@
 #include <dolphin/vi.h>
 
 #include "gxruntime/aurora_backend.h"
+#include "minimap.h"
 
 extern "C" {
 void aurora_backend_set_overlay(const void* vertices, uint32_t vertex_count, const uint16_t* indices,
@@ -95,6 +96,9 @@ enum class Option
   Renderer,
   Camera,
   MouseCamera,
+  Minimap,
+  MinimapPlaces,
+  FastTravel,
   BattleSpeed,
   FieldSpeed,
   Encounters,
@@ -146,15 +150,17 @@ constexpr std::array GRAPHICS_ROWS{
                                    Option::Renderer};
 #endif
 #if defined(__ANDROID__)
-constexpr std::array GAMEPLAY_ROWS{Option::Camera,     Option::BattleSpeed, Option::FieldSpeed,
+constexpr std::array GAMEPLAY_ROWS{Option::Camera,     Option::Minimap,     Option::MinimapPlaces,
+                                   Option::FastTravel, Option::BattleSpeed, Option::FieldSpeed,
                                    Option::Encounters, Option::HoldB,       Option::Exp,
                                    Option::Gold,       Option::MagicExp,    Option::ItemDrops,
                                    Option::WorldView,  Option::Invincible,  Option::Cheats};
 #else
-constexpr std::array GAMEPLAY_ROWS{Option::Camera,     Option::MouseCamera, Option::BattleSpeed,
-                                   Option::FieldSpeed, Option::Encounters,  Option::HoldB,
-                                   Option::Exp,        Option::Gold,        Option::MagicExp,
-                                   Option::ItemDrops,  Option::WorldView,   Option::Invincible,
+constexpr std::array GAMEPLAY_ROWS{Option::Camera,        Option::MouseCamera, Option::Minimap,
+                                   Option::MinimapPlaces, Option::FastTravel,  Option::BattleSpeed,
+                                   Option::FieldSpeed,    Option::Encounters,  Option::HoldB,
+                                   Option::Exp,           Option::Gold,        Option::MagicExp,
+                                   Option::ItemDrops,     Option::WorldView,   Option::Invincible,
                                    Option::Cheats};
 #endif
 constexpr std::array LANGUAGE_ROWS{Option::Language, Option::TextFont};
@@ -288,6 +294,10 @@ constexpr Key WORLD_MAP_LIGHT{SettingFile::Main, "Skies", "WorldMapLight", 0};
 constexpr std::array WORLD_MAP_LIGHTS{0, 1, 2, 3, 4, 5, 6};
 constexpr Key BATTLE_LIGHT{SettingFile::Main, "Skies", "BattleLight", 0};
 constexpr std::array BATTLE_LIGHTS{0, 1, 2, 3};
+// The world map's minimap, its pins, and Y in the map view (minimap.cpp reads the keys)
+constexpr Key MINIMAP{SettingFile::Main, "Skies", "Minimap", 1};
+constexpr Key MINIMAP_PLACES{SettingFile::Main, "Skies", "MinimapPlaces", 1};
+constexpr Key FAST_TRAVEL{SettingFile::Main, "Skies", "FastTravel", 1};
 constexpr Key CONTROLLER_LIGHT{SettingFile::Main, "Skies", "ControllerLight", 1};  // 0 off, 1 game, 2 fixed
 constexpr std::array CONTROLLER_LIGHTS{0, 1, 2};
 constexpr Key ENCOUNTERS{SettingFile::Main, "Skies", "Encounters", 100};
@@ -399,6 +409,9 @@ struct Values
   bool show_fps = false;
   int camera = 1;
   int mouse_camera = 0;
+  int minimap = 1;
+  int minimap_places = 1;
+  int fast_travel = 1;
   int encounters = 100;
   int hold_b = 0;
   int exp = 100;
@@ -731,6 +744,9 @@ Values ReadValues()
   values.show_fps = Get(SHOW_FPS) != 0;
   values.camera = Get(CAMERA_CONTROL) != 0 ? 1 : 0;
   values.mouse_camera = Get(MOUSE_CAMERA) != 0 ? 1 : 0;
+  values.minimap = Get(MINIMAP) != 0 ? 1 : 0;
+  values.minimap_places = Get(MINIMAP_PLACES) != 0 ? 1 : 0;
+  values.fast_travel = Get(FAST_TRAVEL) != 0 ? 1 : 0;
   values.encounters = Get(ENCOUNTERS);
   values.hold_b = Get(HOLD_B) != 0 ? 1 : 0;
   values.exp = Get(EXP);
@@ -809,6 +825,9 @@ void Apply(const Values& values, const Values& before)
   set(SHOW_FPS, values.show_fps, before.show_fps);
   set(CAMERA_CONTROL, values.camera, before.camera);
   set(MOUSE_CAMERA, values.mouse_camera, before.mouse_camera);
+  set(MINIMAP, values.minimap, before.minimap);
+  set(MINIMAP_PLACES, values.minimap_places, before.minimap_places);
+  set(FAST_TRAVEL, values.fast_travel, before.fast_travel);
   set(ENCOUNTERS, values.encounters, before.encounters);
   set(HOLD_B, values.hold_b, before.hold_b);
   set(EXP, values.exp, before.exp);
@@ -1126,6 +1145,15 @@ void Change(Option option, int direction, bool wrap)
     break;
   case Option::MouseCamera:
     v.mouse_camera = v.mouse_camera ? 0 : 1;
+    break;
+  case Option::Minimap:
+    v.minimap = v.minimap ? 0 : 1;
+    break;
+  case Option::MinimapPlaces:
+    v.minimap_places = v.minimap_places ? 0 : 1;
+    break;
+  case Option::FastTravel:
+    v.fast_travel = v.fast_travel ? 0 : 1;
     break;
   case Option::DeadZone:
     v.dead_zone = Step(DEAD_ZONES, v.dead_zone, direction, wrap);
@@ -3658,6 +3686,10 @@ void MenuFilterPad(PadStatus& pad)
 #endif
     pad = FilterClosed(pad);
     logos::Press(pad.buttons);
+#ifdef SKIES_STANDALONE_AURORA
+    if (s_mode == Mode::Closed)
+      MinimapFilterPad(pad);
+#endif
     break;
   case Mode::Open:
     // Esc / Back during a capture cancel it (input.cpp), not the menu
@@ -4041,6 +4073,16 @@ void Draw(float scale)
       return {"Mouse camera", v.mouse_camera ? "On" : "Off",
               "Click the picture to turn the camera with the mouse (the wheel zooms). Esc or the menu "
               "lets the mouse go."};
+    case Option::Minimap:
+      return {"World map", v.minimap ? "Map in the corner" : "Compass only",
+              "While sailing, shows the world map in the top right corner with your ship on it."};
+    case Option::MinimapPlaces:
+      return {"Known places", OnOff(v.minimap_places != 0),
+              "Marks the places you know on the world map in the corner."};
+    case Option::FastTravel:
+      return {"Fast travel", OnOff(v.fast_travel != 0),
+              "In the world map's map view (Z, Map), point at a place you know and press Y: your ship "
+              "goes there."};
     case Option::BattleSpeed:
       return {"Battle speed", SpeedText(v.battle_speed),
               "Plays battles faster. With Speed shortcuts enabled, tap Z to switch speeds."};
@@ -4506,7 +4548,8 @@ void MenuFrame()
   if (!VideoSurfaceSize(&width, &height) || width == 0 || height == 0)
     return;
   const bool show_fps = Get(SHOW_FPS) != 0;
-  const bool anything = s_mode == Mode::Open || !s_messages.empty() || show_fps;
+  const bool minimap = MinimapUpdate() && s_mode != Mode::Open;
+  const bool anything = s_mode == Mode::Open || !s_messages.empty() || show_fps || minimap;
   if (!anything)
   {
     if (s_overlay_shown)
@@ -4530,6 +4573,8 @@ void MenuFrame()
   ImGui::NewFrame();
   // Messages and the counter sized to the picture's height, as the menu
   const float unit = std::max(1.0f, static_cast<float>(height) / 720.0f);
+  if (minimap)
+    MinimapDraw(s_ui_font ? s_ui_font : ImGui::GetFont(), show_fps);
   DrawMessages(unit);
   if (show_fps)
     DrawFps(unit);

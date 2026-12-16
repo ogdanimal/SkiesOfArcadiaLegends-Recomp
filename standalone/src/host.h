@@ -219,6 +219,8 @@ void DiscPrefetchReturn();
 // (hw_di.cpp FightAhead). A new fight drops what still waits; `first` goes before what waits.
 void DiscFightAhead(u32 arena);
 void DiscAhead(const std::vector<std::string>& names, bool first);
+// A whole file by its path under files/ ("field/sekai200.mld"), as the game would read it
+bool DiscReadFile(const std::string& path, std::vector<u8>* out);
 std::string DiscPathAt(u64 offset, u64* place = nullptr);  // the file at a disc offset, relative to the game folder (traces)
 const u8* DiscHeader();  // boot.bin (0x440 bytes)
 bool DiscFile(std::string_view name, std::vector<u8>& out);  // a whole file of the game folder, by its name alone
@@ -493,6 +495,8 @@ void HdTexturesLog();  // video.cpp, every 600 frames: how many are in use
 int TexturePackCommand(const std::string& pack, bool remove);
 // The window's surface in pixels (false: no window; either pointer may be null)
 bool VideoSurfaceSize(unsigned* width, unsigned* height);
+// Where the game's picture is in the window (the game's thread; false before the first frame)
+bool VideoPictureRect(int* left, int* top, int* width, int* height);
 
 // ---- Dreamcast (dreamcast.cpp) ---------------------------------------------------------------------
 // The Dolphin build's Dreamcast features, its modules kept as they are (standalone/src/dreamcast/):
