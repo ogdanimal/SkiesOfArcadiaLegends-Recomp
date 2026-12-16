@@ -9,6 +9,9 @@
 // shows while the compass does and the camera follows the ship, so battles, cutscenes and the world map's menus
 // hide it.
 //
+// Missing discoveries ([Skies] MinimapDiscoveries, off by default: a spoiler): a "?" where each discovery the
+// player hasn't made yet is (discoveries.cpp).
+//
 // Fast travel: in the map view (Z, Map), Y on a known place moves the ship to just short of it.
 //
 // The addresses were read in the European game. The USA and Japanese ones are derived from where the variables
@@ -30,6 +33,7 @@
 
 #include <imgui.h>
 
+#include "discoveries.h"
 #include "dreamcast/DiscIO/SkiesUncensorConvert.h"
 #include "gxruntime/aurora_backend.h"
 #include "minimap_logo.inc"
@@ -169,6 +173,15 @@ struct MapState
   std::vector<Place> places;
 };
 
+// A world position on a stage's map, in map pixels (fn_800EDF04)
+ImVec2 MapPoint(int stage, float x, float z)
+{
+  const MapProjection& projection = PROJECTIONS[stage];
+  if (stage == WHOLE_WORLD && z > WRAP_LOW && z < WRAP_HIGH)
+    z += WRAP;
+  return ImVec2(projection.origin_x - x / projection.scale, projection.origin_y - z / projection.scale);
+}
+
 // What the last MinimapUpdate found to draw
 struct Shown
 {
@@ -178,6 +191,7 @@ struct Shown
   u32 yaw = 0;  // Ninja angle, 0x10000 = 360 degrees
   float hud_aspect = 0.0f;
   MapState state;
+  std::vector<ImVec2> missing;  // the discoveries not made yet, map pixels
 };
 Shown s_shown;
 
@@ -190,9 +204,9 @@ bool s_map_tables_searched = false;
 bool s_story_checked = false;  // the derived STORY gave the game's own map and known places once
 bool s_y_down = false;
 
-bool Enabled(const char* key)
+bool Enabled(const char* key, int fallback = 1)
 {
-  return SettingGet(SettingFile::Main, "Skies", key, 1) != 0;
+  return SettingGet(SettingFile::Main, "Skies", key, fallback) != 0;
 }
 
 // An address the game could use as a pointer to size bytes (RamPtr takes any segment)
@@ -372,6 +386,22 @@ bool ReadSailing(Shown* shown)
   if (!std::isfinite(shown->hud_aspect))
     shown->hud_aspect = 0.0f;
   return true;
+}
+
+// The discoveries the player hasn't made, where the stage's map has them
+void ReadMissing(Shown* shown)
+{
+  if (!DiscoveriesReadable())
+    return;
+  for (int i = 0; i < DISCOVERIES; ++i)
+  {
+    float x = 0.0f, z = 0.0f;
+    if (DiscoveryMade(i) || !DiscoveryPosition(i, &x, &z))
+      continue;
+    const ImVec2 point = MapPoint(shown->state.stage, x, z);
+    if (point.x >= 0.0f && point.x <= MAP_WIDTH && point.y >= 0.0f && point.y <= MAP_HEIGHT)
+      shown->missing.push_back(point);
+  }
 }
 
 // ---- fast travel ---------------------------------------------------------------------------------------
@@ -664,6 +694,8 @@ bool MinimapUpdate()
   {
     LoadTextures(s_shown.state.variant);
     s_shown.map = s_map_ready;
+    if (s_shown.map && Enabled("MinimapDiscoveries", 0))
+      ReadMissing(&s_shown);
   }
   return s_shown.map || s_shown.hint;
 }
@@ -750,14 +782,28 @@ void MinimapDraw(ImFont* font, bool below_fps)
     }
   }
 
+  // The discoveries still missing: a "?" with a dark edge, over the pins
+  const float mark = std::max(1.0f, std::floor(13.0f * unit));
+  const ImVec2 mark_size = font->CalcTextSizeA(mark, FLT_MAX, 0.0f, "?");
+  const float edge = std::max(1.0f, 0.8f * unit);
+  for (const ImVec2& p : s_shown.missing)
+  {
+    const ImVec2 point = on_map(p.x, p.y);
+    const ImVec2 at(std::clamp(point.x - mark_size.x / 2, p0.x, p1.x - mark_size.x),
+                    std::clamp(point.y - mark_size.y / 2, p0.y, p1.y - mark_size.y));
+    for (int i = 0; i < 9; ++i)
+    {
+      if (i != 4)
+        draw->AddText(font, mark, ImVec2(at.x + (i % 3 - 1) * edge, at.y + (i / 3 - 1) * edge), IM_COL32(30, 16, 6, 255),
+                      "?");
+    }
+    draw->AddText(font, mark, at, IM_COL32(255, 222, 70, 255), "?");
+  }
+
   // The ship, where the game's world map menu puts it
-  const MapProjection& projection = PROJECTIONS[s_shown.state.stage];
-  float z = s_shown.z;
-  if (s_shown.state.stage == WHOLE_WORLD && z > WRAP_LOW && z < WRAP_HIGH)
-    z += WRAP;
-  const ImVec2 ship =
-      on_map(std::clamp(projection.origin_x - s_shown.x / projection.scale, 0.0f, static_cast<float>(MAP_WIDTH)),
-             std::clamp(projection.origin_y - z / projection.scale, 0.0f, static_cast<float>(MAP_HEIGHT)));
+  const ImVec2 ship_point = MapPoint(s_shown.state.stage, s_shown.x, s_shown.z);
+  const ImVec2 ship = on_map(std::clamp(ship_point.x, 0.0f, static_cast<float>(MAP_WIDTH)),
+                             std::clamp(ship_point.y, 0.0f, static_cast<float>(MAP_HEIGHT)));
   // Heading: the world's +x and +z are the map's left and up
   const float angle = static_cast<float>(s_shown.yaw) * (6.28318530718f / 65536.0f);
   const ImVec2 dir(-std::sin(angle), -std::cos(angle));

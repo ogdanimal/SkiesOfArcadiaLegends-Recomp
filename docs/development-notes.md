@@ -524,6 +524,26 @@ New engine only, no game patch change. In-game menu, Gameplay: **World map** (`[
   the ship and pins match the map view; fast travel to Maramba and Crescent Isle; 16:9, 4:3, 21:9 with the HUD in the
   16:9 area; 60 fps with the FPS counter; each setting; the headless build.
 
+### Discoveries: the minimap's question marks and the cheat (2026-12-16, `standalone/src/discoveries.cpp`)
+
+New engine only. In-game menu, a tab of its own (Gameplay has the most rows, and the tallest tab sets the menu's size):
+**Missing discoveries** (`[Skies] MinimapDiscoveries`), **Discovery menu (cheat)** (`DiscoveryCheat`), both off by
+default; then one discovery (Left / Right, A) and all of them (A twice). The tab bar's tabs move closer, then get
+smaller, where they'd be wider than the window.
+
+- **The game's data** (European game): event flags at `0x803141BC` (lowest bit first): 2900 + i made, 2990 + i someone
+  else was first, 3170 + i sold; the byte `0xED` before them counts the made ones; the table `0x802EBF8C` (88 x 0x28,
+  the name at +4). Finding one (`fn_802104F8`) sets 2900 + i and counts again; the menu does the same, at once and only
+  in game mode 6 (field, world map). The discovery's scene doesn't play.
+- **Positions**: 68 from the world map's scripts (`field/me099*.sct`, constants after `0x04000000`), 16 that move about
+  from `field/a099aa.mld` (where they start); 4 have none (Ixa'taka, Ancient Fish, The Lands of Ice, Moon Hamachou).
+  All 84 were compared with the disc's files.
+- **The other discs**: the flags' addresses are derived (not tested), and used only while the game's count agrees with
+  them, so from the first discovery on. Names there are the built-in English ones.
+- Checked on the European disc (Linux, Vulkan on the CPU), flags cleared in memory: none, 75 and 88 of 88 made, the
+  whole world's map and two earlier ones; one made, then all: the flags and the count end up as in a save with all
+  88. Not checked: the Guild's list afterwards, the story with its own discoveries made early.
+
 ### Launcher and release (bring your own disc)
 
 `tools\build-release-win.bat configure|build|package MODULE` builds the branded Windows release in

@@ -152,6 +152,8 @@ press Start**), or in the launcher's **Settings** window.
 - **World map minimap:** while sailing, the game's own map in the top right corner with your ship and the
   places you know on it, and **fast travel**: open the map (Z, Map), point at a place you know and press Y.
   Each can be turned off in the in-game menu's Gameplay tab.
+- **Discoveries** (in-game menu, Discoveries tab; both off unless you turn them on): a **?** on the minimap where each
+  discovery you haven't made yet is, and a cheat that marks one or all of them as made. Keep a save from before it.
 - **Options:** random encounter rate (off to 4x), Hold B for no random battles, EXP / gold / magic
   EXP (off to 4x), and Invincible.
 - **Romhacks** that change the game's data, such as Maeson's rebalance (see [Romhacks](#romhacks)).
