@@ -628,6 +628,8 @@ void SchedulePresent(std::chrono::steady_clock::time_point wall)
   aurora_backend_set_present_time(at);
 }
 
+int s_picture_rect[4] = {-1, -1, -1, -1};  // left, top, width, height as last applied
+
 // The picture centred in the window at PictureAspect (Dolphin's aspect ratio letterbox), from the
 // game's thread when it changes.
 void ApplyPresentRect()
@@ -642,7 +644,7 @@ void ApplyPresentRect()
   else
     h = static_cast<int>(width / aspect + 0.5);
   const int left = (static_cast<int>(width) - w) / 2, top = (static_cast<int>(height) - h) / 2;
-  static int s_applied[4] = {-1, -1, -1, -1};
+  int(&s_applied)[4] = s_picture_rect;
   if (s_applied[0] == left && s_applied[1] == top && s_applied[2] == w && s_applied[3] == h)
     return;
   s_applied[0] = left;
@@ -2054,6 +2056,22 @@ std::chrono::steady_clock::duration VideoPresentTime()
   return std::chrono::nanoseconds(s_present_ns.load(std::memory_order_relaxed));
 #else
   return {};
+#endif
+}
+
+bool VideoPictureRect(int* left, int* top, int* width, int* height)
+{
+#ifdef SKIES_STANDALONE_AURORA
+  if (s_picture_rect[2] < 0)
+    return false;
+  *left = s_picture_rect[0];
+  *top = s_picture_rect[1];
+  *width = s_picture_rect[2];
+  *height = s_picture_rect[3];
+  return true;
+#else
+  (void)left, (void)top, (void)width, (void)height;
+  return false;
 #endif
 }
 
