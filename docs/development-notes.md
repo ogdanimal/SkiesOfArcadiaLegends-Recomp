@@ -176,6 +176,7 @@ hat axes (`Axis 15` / `16`); a pad that reports its D-pad as keys (`Up`, `Down`,
 | Tap Z | battle | battle speed Normal -> 2x -> 3x -> 4x -> Normal (message on screen, saved) |
 | Hold Z, press X | field (game mode 6 outside a ship battle: cutscenes, towns, dungeons, world map) | field speed Normal -> 1.5x -> 2x -> 3x -> Normal (message on screen, saved); neither button reaches the game until both are let go |
 | Tap Z | elsewhere | the game's own Z (minimap on foot, Map / To Bridge / Save on the world map), sent on release |
+| Y | the world map's map view, the cursor on a known place | fast travel (*World map minimap and fast travel*); Y reaches the game otherwise |
 | L3 or R3 | anywhere | Invincible on / off (message on screen, saved); the `[SkiesHotkeys] Invincible` hotkey, not a GameCube button, so Button mapping can move it or give it a key |
 
 Z is held back from the game until it's clear what it's for (released alone: a late tap; with Start:
@@ -497,6 +498,51 @@ frames per second at 1x-4x at 1.00x; Invincible keeps the Little Jack at 10000 H
 turn without it); won the normal way, the battle goes on to Nasr with 410 EXP / 300 gold at 100% and
 twice that at 200%. Ground battles unchanged (30 / 61 / 92, Invincible). Decomp `docs/qol_cheats.md`
 *Ship battles*.
+
+### World map minimap and fast travel (2026-12-16, `standalone/src/minimap.cpp`)
+
+New engine only, no game patch change. In-game menu, Gameplay: **World map** (`[Skies] Minimap`), **Known places**
+(`MinimapPlaces`), **Fast travel** (`FastTravel`), all on by default; no launcher rows yet.
+
+- **The map** is the world map menu's own, decoded from the disc: `field/sekai200.mld` .. `sekai216.mld` (AKLZ), three
+  256x256 CMPR textures `ts0041N0`-`N2`, each two 224x128 strips, 448x384 in all. Which file: the byte at `0x803140A2`
+  (European game), in the save data, as `fn_800EEBA0` reads it, so a loaded state shows its own map; the file's stage
+  (1-3, how much of the world is open) from the table at `0x802E2A40`.
+- **The ship**: `fn_800EDF04`'s projection per stage (whole world: x = 232 - x / 37, y = 256 - z / 37, z wrapped from
+  (-7200, -4800)). **Places**: the points at `0x802E2AC8` (29 per stage), known when event flag 1280 + i is set, with
+  `fn_800EF634`'s exceptions (places 3, 4, 5, 26). Pins are the map view's (`ts004003`); Crescent Isle (20) is the emblem
+  of `release/skies-logo.png` (`minimap_logo.inc`).
+- **Shown** while the compass's task is in state 1 and the camera manager follows the field camera, so not in
+  battles, cutscenes, the Z menu or the map view. It sits at the HUD's right edge (`ws_hud_aspect`).
+- **Fast travel**: while the map view is open (the word `0x10` before the world map data's pointer is 1), Y on a known
+  place (`fn_800EF570`'s hit test) writes the ship's x, z and yaw: 700 units short of the place on the side it came
+  from, facing it, its height kept.
+- **The other discs**: the USA and Japanese addresses are derived (not tested). The compass, the ship and the tables are
+  checked by what they hold; the save data's are used once they gave the same map and places as the game's own data,
+  so there the minimap shows after the map view was opened once.
+- Checked on the European disc (Linux, Vulkan on the CPU), from a late-game state warped to `me099a`: all 17 maps load;
+  the ship and pins match the map view; fast travel to Maramba and Crescent Isle; 16:9, 4:3, 21:9 with the HUD in the
+  16:9 area; 60 fps with the FPS counter; each setting; the headless build.
+
+### Discoveries: the minimap's question marks and the cheat (2026-12-16, `standalone/src/discoveries.cpp`)
+
+New engine only. In-game menu, a tab of its own (Gameplay has the most rows, and the tallest tab sets the menu's size):
+**Missing discoveries** (`[Skies] MinimapDiscoveries`), **Discovery menu (cheat)** (`DiscoveryCheat`), both off by
+default; then one discovery (Left / Right, A) and all of them (A twice). The tab bar's tabs move closer, then get
+smaller, where they'd be wider than the window.
+
+- **The game's data** (European game): event flags at `0x803141BC` (lowest bit first): 2900 + i made, 2990 + i someone
+  else was first, 3170 + i sold; the byte `0xED` before them counts the made ones; the table `0x802EBF8C` (88 x 0x28,
+  the name at +4). Finding one (`fn_802104F8`) sets 2900 + i and counts again; the menu does the same, at once and only
+  in game mode 6 (field, world map). The discovery's scene doesn't play.
+- **Positions**: 68 from the world map's scripts (`field/me099*.sct`, constants after `0x04000000`), 16 that move about
+  from `field/a099aa.mld` (where they start); 4 have none (Ixa'taka, Ancient Fish, The Lands of Ice, Moon Hamachou).
+  All 84 were compared with the disc's files.
+- **The other discs**: the flags' addresses are derived (not tested), and used only while the game's count agrees with
+  them, so from the first discovery on. Names there are the built-in English ones.
+- Checked on the European disc (Linux, Vulkan on the CPU), flags cleared in memory: none, 75 and 88 of 88 made, the
+  whole world's map and two earlier ones; one made, then all: the flags and the count end up as in a save with all
+  88. Not checked: the Guild's list afterwards, the story with its own discoveries made early.
 
 ### Launcher and release (bring your own disc)
 
@@ -3698,6 +3744,9 @@ build (Dolphin's Vulkan backend on llvmpipe is right).
   blocker stores a state under 1e-15 as 0: a constant input left it at a subnormal (7e-43) after about 2 s,
   18 -> 320-460 ns per output frame (3 of 105 sequences sit there most of the time); the game's audio is
   identical (38.4 M samples against the blocker before).
+  2026-11-24, next094 `3ba172d` (v0.94.0-beta): the `me123d` route plays M0254 for 100 s with no pinned line on
+  macOS (Metal) and Windows too. For muted checks set `SKIES_DC_MUSIC_SYNC=1`: with `SKIES_MUTE` alone the host never
+  opens the Dreamcast music's stream, so nothing is rendered and "0 pinned" proves nothing.
 - **#34** (2026-11-19) the AYN Thor closes at Start Game on `.6`, fresh install too (no log yet). The Thor has
   the Nova's Snapdragon 8 Gen 2 but its own firmware and a second, near-square screen (about 1240x1080). A
   simulated second display on the Pocket 5 (`overlay_display_devices 1240x1080/320`, the launcher started there

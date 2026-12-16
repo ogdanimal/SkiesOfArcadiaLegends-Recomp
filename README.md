@@ -122,9 +122,11 @@ The game's own controls are unchanged; on top of them:
 | Hold Z + R / L | Zoom out / in |
 | Tap Z in battle | Battle speed: Normal, 2x, 3x, 4x |
 | Hold Z and press X outside battle | Field speed (cutscenes, walking, sailing): Normal, 1.5x, 2x, 3x |
+| Y on a known place, in the world map's map view (Z, Map) | Fast travel: the ship goes to just short of it |
 | L3 or R3 (a stick click) | Invincible on / off (a key for it can be set in Button mapping) |
 
-Every setting is also in the launcher's **Settings** window, with a short description of each.
+Every setting is also in the launcher's **Settings** window, with a short description of each (the world
+map's three, World map, Known places and Fast travel, are in the in-game menu only).
 **Settings → Controls** has the controller, every button and key, the stick dead zone and rumble.
 
 ## What It Adds
@@ -147,6 +149,11 @@ press Start**), or in the launcher's **Settings** window.
 - **Field speed** 1.5x, 2x or 3x for cutscenes, towns, dungeons and sailing: hold Z and press X
   outside battle. A desktop PC holds 2x everywhere; 3x needs a fast one. Where a device can't keep
   up, it steps down by itself to what that device holds (a Retroid Pocket 5: about 1.25x-1.5x).
+- **World map minimap:** while sailing, the game's own map in the top right corner with your ship and the
+  places you know on it, and **fast travel**: open the map (Z, Map), point at a place you know and press Y.
+  Each can be turned off in the in-game menu's Gameplay tab.
+- **Discoveries** (in-game menu, Discoveries tab; both off unless you turn them on): a **?** on the minimap where each
+  discovery you haven't made yet is, and a cheat that marks one or all of them as made. Keep a save from before it.
 - **Options:** random encounter rate (off to 4x), Hold B for no random battles, EXP / gold / magic
   EXP (off to 4x), and Invincible.
 - **Romhacks** that change the game's data, such as Maeson's rebalance (see [Romhacks](#romhacks)).

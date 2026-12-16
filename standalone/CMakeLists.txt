@@ -101,6 +101,7 @@ set(SKIES_STANDALONE_SOURCES
   src/input.cpp
   src/interp60.cpp
   src/cheats.cpp
+  src/discoveries.cpp
   src/state.cpp
   src/dsphle/dsp_hle.cpp
   src/dsphle/mail_handler.cpp
@@ -344,6 +345,8 @@ if(SKIES_STANDALONE_AURORA)
   target_compile_definitions(skies-dreamcast PRIVATE HAVE_DCMUSIC=1 HAVE_LIBCHDR=1)
   target_link_libraries(skies-dreamcast PRIVATE dcsound chdr-static fmt::fmt)
   target_sources(skies-standalone PRIVATE src/dreamcast.cpp)
+  # The world map's minimap (its textures are AKLZ-compressed, as the models skies-dreamcast converts)
+  target_sources(skies-standalone PRIVATE src/minimap.cpp)
   set_source_files_properties(src/dreamcast.cpp PROPERTIES INCLUDE_DIRECTORIES
     "${CMAKE_CURRENT_SOURCE_DIR}/src/dreamcast;${CMAKE_CURRENT_SOURCE_DIR}/src/dolphin_shim")
   # The Sys folder with Skies/uncensor-manifest.json (names and hashes, no game data): --sys DIR

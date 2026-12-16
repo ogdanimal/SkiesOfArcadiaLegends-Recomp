@@ -7,6 +7,7 @@
 // European languages, HD textures, button mapping.
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "host.h"
+#include "discoveries.h"
 
 #include <algorithm>
 #include <array>
@@ -34,6 +35,7 @@
 #include <dolphin/vi.h>
 
 #include "gxruntime/aurora_backend.h"
+#include "minimap.h"
 
 extern "C" {
 void aurora_backend_set_overlay(const void* vertices, uint32_t vertex_count, const uint16_t* indices,
@@ -93,6 +95,9 @@ enum class Option
   Renderer,
   Camera,
   MouseCamera,
+  Minimap,
+  MinimapPlaces,
+  FastTravel,
   BattleSpeed,
   FieldSpeed,
   Encounters,
@@ -102,6 +107,10 @@ enum class Option
   MagicExp,
   Invincible,
   Cheats,
+  MissingDiscoveries,
+  DiscoveryMenu,
+  DiscoveryPick,
+  DiscoveryAll,
   Volume,
   DeadZone,
   Rumble,
@@ -128,16 +137,20 @@ constexpr std::array GRAPHICS_ROWS{Option::Picture,    Option::Hud,          Opt
                                    Option::Renderer};
 #endif
 #if defined(__ANDROID__)
-constexpr std::array GAMEPLAY_ROWS{Option::Camera,     Option::BattleSpeed, Option::FieldSpeed,
+constexpr std::array GAMEPLAY_ROWS{Option::Camera,     Option::Minimap,     Option::MinimapPlaces,
+                                   Option::FastTravel, Option::BattleSpeed, Option::FieldSpeed,
                                    Option::Encounters, Option::HoldB,       Option::Exp,
                                    Option::Gold,       Option::MagicExp,    Option::Invincible,
                                    Option::Cheats};
 #else
-constexpr std::array GAMEPLAY_ROWS{Option::Camera,     Option::MouseCamera, Option::BattleSpeed,
-                                   Option::FieldSpeed, Option::Encounters,  Option::HoldB,
-                                   Option::Exp,        Option::Gold,        Option::MagicExp,
-                                   Option::Invincible, Option::Cheats};
+constexpr std::array GAMEPLAY_ROWS{Option::Camera,        Option::MouseCamera, Option::Minimap,
+                                   Option::MinimapPlaces, Option::FastTravel,  Option::BattleSpeed,
+                                   Option::FieldSpeed,    Option::Encounters,  Option::HoldB,
+                                   Option::Exp,           Option::Gold,        Option::MagicExp,
+                                   Option::Invincible,    Option::Cheats};
 #endif
+constexpr std::array DISCOVERY_ROWS{Option::MissingDiscoveries, Option::DiscoveryMenu, Option::DiscoveryPick,
+                                    Option::DiscoveryAll};
 constexpr std::array LANGUAGE_ROWS{Option::Language};
 constexpr std::array SOUND_ROWS{Option::Volume};
 constexpr std::array DREAMCAST_ROWS{Option::Music, Option::Uncensored};
@@ -155,9 +168,9 @@ struct Tab
 };
 // Saves first, as in the Dolphin build: in game that's the one used most
 constexpr std::array TABS{Tab{"Saves", SAVES_ROWS}, Tab{"Graphics", GRAPHICS_ROWS},
-                          Tab{"Gameplay", GAMEPLAY_ROWS}, Tab{"Language", LANGUAGE_ROWS},
-                          Tab{"Sound", SOUND_ROWS}, Tab{"Dreamcast", DREAMCAST_ROWS},
-                          Tab{"Controls", CONTROLS_ROWS}};
+                          Tab{"Gameplay", GAMEPLAY_ROWS}, Tab{"Discoveries", DISCOVERY_ROWS},
+                          Tab{"Language", LANGUAGE_ROWS}, Tab{"Sound", SOUND_ROWS},
+                          Tab{"Dreamcast", DREAMCAST_ROWS}, Tab{"Controls", CONTROLS_ROWS}};
 
 // Save states (state.cpp) where and as the Dolphin build's menu kept them (StateDirectory: StateSaves,
 // or another version's or a romhack's folder), so the launchers list, Continue from and back them up
@@ -209,6 +222,14 @@ constexpr Key CUTSCENE_BARS_KEY{SettingFile::Main, "Skies", "CutsceneBars", 0};
 constexpr Key FRAME_MODE{SettingFile::Main, "Skies", "FrameMode", -1};
 constexpr Key CAMERA_CONTROL{SettingFile::Main, "Skies", "CameraControl", 1};
 constexpr Key MOUSE_CAMERA{SettingFile::Main, "Skies", "MouseCamera", 0};  // desktop: the mouse turns the camera
+// The world map's minimap, its pins, and Y in the map view (minimap.cpp reads the keys)
+constexpr Key MINIMAP{SettingFile::Main, "Skies", "Minimap", 1};
+constexpr Key MINIMAP_PLACES{SettingFile::Main, "Skies", "MinimapPlaces", 1};
+constexpr Key FAST_TRAVEL{SettingFile::Main, "Skies", "FastTravel", 1};
+// The minimap's question marks, and the cheat that marks discoveries as made (discoveries.cpp): a spoiler and a
+// change to the save, so both off unless asked for
+constexpr Key MINIMAP_DISCOVERIES{SettingFile::Main, "Skies", "MinimapDiscoveries", 0};
+constexpr Key DISCOVERY_CHEAT{SettingFile::Main, "Skies", "DiscoveryCheat", 0};
 constexpr Key CONTROLLER_LIGHT{SettingFile::Main, "Skies", "ControllerLight", 1};  // a pad's light by the game
 constexpr Key ENCOUNTERS{SettingFile::Main, "Skies", "Encounters", 100};
 constexpr Key EXP{SettingFile::Main, "Skies", "Exp", 100};
@@ -308,6 +329,11 @@ struct Values
   bool show_fps = false;
   int camera = 1;
   int mouse_camera = 0;
+  int minimap = 1;
+  int minimap_places = 1;
+  int fast_travel = 1;
+  int minimap_discoveries = 0;
+  int discovery_cheat = 0;
   int encounters = 100;
   int hold_b = 0;
   int exp = 100;
@@ -410,6 +436,9 @@ int s_load_slot = 0;  // 0 = the newest auto-save
 bool s_load_confirm = false;
 // Quit game takes a second A too (play since the last save is lost)
 bool s_quit_confirm = false;
+// The Discoveries tab: the one picked, and "all"'s second A
+int s_discovery_pick = 0;
+bool s_discovery_confirm = false;
 std::array<std::time_t, SAVE_SLOTS + 1> s_slot_time{};
 std::string s_newest_auto;
 
@@ -590,6 +619,11 @@ Values ReadValues()
   values.show_fps = Get(SHOW_FPS) != 0;
   values.camera = Get(CAMERA_CONTROL) != 0 ? 1 : 0;
   values.mouse_camera = Get(MOUSE_CAMERA) != 0 ? 1 : 0;
+  values.minimap = Get(MINIMAP) != 0 ? 1 : 0;
+  values.minimap_places = Get(MINIMAP_PLACES) != 0 ? 1 : 0;
+  values.fast_travel = Get(FAST_TRAVEL) != 0 ? 1 : 0;
+  values.minimap_discoveries = Get(MINIMAP_DISCOVERIES) != 0 ? 1 : 0;
+  values.discovery_cheat = Get(DISCOVERY_CHEAT) != 0 ? 1 : 0;
   values.encounters = Get(ENCOUNTERS);
   values.hold_b = Get(HOLD_B) != 0 ? 1 : 0;
   values.exp = Get(EXP);
@@ -647,6 +681,11 @@ void Apply(const Values& values, const Values& before)
   set(SHOW_FPS, values.show_fps, before.show_fps);
   set(CAMERA_CONTROL, values.camera, before.camera);
   set(MOUSE_CAMERA, values.mouse_camera, before.mouse_camera);
+  set(MINIMAP, values.minimap, before.minimap);
+  set(MINIMAP_PLACES, values.minimap_places, before.minimap_places);
+  set(FAST_TRAVEL, values.fast_travel, before.fast_travel);
+  set(MINIMAP_DISCOVERIES, values.minimap_discoveries, before.minimap_discoveries);
+  set(DISCOVERY_CHEAT, values.discovery_cheat, before.discovery_cheat);
   set(ENCOUNTERS, values.encounters, before.encounters);
   set(HOLD_B, values.hold_b, before.hold_b);
   set(EXP, values.exp, before.exp);
@@ -919,6 +958,28 @@ void Change(Option option, int direction, bool wrap)
   case Option::MouseCamera:
     v.mouse_camera = v.mouse_camera ? 0 : 1;
     break;
+  case Option::Minimap:
+    v.minimap = v.minimap ? 0 : 1;
+    break;
+  case Option::MinimapPlaces:
+    v.minimap_places = v.minimap_places ? 0 : 1;
+    break;
+  case Option::FastTravel:
+    v.fast_travel = v.fast_travel ? 0 : 1;
+    break;
+  case Option::MissingDiscoveries:
+    v.minimap_discoveries = v.minimap_discoveries ? 0 : 1;
+    break;
+  case Option::DiscoveryMenu:
+    v.discovery_cheat = v.discovery_cheat ? 0 : 1;
+    s_discovery_confirm = false;
+    break;
+  case Option::DiscoveryPick:
+    if (v.discovery_cheat)
+      s_discovery_pick = (s_discovery_pick + direction + DISCOVERIES) % DISCOVERIES;
+    break;
+  case Option::DiscoveryAll:
+    break;
   case Option::DeadZone:
     v.dead_zone = Step(DEAD_ZONES, v.dead_zone, direction, wrap);
     break;
@@ -1051,6 +1112,7 @@ void Open()
   s_load_confirm = false;
   s_restart_confirm = false;
   s_quit_confirm = false;
+  s_discovery_confirm = false;
   s_mapping = false;
   s_capturing = false;
   s_keyboard_hints = InputKeyboardInUse();
@@ -1911,7 +1973,7 @@ PadStatus FilterOpen(const PadStatus& raw)
       if (s_tab != index)
       {
         s_tab = index;
-        s_load_confirm = s_restart_confirm = s_quit_confirm = false;
+        s_load_confirm = s_restart_confirm = s_quit_confirm = s_discovery_confirm = false;
       }
       s_selected = TAB_BAR;
     }
@@ -1920,7 +1982,7 @@ PadStatus FilterOpen(const PadStatus& raw)
       if (s_selected != index)
       {
         s_selected = index;
-        s_load_confirm = s_restart_confirm = s_quit_confirm = false;
+        s_load_confirm = s_restart_confirm = s_quit_confirm = s_discovery_confirm = false;
       }
       tapped = kind == HitKind::ValueLeft ? PAD_BUTTON_LEFT :
                kind == HitKind::ValueRight ? PAD_BUTTON_RIGHT :
@@ -1930,7 +1992,8 @@ PadStatus FilterOpen(const PadStatus& raw)
   }
   const std::span<const Option> rows = TABS[s_tab].rows;
   const bool on_tabs = s_selected == TAB_BAR;
-  const u16 pressed = static_cast<u16>(Pressed(MenuButtons(raw), !on_tabs && rows[s_selected] == Option::Volume) |
+  const u16 pressed = static_cast<u16>(Pressed(MenuButtons(raw), !on_tabs && (rows[s_selected] == Option::Volume ||
+                                                                             rows[s_selected] == Option::DiscoveryPick)) |
                                        tapped);
   const int tab_count = static_cast<int>(TABS.size());
   const auto switch_tab = [&](int direction) {
@@ -1938,6 +2001,7 @@ PadStatus FilterOpen(const PadStatus& raw)
     s_load_confirm = false;
     s_restart_confirm = false;
     s_quit_confirm = false;
+    s_discovery_confirm = false;
   };
   if (pressed & (PAD_TRIGGER_L | PAD_TRIGGER_R))
   {
@@ -1967,6 +2031,7 @@ PadStatus FilterOpen(const PadStatus& raw)
     s_load_confirm = false;
     s_restart_confirm = false;
     s_quit_confirm = false;
+    s_discovery_confirm = false;
   }
   // Up from the first setting and Down from the last reach the tab bar
   if (pressed & PAD_BUTTON_UP)
@@ -2014,6 +2079,21 @@ PadStatus FilterOpen(const PadStatus& raw)
       RequestQuit();
     }
     s_quit_confirm = !s_quit_confirm;
+  }
+  else if ((pressed & PAD_BUTTON_A) && option == Option::DiscoveryPick)
+  {
+    // At once, not with the close as the settings: it's the game's data
+    if (s_staged.discovery_cheat)
+      DiscoveryMake(s_discovery_pick);
+  }
+  else if ((pressed & PAD_BUTTON_A) && option == Option::DiscoveryAll)
+  {
+    if (s_staged.discovery_cheat)
+    {
+      if (s_discovery_confirm)
+        DiscoveryMakeAll();
+      s_discovery_confirm = !s_discovery_confirm && DiscoveriesMadeCount() < DISCOVERIES;
+    }
   }
   else if ((pressed & PAD_BUTTON_A) && option == Option::Mapping)
     OpenMapping();
@@ -2539,6 +2619,10 @@ void MenuFilterPad(PadStatus& pad)
       StateRequestSave(SlotPath(s_save_slot), "Saved to slot " + std::to_string(s_save_slot));
 #endif
     pad = FilterClosed(pad);
+#ifdef SKIES_STANDALONE_AURORA
+    if (s_mode == Mode::Closed)
+      MinimapFilterPad(pad);
+#endif
     break;
   case Mode::Open:
     // Esc / Back during a capture cancel it (input.cpp), not the menu
@@ -2888,6 +2972,46 @@ void Draw(float scale)
       return {"Mouse camera", v.mouse_camera ? "On" : "Off",
               "Click the picture to turn the camera with the mouse (the wheel zooms). Esc or the menu "
               "lets the mouse go."};
+    case Option::Minimap:
+      return {"World map", v.minimap ? "Map in the corner" : "Compass only",
+              "While sailing, shows the world map in the top right corner with your ship on it."};
+    case Option::MinimapPlaces:
+      return {"Known places", OnOff(v.minimap_places != 0),
+              "Marks the places you know on the world map in the corner."};
+    case Option::FastTravel:
+      return {"Fast travel", OnOff(v.fast_travel != 0),
+              "In the world map's map view (Z, Map), point at a place you know and press Y: your ship "
+              "goes there."};
+    case Option::MissingDiscoveries:
+      return {"Missing discoveries", v.minimap_discoveries ? "Marked with a ?" : "Off",
+              "Marks the discoveries you haven't made yet on the world map in the corner. A spoiler."};
+    case Option::DiscoveryMenu:
+      return {"Discovery menu (cheat)", OnOff(v.discovery_cheat != 0),
+              "Lets the two rows below mark discoveries as made. It changes your game, so keep a save from before."};
+    case Option::DiscoveryPick:
+    {
+      const char* text = "Marks this one as made, without its scene. The Sailors' Guild still buys it.";
+      if (!v.discovery_cheat)
+        return {"Discovery", "Off", text};
+      if (!DiscoveriesCanMake())
+        return {"Discovery", DiscoveriesReadable() ? "In the field or while sailing" : "After your first discovery", text};
+      return {"Discovery",
+              std::to_string(s_discovery_pick + 1) + ": " + DiscoveryName(s_discovery_pick) +
+                  (DiscoveryMade(s_discovery_pick) ? " (made)" : " (missing)"),
+              text};
+    }
+    case Option::DiscoveryAll:
+    {
+      const char* text = "Marks every discovery you haven't made yet, the story's too.";
+      if (!v.discovery_cheat)
+        return {"All discoveries", "Off", text};
+      if (!DiscoveriesCanMake())
+        return {"All discoveries", DiscoveriesReadable() ? "In the field or while sailing" : "After your first discovery", text};
+      return {"All discoveries",
+              s_discovery_confirm ? "Press " + keys.a + " again for all" :
+                                    std::to_string(DiscoveriesMadeCount()) + " of " + std::to_string(DISCOVERIES) + " made",
+              text};
+    }
     case Option::BattleSpeed:
       return {"Battle speed", SpeedText(v.battle_speed),
               "Plays battles faster. Tap Z during a battle to switch speeds."};
@@ -2995,6 +3119,8 @@ void Draw(float scale)
       on_tabs   ? "Left / Right or " + keys.l + " / " + keys.r + ": tab    Down or " + keys.a + ": settings" + close :
       current == Option::SaveState ? tabs + "Up / Down: choose    Left / Right: slot    " + keys.a + ": save" + close :
       current == Option::LoadState ? tabs + "Up / Down: choose    Left / Right: slot    " + keys.a + ": load" + close :
+      current == Option::DiscoveryPick ? tabs + "Up / Down: choose    Left / Right: discovery    " + keys.a + ": make" + close :
+      current == Option::DiscoveryAll  ? tabs + "Up / Down: choose    " + keys.a + ": make all" + close :
       current == Option::Mapping   ? tabs + "Up / Down: choose    " + keys.a + ": open" + close :
       current == Option::Quit      ? tabs + "Up / Down: choose    " + keys.a + ": quit" + close :
       current == Option::Language && v.language != s_current.language && CanRestart() ?
@@ -3143,11 +3269,24 @@ void Draw(float scale)
   }
 
   // Tabs: the current one blue with a gold line on top
+  // (closer together, then smaller, where they'd be wider than the window)
+  constexpr float TAB_GAP = 6.0f;
+  const auto tabs_width = [&](float text_size) {
+    float w = 0.0f;
+    for (const Tab& t : TABS)
+      w += ui->CalcTextSizeA(px(text_size), FLT_MAX, 0.0f, t.name).x / u;
+    return w;
+  };
+  const float tab_count = static_cast<float>(TABS.size());
+  float tab_text = TEXT;
+  while (tab_text > 8.0f && tabs_width(tab_text) + tab_count * (10.0f + TAB_GAP) > CONTENT_W)
+    tab_text -= 0.5f;
+  const float tab_pad = std::min(26.0f, (CONTENT_W - tabs_width(tab_text)) / tab_count - TAB_GAP);
   float x = PAD;
   for (int i = 0; i < static_cast<int>(TABS.size()); ++i)
   {
-    const float text_w = ui->CalcTextSizeA(px(TEXT), FLT_MAX, 0.0f, TABS[i].name).x / u;
-    const float w = text_w + 26.0f;
+    const float text_w = ui->CalcTextSizeA(px(tab_text), FLT_MAX, 0.0f, TABS[i].name).x / u;
+    const float w = text_w + tab_pad;
     const ImVec2 a = at(x, y), b = at(x + w, y + TAB_H);
     draw->AddRectFilled(a, b, i == tab ? blue : IM_COL32(26, 41, 77, 230), 6.0f * u,
                         ImDrawFlags_RoundCornersTop);
@@ -3157,10 +3296,10 @@ void Draw(float scale)
     // The tab bar has the focus: the current tab gets the gold edge, like a selected value
     if (i == tab && on_tabs)
       draw->AddRect(a, b, gold, 6.0f * u, ImDrawFlags_RoundCornersTop, std::max(1.0f, 2.0f * u));
-    draw->AddText(ui, px(TEXT), at(x + 13.0f, y + (TAB_H - TEXT * 1.33f) * 0.5f),
+    draw->AddText(ui, px(tab_text), at(x + tab_pad * 0.5f, y + (TAB_H - tab_text * 1.33f) * 0.5f),
                   i == tab ? white : IM_COL32(242, 242, 242, 200), TABS[i].name);
     hit(a, b, HitKind::Tab, i);
-    x += w + 6.0f;
+    x += w + TAB_GAP;
   }
   y += TAB_H;
   draw->AddRectFilled(at(PAD, y), at(PAD + CONTENT_W, y + 1.5f), blue);
@@ -3184,7 +3323,8 @@ void Draw(float scale)
     if (is_selected)
       draw->AddRect(box_a, box_b, gold, 6.0f * u, 0, std::max(1.0f, 2.0f * u));
     // Arrows where Left / Right change the value
-    if (is_selected && options[i] != Option::Mapping && options[i] != Option::Quit)
+    if (is_selected && options[i] != Option::Mapping && options[i] != Option::Quit &&
+        options[i] != Option::DiscoveryAll && (options[i] != Option::DiscoveryPick || v.discovery_cheat))
     {
       const float mid = y + BOX_H * 0.5f, s = 5.0f;
       const float lx = PAD + LABEL_W + 10.0f, rx = PAD + LABEL_W + VALUE_W - 10.0f;
@@ -3193,7 +3333,8 @@ void Draw(float scale)
     }
     const bool confirm = (options[i] == Option::LoadState && s_load_confirm) ||
                          (options[i] == Option::Language && s_restart_confirm) ||
-                         (options[i] == Option::Quit && s_quit_confirm);
+                         (options[i] == Option::Quit && s_quit_confirm) ||
+                         (options[i] == Option::DiscoveryAll && s_discovery_confirm);
     draw->AddText(ui, px(TEXT), at(PAD + LABEL_W + 22.0f, text_y), confirm ? gold : white,
                   row.value.c_str());
     draw->AddText(ui, px(SMALL), at(PAD + LABEL_W, y + BOX_H + 3.0f), dim, row.description, nullptr,
@@ -3289,7 +3430,8 @@ void MenuFrame()
   if (!VideoSurfaceSize(&width, &height) || width == 0 || height == 0)
     return;
   const bool show_fps = Get(SHOW_FPS) != 0;
-  const bool anything = s_mode == Mode::Open || !s_messages.empty() || show_fps;
+  const bool minimap = MinimapUpdate() && s_mode != Mode::Open;
+  const bool anything = s_mode == Mode::Open || !s_messages.empty() || show_fps || minimap;
   if (!anything)
   {
     if (s_overlay_shown)
@@ -3313,6 +3455,8 @@ void MenuFrame()
   ImGui::NewFrame();
   // Messages and the counter sized to the picture's height, as the menu
   const float unit = std::max(1.0f, static_cast<float>(height) / 720.0f);
+  if (minimap)
+    MinimapDraw(s_ui_font ? s_ui_font : ImGui::GetFont(), show_fps);
   DrawMessages(unit);
   if (show_fps)
     DrawFps(unit);
