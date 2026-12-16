@@ -300,6 +300,17 @@ const std::vector<u8>& DiscDol()
   return s_dol;
 }
 
+bool DiscReadFile(const std::string& path, std::vector<u8>* out)
+{
+  const std::string end = (std::filesystem::path("files") / std::filesystem::path(path).make_preferred()).string();
+  const auto it = std::find_if(s_extents.begin(), s_extents.end(),
+                               [&](const Extent& e) { return e.data.empty() && e.path.ends_with(end); });
+  if (it == s_extents.end())
+    return false;
+  out->resize(it->size);
+  return DiscRead(it->offset, out->data(), static_cast<u32>(out->size()));
+}
+
 std::string DiscPathAt(u64 offset)
 {
   auto it = std::upper_bound(s_extents.begin(), s_extents.end(), offset,
