@@ -75,3 +75,4 @@ gxruntime-padded-base-bilinear
 gxruntime-sorted-decals
 gxruntime-replay-live-copies
 gxruntime-texture-frame-drain-guard
+gxruntime-present-wait-last

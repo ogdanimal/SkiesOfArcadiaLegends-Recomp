@@ -1,0 +1,75 @@
+diff --git a/GXRuntime/backends/aurora/aurora_graphics.cpp b/GXRuntime/backends/aurora/aurora_graphics.cpp
+index 6af71e8..844dd3d 100644
+--- a/GXRuntime/backends/aurora/aurora_graphics.cpp
++++ b/GXRuntime/backends/aurora/aurora_graphics.cpp
+@@ -997,6 +997,9 @@ void aurora_backend_set_present_time(long long steady_ns) {
+     if (gx_aurora::g_initialized)
+         aurora::gfx::set_present_time(steady_ns);
+ }
++void aurora_backend_set_present_wait_last(int on) {
++    aurora::gfx::set_present_wait_last(on != 0);
++}
+ 
+ void aurora_backend_set_present_callback(void (*callback)(void)) {
+     aurora::gfx::set_present_callback(callback);
+diff --git a/GXRuntime/graphics/aurora/lib/aurora.cpp b/GXRuntime/graphics/aurora/lib/aurora.cpp
+index 2c28b81..d26d784 100644
+--- a/GXRuntime/graphics/aurora/lib/aurora.cpp
++++ b/GXRuntime/graphics/aurora/lib/aurora.cpp
+@@ -341,9 +341,14 @@ void end_frame() noexcept {
+                   hostOverlay = std::move(hostOverlay),
+                   imguiDrawData = std::move(imguiDrawData)](wgpu::CommandEncoder& encoder) {
+     // A scheduled present: the frame's passes go to the GPU now, the present blit and the present itself at
+-    // the host's time
+-    if (const auto at = std::chrono::steady_clock::time_point{std::chrono::nanoseconds{presentAt}};
+-        presentAt > 0 && at > std::chrono::steady_clock::now()) {
++    // the host's time. With gfx::set_present_wait_last (the host's choice) the present blit goes to the GPU with
++    // the frame and only the present call waits, below: between this wait and the present come the surface's
++    // acquire, the blit's encoding and its submit, which take a different time each frame, so presents due
++    // 16.7 ms apart came 18 ms and more apart for one frame in ten (on a 120 Hz screen a frame up for 3
++    // refreshes and the next for 1).
++    const auto at = std::chrono::steady_clock::time_point{std::chrono::nanoseconds{presentAt}};
++    const bool waitLast = presentAt > 0 && gfx::present_wait_last();
++    if (!waitLast && presentAt > 0 && at > std::chrono::steady_clock::now()) {
+       const wgpu::CommandBufferDescriptor framePassesDescriptor{.label = "Frame passes command buffer"};
+       const auto framePasses = encoder.Finish(&framePassesDescriptor);
+       g_queue.Submit(1, &framePasses);
+@@ -452,6 +457,9 @@ void end_frame() noexcept {
+     if (canPresent && g_surface) {
+       ZoneScopedN("Present");
+       wgpu::ConvertibleStatus status = wgpu::Status::Error;
++      if (waitLast && at > std::chrono::steady_clock::now()) {
++        std::this_thread::sleep_until(at); // (before the surface's lock: nothing else waits for it meanwhile)
++      }
+       {
+         window::SurfaceLock surfaceLock;
+         if (window::is_presentable()) {
+diff --git a/GXRuntime/graphics/aurora/lib/gfx/common.cpp b/GXRuntime/graphics/aurora/lib/gfx/common.cpp
+index 12bbc14..6104280 100644
+--- a/GXRuntime/graphics/aurora/lib/gfx/common.cpp
++++ b/GXRuntime/graphics/aurora/lib/gfx/common.cpp
+@@ -596,6 +596,11 @@ const webgpu::Viewport* present_rect() noexcept { return g_presentRectSet ? &g_p
+ static int64_t g_presentTimeNs = 0;
+ void set_present_time(int64_t steadyNs) noexcept { g_presentTimeNs = steadyNs; }
+ int64_t take_present_time() noexcept { return std::exchange(g_presentTimeNs, 0); }
++// The wait for a frame's present time comes right before the present call, with the present blit submitted
++// (aurora.cpp end_frame), instead of before the blit
++static std::atomic<bool> g_presentWaitLast{false};
++void set_present_wait_last(bool on) noexcept { g_presentWaitLast.store(on, std::memory_order_relaxed); }
++bool present_wait_last() noexcept { return g_presentWaitLast.load(std::memory_order_relaxed); }
+ static void (*g_presentCallback)() = nullptr;
+ void set_present_callback(void (*callback)()) noexcept { g_presentCallback = callback; }
+ void (*present_callback() noexcept)() { return g_presentCallback; }
+diff --git a/GXRuntime/graphics/aurora/lib/gfx/common.hpp b/GXRuntime/graphics/aurora/lib/gfx/common.hpp
+index 61fffc9..4eebbee 100644
+--- a/GXRuntime/graphics/aurora/lib/gfx/common.hpp
++++ b/GXRuntime/graphics/aurora/lib/gfx/common.hpp
+@@ -292,6 +292,8 @@ const webgpu::Viewport* present_rect() noexcept;
+ // before presenting, so presents follow the host's clock instead of when the frame's commands ended.
+ void set_present_time(int64_t steadyNs) noexcept;
+ int64_t take_present_time() noexcept;
++void set_present_wait_last(bool on) noexcept;
++bool present_wait_last() noexcept;
+ // Called on the render worker right after each successful present (a host's frame-pacing log)
+ void set_present_callback(void (*callback)()) noexcept;
+ void (*present_callback() noexcept)();

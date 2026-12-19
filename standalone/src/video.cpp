@@ -59,6 +59,7 @@ void aurora_backend_set_guest_address_resolver(DolPlatformGuestAddressResolverFn
 int aurora_backend_surface_size(unsigned* width, unsigned* height);
 void aurora_backend_set_present_rect(int left, int top, int width, int height);
 void aurora_backend_set_present_time(long long steady_ns);
+void aurora_backend_set_present_wait_last(int on);
 void aurora_backend_set_present_callback(void (*callback)(void));
 void aurora_backend_set_frame_buffer_aspect_fit(int fit);
 void aurora_backend_set_frame_buffer_cover_auto(int cover);
@@ -861,6 +862,18 @@ bool VideoInit(bool headless)
       SDL_SetWindowFullscreen(window, true);
   if (PacingOn())
     aurora_backend_set_present_callback(PresentDone);
+#if !defined(__ANDROID__)
+  // Even frame delivery on desktop: a scheduled present (SchedulePresent) has its present blit submitted with the
+  // frame, and only the present call waits for the present time. Waiting before the blit left the surface's
+  // acquire, the blit and its submit between the wait and the present, a different time each frame: at 60 fps on
+  // a 120 Hz screen (Adreno 740, Turnip, gamescope) the presents were 16.7 ms apart at the median but 18.0-18.5
+  // at p90. SKIES_PRESENT_WAIT_LAST=0 keeps the old order. Android keeps it too: its present times are snapped
+  // to the display's refreshes with an offset measured for it (SnapToRefresh).
+  {
+    const char* v = std::getenv("SKIES_PRESENT_WAIT_LAST");
+    aurora_backend_set_present_wait_last(!v || std::atoi(v) != 0);
+  }
+#endif
 #if defined(__ANDROID__)
   VsyncGridStart();
 #endif
