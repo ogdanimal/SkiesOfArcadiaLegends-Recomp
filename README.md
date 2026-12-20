@@ -6,6 +6,29 @@ widescreen, 60 fps, camera control, save states and quality-of-life options.
 
 ## Where the project stands
 
+### 🚀 What's Next (as of December 19, 2026)
+
+Upcoming releases will focus on stability, rendering accuracy, performance,
+and quality-of-life improvements.
+
+| Release | Target Date | Focus | Planned Improvements |
+|---------|-------------|-------|----------------------|
+| **v0.95.0-beta** | December 25, 2026 | Stability and Input | Steam Deck fixes, transition stutter, audio crackling, menu fixes, shortcut customization, and improved diagnostics |
+| **v0.96.0-beta** | January 1, 2027 | Rendering and Performance | Interpolation fixes, camera smoothness, performance optimizations, widescreen corrections, and texture replacement |
+| **Future Release** | TBD | Features and Quality of Life | World map and discovery minimaps, controller lighting customization, and community-requested improvements |
+
+> [!NOTE]
+> Target dates are estimates and may change as development progresses.
+
+📋 **[View the full development roadmap and track progress →](https://github.com/ogdanimal/SkiesOfArcadiaLegends-Recomp/discussions/52)**
+
+> [!NOTE]
+> Release plans and priorities are subject to change as development progresses.
+> Watch this repository for release notifications and development updates.
+
+---
+
+**November 25, 2026**
 - **The new engine is the release to use.** The game runs on its own GameCube hardware layer instead of inside
   [Dolphin](https://dolphin-emu.org/), drawing through Direct3D 12, Vulkan, Direct3D 11, Metal or OpenGL ES. It has
   v0.83's features and is faster and smoother, most of all on weaker PCs, laptops and Android handhelds; this
