@@ -1,0 +1,819 @@
+// The world map's minimap and fast travel ([Skies] Minimap, MinimapPlaces, FastTravel; the in-game menu's
+// Gameplay tab). Nothing here changes the game's code: it reads the game's variables, draws through the menu's
+// overlay, and fast travel writes the ship's position.
+//
+// The minimap: while sailing, the map of the game's own world map menu in the top right corner (the compass
+// has the bottom right one) with the ship on it, decoded from the player's disc (field/sekai200.mld ..
+// sekai216.mld, one per stage of the story: three 256x256 CMPR textures). The ship is put where the world map
+// menu puts it (fn_800EDF04 in the European game), the places the player knows are the map view's pins. It
+// shows while the compass does and the camera follows the ship, so battles, cutscenes and the world map's menus
+// hide it.
+//
+// Missing discoveries ([Skies] MinimapDiscoveries, off by default: a spoiler): a "?" where each discovery the
+// player hasn't made yet is (discoveries.cpp).
+//
+// Fast travel: in the map view (Z, Map), Y on a known place moves the ship to just short of it.
+//
+// The addresses were read in the European game. The USA and Japanese ones are derived from where the variables
+// around them moved to; each is checked (a pointer by what it points at, the event flags by the game's own list
+// of known places), and what doesn't check out isn't drawn.
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "minimap.h"
+
+#include <algorithm>
+#include <array>
+#include <bit>
+#include <cfloat>
+#include <cmath>
+#include <cstring>
+#include <memory>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include <imgui.h>
+
+#include "discoveries.h"
+#include "dreamcast/DiscIO/SkiesUncensorConvert.h"
+#include "gxruntime/aurora_backend.h"
+#include "minimap_logo.inc"
+
+extern "C" void aurora_backend_set_overlay_texture(uint32_t id, uint32_t width, uint32_t height, const uint8_t* rgba);
+
+namespace host
+{
+namespace
+{
+constexpr u16 PAD_BUTTON_Y = 0x0800;
+
+bool IsEurope()
+{
+  return DiscHeader()[3] == 'P';
+}
+
+struct RegionAddress
+{
+  u32 usa;
+  u32 europe;
+  u32 japan;
+  operator u32() const
+  {
+    const u8 code = DiscHeader()[3];
+    return code == 'P' ? europe : code == 'J' ? japan : usa;
+  }
+};
+
+const RegionAddress GAME_MODE{0x803475CC, 0x8034ACEC, 0x80347048};  // 6 = field / world map
+const RegionAddress MAP_ID{0x80311AC4, 0x80315154, 0x80311544};     // 0x63 = the world map
+constexpr u32 WORLD_MAP = 0x63;
+// The field camera object's look-at point: on the world map, the ship
+const RegionAddress FIELD_CAMERA_LOOK_AT{0x80302F3C, 0x803065BC, 0x803029BC};
+// The camera manager: +8 points at the eye it copies, the field camera object's while sailing; the world map's
+// own menus (Z: Map, To the bridge, Save; X: the party menu) and its map view switch it to their own camera,
+// though the compass's task stays
+const RegionAddress CAMERA_MANAGER{0x80311970, 0x80314FF0, 0x803113F0};
+const RegionAddress FIELD_CAMERA_EYE{0x80302F94, 0x80306614, 0x80302A14};
+// The compass's task (its first word is its function, fn_8016CBA8 in the European game) and the ship's object
+// (a Ninja object: position, angles, scale), both small-data pointers (r13 - 0x7630, r13 - 0x7278)
+const RegionAddress COMPASS_FN{0x8016C204, 0x8016CBA8, 0x8016C1E4};
+const RegionAddress COMPASS_SLOT_GUESS{0x8034A7B0 - 0x3718, 0x8034A7B0, 0x8034A7B0 - 0x3718 - 0x580};
+const RegionAddress SHIP_SLOT_GUESS{0x8034AB68 - 0x3718, 0x8034AB68, 0x8034AB68 - 0x3718 - 0x580};
+constexpr u32 SEARCH_RANGE = 0x200;  // bytes either side of a guess
+constexpr u32 TASK_STATE = 25;       // the compass task's byte: 1 = shown (2 = going)
+constexpr u32 SHIP_POSITION = 0x38;
+constexpr u32 SHIP_YAW = 0x48;
+constexpr u32 SHIP_SCALE = 0x50;
+
+// The game patch's ws_config and ws_hud_aspect (patches/game/widescreen.c): where the HUD sits on a wide
+// picture (0 = the picture's edges, an aspect = the edges of a centred area that wide, < 0 = 4:3)
+constexpr u32 WS_CONFIG = 0x80002A00;
+constexpr u32 WS_CONFIG_MAGIC = 0x57534346;  // 'WSCF'
+constexpr u32 WS_HUD_ASPECT = 0x80002E9C;
+
+// The world map menu's map: 448x384, made of three 256x256 textures, each holding two 224x128 strips (the top
+// one the map's left half of a row, the bottom one its right half): ts0041N0, ts0041N1, ts0041N2 for row 0, 1,
+// 2, where N is the stage's own drawing of the map
+constexpr int MAP_WIDTH = 448;
+constexpr int MAP_HEIGHT = 384;
+constexpr int MAP_ROWS = 3;
+constexpr std::string_view MAP_TEXTURE_PREFIX = "ts0041";
+constexpr int CRESCENT_ISLE = 20;  // its number among the places (the order of their names in english.sot)
+// How the map covers the world (fn_800EDF04), by how much of it the story has opened: world units per map
+// pixel, and the map pixel of the world's origin
+struct MapProjection
+{
+  float scale;
+  float origin_x;
+  float origin_y;
+};
+constexpr std::array<MapProjection, 3> PROJECTIONS{
+    MapProjection{18.0f, 200.0f, 320.0f}, MapProjection{28.0f, 264.0f, 256.0f}, MapProjection{37.0f, 232.0f, 256.0f}};
+constexpr int WHOLE_WORLD = 2;
+// On the whole world's map the world wraps north to south: the map's bottom shows z in (-7200, -4800), moved up
+// by 14400
+constexpr float WRAP_LOW = -7200.0f;
+constexpr float WRAP_HIGH = -4800.0f;
+constexpr float WRAP = 14400.0f;
+
+// The world map's own data (r13 - 0x78CC, set up by fn_800EEBA0 as the map view opens): the map's stage (1-3),
+// the cursor (the magnifier, 640x480 screen units), the number of its sekai2NN.mld and that file's stage, and a
+// byte per place: 1 = the player knows it, so it has a pin
+const RegionAddress WORLD_MAP_SLOT_GUESS{0x8034A514 - 0x3718, 0x8034A514, 0x8034A514 - 0x3718 - 0x580};
+constexpr u32 WM_STAGE = 0x0;
+constexpr u32 WM_CURSOR_X = 0xC;
+constexpr u32 WM_CURSOR_Y = 0x10;
+constexpr u32 WM_VARIANT = 0x38;
+constexpr u32 WM_ENTRY_STAGE = 0x44;
+constexpr u32 WM_KNOWN = 0x314;
+constexpr u32 WM_SIZE = 0x334 + 8 * 29;
+constexpr u32 MAP_VIEW_BEFORE_SLOT = 0x10;  // a word this far before the pointer is 1 while the map view is open
+// The tables behind it: an entry per sekai2NN.mld (its stage, halfword, then a pointer to its file name), then
+// the places' map points per stage (29 x, y float pairs, -1 = no place on that map). Found by the first file's
+// name on the other discs.
+constexpr int VARIANTS = 17;
+constexpr int PLACES = 29;
+constexpr u32 MAP_TABLES_EUROPE = 0x802E2A40;
+constexpr u32 MAP_TABLE_ENTRY = 8;
+constexpr u32 PLACE_TABLE = MAP_TABLE_ENTRY * VARIANTS;
+constexpr u32 PLACE_TABLE_STAGE = 8 * PLACES;
+constexpr std::string_view FIRST_MAP_FILE = "/field/sekai200.mld";
+constexpr std::size_t MAP_FILE_COMMON = 13;  // "/field/sekai2"
+// The save data's story part, where fn_800EEBA0 reads which sekai2NN.mld it is (a byte at +6), and its event
+// flags (a bit array at +0x120, lowest bit first). Place i is known when flag 1280 + i is set and the stage's
+// map has a point for it, with fn_800EF634's exceptions: before map 15 place 26 is left out, from map 15 on
+// places 3 and 4, and place 5 once the flag word at +0x30 has bit 0x08000000.
+const RegionAddress STORY{0x8031409C - 0x3690, 0x8031409C, 0x8031409C - 0x3690 - 0x580};
+constexpr u32 STORY_VARIANT = 6;
+constexpr u32 STORY_FLAGS = 0x120;
+constexpr u32 PLACE_FLAG = 1280;
+constexpr u32 PLACE_5_WORD = 0x30;
+constexpr u32 PLACE_5_HIDDEN = 0x08000000;
+
+// The map view draws the map from (36, 52); fn_800EF570 picks the first known place whose pin, 8 above its
+// point, is within 16 of the cursor either way
+constexpr float MAP_SCREEN_X = 36.0f;
+constexpr float MAP_SCREEN_Y = 52.0f;
+constexpr float PIN_LIFT = 8.0f;
+constexpr float PIN_REACH = 16.0f;
+// The ship arrives this far short of the place, on the side it came from, facing it, at the height it was
+// flying at (the places' own points sit on their islands or in their rocks)
+constexpr float ARRIVE_SHORT = 700.0f;
+
+struct Place
+{
+  int id;
+  float x, y;  // map pixels
+};
+
+struct MapState
+{
+  int variant = 0;  // sekai200.mld + variant
+  int stage = WHOLE_WORLD;
+  u32 data = 0;  // the world map's own data, 0 if it isn't there
+  std::vector<Place> places;
+};
+
+// A world position on a stage's map, in map pixels (fn_800EDF04)
+ImVec2 MapPoint(int stage, float x, float z)
+{
+  const MapProjection& projection = PROJECTIONS[stage];
+  if (stage == WHOLE_WORLD && z > WRAP_LOW && z < WRAP_HIGH)
+    z += WRAP;
+  return ImVec2(projection.origin_x - x / projection.scale, projection.origin_y - z / projection.scale);
+}
+
+// What the last MinimapUpdate found to draw
+struct Shown
+{
+  bool map = false;
+  bool hint = false;
+  float x = 0.0f, z = 0.0f;
+  u32 yaw = 0;  // Ninja angle, 0x10000 = 360 degrees
+  float hud_aspect = 0.0f;
+  MapState state;
+  std::vector<ImVec2> missing;  // the discoveries not made yet, map pixels
+};
+Shown s_shown;
+
+// Found addresses, checked again at each use
+u32 s_compass_slot = 0;
+u32 s_world_map_slot = 0;
+u32 s_ship_slot = 0;
+u32 s_map_tables = 0;
+bool s_map_tables_searched = false;
+bool s_story_checked = false;  // the derived STORY gave the game's own map and known places once
+bool s_y_down = false;
+
+bool Enabled(const char* key, int fallback = 1)
+{
+  return SettingGet(SettingFile::Main, "Skies", key, fallback) != 0;
+}
+
+// An address the game could use as a pointer to size bytes (RamPtr takes any segment)
+bool InRam(u32 address, u32 size)
+{
+  return address >= 0x80000000u && address < 0x80000000u + RAM_SIZE && size <= 0x80000000u + RAM_SIZE - address;
+}
+
+float ReadFloat(u32 address)
+{
+  return std::bit_cast<float>(Read32(address));
+}
+
+template <typename Check>
+u32 Find(u32 guess, Check check)
+{
+  for (u32 offset = 0; offset <= SEARCH_RANGE; offset += 4)
+  {
+    if (check(guess + offset))
+      return guess + offset;
+    if (offset != 0 && check(guess - offset))
+      return guess - offset;
+  }
+  return 0;
+}
+
+bool OnWorldMap()
+{
+  return Read32(GAME_MODE) == 6 && Read32(MAP_ID) == WORLD_MAP;
+}
+
+bool CompassAt(u32 slot)
+{
+  if (!InRam(slot, 4))
+    return false;
+  const u32 task = Read32(slot);
+  return InRam(task, TASK_STATE + 1) && Read32(task) == COMPASS_FN;
+}
+
+// An object at scale 1 with a finite position
+bool ShipObjectAt(u32 slot)
+{
+  if (!InRam(slot, 4))
+    return false;
+  const u32 ship = Read32(slot);
+  if (!InRam(ship, SHIP_SCALE + 12))
+    return false;
+  for (u32 i = 0; i < 3; ++i)
+  {
+    if (ReadFloat(ship + SHIP_SCALE + 4 * i) != 1.0f)
+      return false;
+  }
+  return std::isfinite(ReadFloat(ship + SHIP_POSITION)) && std::isfinite(ReadFloat(ship + SHIP_POSITION + 8));
+}
+
+// The ship: that, and the field camera looks at it
+bool ShipAt(u32 slot)
+{
+  if (!ShipObjectAt(slot))
+    return false;
+  const u32 ship = Read32(slot);
+  return std::abs(ReadFloat(ship + SHIP_POSITION) - ReadFloat(FIELD_CAMERA_LOOK_AT)) < 200.0f &&
+         std::abs(ReadFloat(ship + SHIP_POSITION + 8) - ReadFloat(FIELD_CAMERA_LOOK_AT + 8)) < 200.0f;
+}
+
+bool WorldMapAt(u32 slot)
+{
+  if (!InRam(slot, 4))
+    return false;
+  const u32 data = Read32(slot);
+  if (!InRam(data, WM_SIZE))
+    return false;
+  const u32 stage = Read32(data + WM_STAGE);
+  return stage >= 1 && stage <= PROJECTIONS.size() && Read16(data + WM_VARIANT) < VARIANTS &&
+         Read16(data + WM_ENTRY_STAGE) == stage;
+}
+
+bool MapTablesAt(u32 tables)
+{
+  if (!InRam(tables, PLACE_TABLE + PLACE_TABLE_STAGE * static_cast<u32>(PROJECTIONS.size())))
+    return false;
+  for (u32 i = 0; i < VARIANTS; ++i)
+  {
+    const u32 stage = Read16(tables + MAP_TABLE_ENTRY * i);
+    const u32 name = Read32(tables + MAP_TABLE_ENTRY * i + 4);
+    if (stage < 1 || stage > PROJECTIONS.size() || !InRam(name, static_cast<u32>(FIRST_MAP_FILE.size())) ||
+        std::memcmp(RamPtr(name, MAP_FILE_COMMON), FIRST_MAP_FILE.data(), MAP_FILE_COMMON) != 0)
+    {
+      return false;
+    }
+  }
+  return true;
+}
+
+// The map tables: at the European game's address, or (looked for once) found by the first map file's name and
+// the entry pointing at it
+u32 MapTables()
+{
+  if (MapTablesAt(s_map_tables))
+    return s_map_tables;
+  if (MapTablesAt(MAP_TABLES_EUROPE))
+    return s_map_tables = MAP_TABLES_EUROPE;
+  if (s_map_tables_searched)
+    return 0;
+  s_map_tables_searched = true;
+  constexpr u32 START = 0x80200000, END = 0x80380000;
+  const std::string_view area(reinterpret_cast<const char*>(RamPtr(START, END - START)), END - START);
+  const std::size_t name = area.find(std::string_view(FIRST_MAP_FILE.data(), FIRST_MAP_FILE.size() + 1));
+  if (name != std::string_view::npos)
+  {
+    const u32 address = START + static_cast<u32>(name);
+    for (u32 at = START; at + 8 <= END; at += 4)
+    {
+      if (Read32(at + 4) == address && MapTablesAt(at))
+        return s_map_tables = at;
+    }
+  }
+  Log("[minimap] the world map's tables weren't found\n");
+  return 0;
+}
+
+// Which map the story is at and the places the player knows on it; false when it can't be told
+bool ReadMap(MapState* map)
+{
+  const u32 tables = MapTables();
+  const u32 variant = Read8(STORY + STORY_VARIANT);
+  if (tables == 0 || variant >= VARIANTS)
+    return false;
+  map->variant = static_cast<int>(variant);
+  map->stage = Read16(tables + MAP_TABLE_ENTRY * variant) - 1;
+  if (!WorldMapAt(s_world_map_slot))
+    s_world_map_slot = Find(WORLD_MAP_SLOT_GUESS, WorldMapAt);
+  map->data = s_world_map_slot != 0 ? Read32(s_world_map_slot) : 0;
+
+  const u32 points = tables + PLACE_TABLE + PLACE_TABLE_STAGE * static_cast<u32>(map->stage);
+  const u32 flags = STORY + STORY_FLAGS;
+  bool game_filled = false, same = true;
+  for (u32 i = 0; i < PLACES; ++i)
+  {
+    const float x = ReadFloat(points + 8 * i), y = ReadFloat(points + 8 * i + 4);
+    const u32 flag = PLACE_FLAG + i;
+    bool known = (Read32(flags + 4 * (flag >> 5)) >> (flag & 31) & 1) != 0 && x >= 0.0f && y >= 0.0f;
+    if (variant < 15 ? i == 26 : (i == 3 || i == 4))
+      known = false;
+    if (i == 5 && (Read32(flags + PLACE_5_WORD) & PLACE_5_HIDDEN) != 0)
+      known = false;
+    const bool by_game = map->data != 0 && Read8(map->data + WM_KNOWN + i) == 1;
+    game_filled |= by_game;
+    same &= known == by_game;
+    if (known && x <= MAP_WIDTH && y <= MAP_HEIGHT)
+      map->places.push_back({static_cast<int>(i), x, y});
+  }
+  // The USA and Japanese games' STORY is derived: used once it has given the same map and places as the game's
+  // own data, which is filled as the player opens the map view
+  if (IsEurope() || (game_filled && same && Read16(map->data + WM_VARIANT) == variant))
+    s_story_checked = true;
+  return s_story_checked;
+}
+
+bool ReadSailing(Shown* shown)
+{
+  if (Read32(CAMERA_MANAGER + 8) != FIELD_CAMERA_EYE)
+    return false;
+  if (!CompassAt(s_compass_slot))
+    s_compass_slot = Find(COMPASS_SLOT_GUESS, CompassAt);
+  if (s_compass_slot == 0 || Read8(Read32(s_compass_slot) + TASK_STATE) != 1)
+    return false;
+  if (!ShipAt(s_ship_slot))
+    s_ship_slot = Find(SHIP_SLOT_GUESS, ShipAt);
+  if (s_ship_slot == 0 || !ReadMap(&shown->state))
+    return false;
+  const u32 ship = Read32(s_ship_slot);
+  shown->x = ReadFloat(ship + SHIP_POSITION);
+  shown->z = ReadFloat(ship + SHIP_POSITION + 8);
+  shown->yaw = Read32(ship + SHIP_YAW) & 0xFFFF;
+  shown->hud_aspect = Read32(WS_CONFIG) == WS_CONFIG_MAGIC ? ReadFloat(WS_HUD_ASPECT) : -1.0f;
+  if (!std::isfinite(shown->hud_aspect))
+    shown->hud_aspect = 0.0f;
+  return true;
+}
+
+// The discoveries the player hasn't made, where the stage's map has them
+void ReadMissing(Shown* shown)
+{
+  if (!DiscoveriesReadable())
+    return;
+  for (int i = 0; i < DISCOVERIES; ++i)
+  {
+    float x = 0.0f, z = 0.0f;
+    if (DiscoveryMade(i) || !DiscoveryPosition(i, &x, &z))
+      continue;
+    const ImVec2 point = MapPoint(shown->state.stage, x, z);
+    if (point.x >= 0.0f && point.x <= MAP_WIDTH && point.y >= 0.0f && point.y <= MAP_HEIGHT)
+      shown->missing.push_back(point);
+  }
+}
+
+// ---- fast travel ---------------------------------------------------------------------------------------
+
+// The ship's object while the map view is open: where the minimap found it, or the European game's own pointer
+// (a state loaded with the map view open)
+u32 TravelShip()
+{
+  if (ShipObjectAt(s_ship_slot))
+    return Read32(s_ship_slot);
+  return IsEurope() && ShipObjectAt(SHIP_SLOT_GUESS) ? Read32(SHIP_SLOT_GUESS) : 0;
+}
+
+// The known place under the map view's cursor; false when there's none or the map view isn't open
+bool PlaceUnderCursor(MapState* map, Place* place)
+{
+  if (!OnWorldMap() || TravelShip() == 0 || !ReadMap(map) || map->data == 0 ||
+      Read32(s_world_map_slot - MAP_VIEW_BEFORE_SLOT) != 1)
+  {
+    return false;
+  }
+  const float cx = static_cast<float>(static_cast<s32>(Read32(map->data + WM_CURSOR_X)));
+  const float cy = static_cast<float>(static_cast<s32>(Read32(map->data + WM_CURSOR_Y)));
+  for (const Place& p : map->places)
+  {
+    if (std::abs(p.x + MAP_SCREEN_X - cx) < PIN_REACH && std::abs(p.y + MAP_SCREEN_Y - PIN_LIFT - cy) < PIN_REACH)
+    {
+      *place = p;
+      return true;
+    }
+  }
+  return false;
+}
+
+void TravelTo(const MapState& map, const Place& place)
+{
+  const u32 ship = TravelShip();
+  const MapProjection& projection = PROJECTIONS[map.stage];
+  const float place_x = (projection.origin_x - place.x) * projection.scale;
+  float place_z = (projection.origin_y - place.y) * projection.scale;
+  if (map.stage == WHOLE_WORLD && place_z > WRAP_LOW + WRAP)
+    place_z -= WRAP;
+  float away_x = ReadFloat(ship + SHIP_POSITION) - place_x;
+  float away_z = ReadFloat(ship + SHIP_POSITION + 8) - place_z;
+  const float length = std::sqrt(away_x * away_x + away_z * away_z);
+  if (length < 1.0f)
+  {
+    away_x = 0.0f;
+    away_z = 1.0f;
+  }
+  else
+  {
+    away_x /= length;
+    away_z /= length;
+  }
+  const float x = place_x + away_x * ARRIVE_SHORT;
+  const float z = place_z + away_z * ARRIVE_SHORT;
+  // Ninja angles: the ship's forward is (sin, cos) of its yaw; the high half counts whole turns
+  const float angle = std::atan2(-away_x, -away_z);
+  const u32 yaw = static_cast<u32>(std::lround(angle * (65536.0f / 6.28318530718f))) & 0xFFFF;
+  Write32(ship + SHIP_POSITION, std::bit_cast<u32>(x));
+  Write32(ship + SHIP_POSITION + 8, std::bit_cast<u32>(z));
+  Write32(ship + SHIP_YAW, (Read32(ship + SHIP_YAW) & 0xFFFF0000u) | yaw);
+  Log("[minimap] fast travel to place %d: ship at %.0f, %.0f\n", place.id, x, z);
+}
+
+// ---- the textures -----------------------------------------------------------------------------------------
+
+u32 Word(const std::vector<u8>& d, std::size_t p)
+{
+  return p + 4 <= d.size() ? static_cast<u32>(d[p]) << 24 | static_cast<u32>(d[p + 1]) << 16 |
+                                 static_cast<u32>(d[p + 2]) << 8 | d[p + 3] :
+                             0;
+}
+
+u16 Half(const std::vector<u8>& d, std::size_t p)
+{
+  return p + 2 <= d.size() ? static_cast<u16>(d[p] << 8 | d[p + 1]) : 0;
+}
+
+// Finds a map texture (MAP_TEXTURE_PREFIX, any digit, then row) in an MLD's texture archive (tools/uncensor/mldsplice.py: the header's
+// fifth word points at a count and 0x2C-byte records, name first and size at +0x28; the textures
+// follow, 32-byte aligned in field files), and returns where its CMPR pixels start, or 0.
+std::size_t FindCmprTexture(const std::vector<u8>& d, int row, int width, int height,
+                            std::string_view exact = {})
+{
+  const u32 table = Word(d, 16);
+  const u32 count = Word(d, table);
+  if (table == 0 || count == 0 || count > 4096 || table + 4 + 0x2Cull * count > d.size())
+    return 0;
+  std::size_t data = table + 4 + 0x2Cull * count;
+  const auto magic = [&](std::size_t p) {
+    return p + 4 <= d.size() &&
+           (std::memcmp(&d[p], "GCIX", 4) == 0 || std::memcmp(&d[p], "GBIX", 4) == 0 ||
+            std::memcmp(&d[p], "GVRT", 4) == 0);
+  };
+  if (!magic(data))
+    data = (data + 31) & ~std::size_t{31};
+  for (u32 i = 0; i < count; ++i)
+  {
+    const std::size_t record = table + 4 + 0x2Cull * i;
+    const std::size_t size = Word(d, record + 0x28);
+    const char* record_name = reinterpret_cast<const char*>(&d[record]);
+    const std::string_view entry(record_name, strnlen(record_name, 0x20));
+    if (!exact.empty() ? entry == exact :
+                         entry.size() == MAP_TEXTURE_PREFIX.size() + 2 &&
+                             entry.starts_with(MAP_TEXTURE_PREFIX) && entry.back() == '0' + row)
+    {
+      for (std::size_t p = data; p + 16 <= std::min(d.size(), data + 0x40); p += 4)
+      {
+        if (std::memcmp(&d[p], "GVRT", 4) != 0)
+          continue;
+        const std::size_t pixels = p + 16;
+        // Format 0x0E is CMPR (GameCube DXT1)
+        if (d[p + 11] != 0x0E || Half(d, p + 12) != width || Half(d, p + 14) != height ||
+            pixels + static_cast<std::size_t>(width) * height / 2 > d.size())
+        {
+          return 0;
+        }
+        return pixels;
+      }
+      return 0;
+    }
+    data += size;
+  }
+  return 0;
+}
+
+u32 Rgba565(u16 c)
+{
+  const u32 r = (c >> 11 & 31) * 255 / 31;
+  const u32 g = (c >> 5 & 63) * 255 / 63;
+  const u32 b = (c & 31) * 255 / 31;
+  return r | g << 8 | b << 16 | 0xFF000000u;
+}
+
+u32 Mix(u32 a, u32 b, u32 wa, u32 wb)
+{
+  u32 out = 0;
+  for (u32 shift = 0; shift < 32; shift += 8)
+  {
+    const u32 ca = a >> shift & 0xFF;
+    const u32 cb = b >> shift & 0xFF;
+    out |= (ca * wa + cb * wb) / (wa + wb) << shift;
+  }
+  return out;
+}
+
+// Decodes a CMPR texture (8x8 tiles of four 4x4 DXT1 blocks, big-endian) into RGBA8 pixels, with
+// the texture's pixel (tx, ty) going to out[(oy + ty - y0) * stride + ox + tx - x0] for the
+// part x0 <= tx < x1, y0 <= ty < y1.
+void DecodeCmprPart(const u8* src, int width, int height, int x0, int y0, int x1, int y1, int ox,
+                    int oy, std::vector<u32>* out, int stride = MAP_WIDTH)
+{
+  for (int ty = 0; ty < height; ty += 8)
+  {
+    for (int tx = 0; tx < width; tx += 8)
+    {
+      for (int sub = 0; sub < 4; ++sub, src += 8)
+      {
+        const int bx = tx + (sub & 1) * 4;
+        const int by = ty + (sub >> 1) * 4;
+        const u16 c0 = static_cast<u16>(src[0] << 8 | src[1]);
+        const u16 c1 = static_cast<u16>(src[2] << 8 | src[3]);
+        const u32 bits = static_cast<u32>(src[4]) << 24 | static_cast<u32>(src[5]) << 16 |
+                         static_cast<u32>(src[6]) << 8 | src[7];
+        std::array<u32, 4> colors;
+        colors[0] = Rgba565(c0);
+        colors[1] = Rgba565(c1);
+        if (c0 > c1)
+        {
+          colors[2] = Mix(colors[0], colors[1], 2, 1);
+          colors[3] = Mix(colors[0], colors[1], 1, 2);
+        }
+        else
+        {
+          colors[2] = Mix(colors[0], colors[1], 1, 1);
+          colors[3] = 0;
+        }
+        for (int y = 0; y < 4; ++y)
+        {
+          for (int x = 0; x < 4; ++x)
+          {
+            const int px = bx + x;
+            const int py = by + y;
+            if (px < x0 || px >= x1 || py < y0 || py >= y1)
+              continue;
+            const u32 index = bits >> (30 - 2 * (y * 4 + x)) & 3;
+            (*out)[static_cast<std::size_t>(oy + py - y0) * stride + ox + px - x0] =
+                colors[index];
+          }
+        }
+      }
+    }
+  }
+}
+
+// The overlay's texture IDs (menu.cpp's Sink counts ImGui's own up from 1)
+constexpr u32 TEXTURE_MAP = 0x534B0001;
+constexpr u32 TEXTURE_PIN = 0x534B0002;
+constexpr u32 TEXTURE_LOGO = 0x534B0003;
+
+// Each read once, or given up on (the map: per variant)
+int s_map_variant = -1;
+bool s_map_ready = false, s_pin_ready = false, s_logo_ready = false;
+
+void Upload(u32 id, int width, int height, const void* rgba)
+{
+  const auto* bytes = static_cast<const u8*>(rgba);
+  auto copy = std::make_shared<std::vector<u8>>(bytes, bytes + static_cast<std::size_t>(width) * height * 4);
+  VideoPost([id, width, height, copy] {
+    aurora_backend_set_overlay_texture(id, static_cast<u32>(width), static_cast<u32>(height), copy->data());
+  });
+}
+
+// The map view's pin (ts004003, 128x128 CMPR, the same in every stage's file): its head, needle and shadow are
+// this part of the texture, the needle's tip at PIN_TIP in it
+constexpr std::string_view PIN_TEXTURE = "ts004003";
+constexpr int PIN_X0 = 112, PIN_Y0 = 62, PIN_W = 16, PIN_H = 19;
+constexpr float PIN_TIP_X = 1.5f, PIN_TIP_Y = 16.5f;
+
+void LoadTextures(int variant)
+{
+  if (s_map_variant == variant)
+    return;
+  s_map_variant = variant;
+  s_map_ready = false;
+  if (!s_logo_ready)
+  {
+    Upload(TEXTURE_LOGO, SKIES_LOGO_WIDTH, SKIES_LOGO_HEIGHT, SKIES_LOGO_RGBA);
+    s_logo_ready = true;
+  }
+  const std::string name = "sekai" + std::to_string(200 + variant) + ".mld";
+  std::vector<u8> file, data;
+  if (!DiscReadFile("field/" + name, &file) ||
+      !DiscIO::SkiesUncensor::AklzDecompress(file.data(), file.size(), &data))
+  {
+    Log("[minimap] can't read field/%s\n", name.c_str());
+    return;
+  }
+  std::vector<u32> pixels(static_cast<std::size_t>(MAP_WIDTH) * MAP_HEIGHT, 0);
+  for (int row = 0; row < MAP_ROWS; ++row)
+  {
+    const std::size_t start = FindCmprTexture(data, row, 256, 256);
+    if (start == 0)
+    {
+      Log("[minimap] no world map in field/%s\n", name.c_str());
+      return;
+    }
+    DecodeCmprPart(&data[start], 256, 256, 0, 0, 224, 128, 0, row * 128, &pixels);
+    DecodeCmprPart(&data[start], 256, 256, 0, 128, 224, 256, 224, row * 128, &pixels);
+  }
+  Upload(TEXTURE_MAP, MAP_WIDTH, MAP_HEIGHT, pixels.data());
+  s_map_ready = true;
+  if (const std::size_t start = s_pin_ready ? 0 : FindCmprTexture(data, 0, 128, 128, PIN_TEXTURE); start != 0)
+  {
+    std::vector<u32> pin(PIN_W * PIN_H, 0);
+    DecodeCmprPart(&data[start], 128, 128, PIN_X0, PIN_Y0, PIN_X0 + PIN_W, PIN_Y0 + PIN_H, 0, 0, &pin, PIN_W);
+    Upload(TEXTURE_PIN, PIN_W, PIN_H, pin.data());
+    s_pin_ready = true;
+  }
+  Log("[minimap] world map field/%s\n", name.c_str());
+}
+
+void DrawHint(ImFont* font, const ImVec2& origin, float width, float height)
+{
+  const float unit = height / 480.0f;
+  const char* text = "Y: Fast travel here";
+  const float size = std::floor(15.0f * unit);
+  const ImVec2 extent = font->CalcTextSizeA(size, FLT_MAX, 0.0f, text);
+  const ImVec2 at(origin.x + (width - extent.x) / 2.0f, origin.y + height - 34.0f * unit);
+  ImDrawList* draw = ImGui::GetBackgroundDrawList();
+  draw->AddRectFilled(ImVec2(at.x - 8.0f * unit, at.y - 4.0f * unit),
+                      ImVec2(at.x + extent.x + 8.0f * unit, at.y + extent.y + 4.0f * unit), IM_COL32(40, 28, 14, 210),
+                      4.0f * unit);
+  draw->AddText(font, size, at, IM_COL32(255, 240, 210, 255), text);
+}
+}  // namespace
+
+bool MinimapUpdate()
+{
+  s_shown = {};
+  if (!OnWorldMap())
+    return false;
+  s_shown.map = Enabled("Minimap") && ReadSailing(&s_shown);
+  MapState map;
+  Place place;
+  s_shown.hint = !s_shown.map && Enabled("FastTravel") && PlaceUnderCursor(&map, &place);
+  if (s_shown.map)
+  {
+    LoadTextures(s_shown.state.variant);
+    s_shown.map = s_map_ready;
+    if (s_shown.map && Enabled("MinimapDiscoveries", 0))
+      ReadMissing(&s_shown);
+  }
+  return s_shown.map || s_shown.hint;
+}
+
+void MinimapFilterPad(PadStatus& pad)
+{
+  const bool y = (pad.buttons & PAD_BUTTON_Y) != 0;
+  const bool pressed = y && !s_y_down;
+  s_y_down = y;
+  if (!y || !Enabled("FastTravel"))
+    return;
+  // Y is the fast travel's while a known place is under the cursor (the map view doesn't use it)
+  MapState map;
+  Place place;
+  if (!PlaceUnderCursor(&map, &place))
+    return;
+  pad.buttons &= ~PAD_BUTTON_Y;
+  if (pressed)
+  {
+    TravelTo(map, place);
+    MenuMessage("Fast travel: close the map (B) to fly in", 2500);
+  }
+}
+
+void MinimapDraw(ImFont* font, bool below_fps)
+{
+  int left = 0, top = 0, picture_w = 0, picture_h = 0;
+  if (!VideoPictureRect(&left, &top, &picture_w, &picture_h) || picture_w <= 0 || picture_h <= 0)
+    return;
+  const float width = static_cast<float>(picture_w), height = static_cast<float>(picture_h);
+  const ImVec2 origin(static_cast<float>(left), static_cast<float>(top));
+  if (s_shown.hint)
+    DrawHint(font, origin, width, height);
+  if (!s_shown.map)
+    return;
+
+  // The HUD's area on the picture, as the game patch places it, in the game's 640x480 units
+  const float picture_aspect = width / height;
+  const float hud_aspect = s_shown.hud_aspect < 0.0f  ? 4.0f / 3.0f :
+                           s_shown.hud_aspect == 0.0f ? picture_aspect :
+                                                        std::min(s_shown.hud_aspect, picture_aspect);
+  const float unit = height / 480.0f;
+  const float right = origin.x + (width + height * hud_aspect) / 2.0f;
+  const float map_h = 150.0f * unit;
+  const float map_w = map_h * MAP_WIDTH / MAP_HEIGHT;
+  const ImVec2 p1(right - 16.0f * unit, origin.y + (below_fps ? 26.0f : 16.0f) * unit + map_h);
+  const ImVec2 p0(p1.x - map_w, p1.y - map_h);
+
+  ImDrawList* draw = ImGui::GetBackgroundDrawList();
+  const float frame = 2.0f * unit;
+  const ImVec2 f0(p0.x - frame, p0.y - frame), f1(p1.x + frame, p1.y + frame);
+  draw->AddRectFilled(f0, f1, IM_COL32(40, 28, 14, 200), 3.0f * unit);
+  draw->AddImage(static_cast<ImTextureID>(TEXTURE_MAP), p0, p1, ImVec2(0, 0), ImVec2(1, 1),
+                 IM_COL32(255, 255, 255, 235));
+  draw->AddRect(f0, f1, IM_COL32(120, 92, 52, 230), 3.0f * unit, 0, 1.5f * unit);
+
+  // The places the player knows as the map view's pins (the needle's tip on the place), Crescent Isle as the Blue
+  // Rogues' emblem; red dots if the pin can't be read
+  const auto on_map = [&](float x, float y) {
+    return ImVec2(p0.x + x * map_w / MAP_WIDTH, p0.y + y * map_h / MAP_HEIGHT);
+  };
+  if (Enabled("MinimapPlaces"))
+  {
+    for (const Place& p : s_shown.state.places)
+    {
+      const ImVec2 place = on_map(p.x, p.y);
+      if (p.id == CRESCENT_ISLE)
+      {
+        const float w = 15.0f * unit, h = w * SKIES_LOGO_HEIGHT / SKIES_LOGO_WIDTH;
+        draw->AddImage(static_cast<ImTextureID>(TEXTURE_LOGO), ImVec2(place.x - w / 2, place.y - h / 2),
+                       ImVec2(place.x + w / 2, place.y + h / 2));
+      }
+      else if (s_pin_ready)
+      {
+        const float scale = 0.75f * unit;
+        const ImVec2 at(place.x - PIN_TIP_X * scale, place.y - PIN_TIP_Y * scale);
+        draw->AddImage(static_cast<ImTextureID>(TEXTURE_PIN), at, ImVec2(at.x + PIN_W * scale, at.y + PIN_H * scale));
+      }
+      else
+      {
+        draw->AddCircleFilled(place, 3.2f * unit, IM_COL32(60, 20, 10, 220));
+        draw->AddCircleFilled(place, 2.4f * unit, IM_COL32(225, 35, 45, 255));
+      }
+    }
+  }
+
+  // The discoveries still missing: a "?" with a dark edge, over the pins
+  const float mark = std::max(1.0f, std::floor(13.0f * unit));
+  const ImVec2 mark_size = font->CalcTextSizeA(mark, FLT_MAX, 0.0f, "?");
+  const float edge = std::max(1.0f, 0.8f * unit);
+  for (const ImVec2& p : s_shown.missing)
+  {
+    const ImVec2 point = on_map(p.x, p.y);
+    const ImVec2 at(std::clamp(point.x - mark_size.x / 2, p0.x, p1.x - mark_size.x),
+                    std::clamp(point.y - mark_size.y / 2, p0.y, p1.y - mark_size.y));
+    for (int i = 0; i < 9; ++i)
+    {
+      if (i != 4)
+        draw->AddText(font, mark, ImVec2(at.x + (i % 3 - 1) * edge, at.y + (i / 3 - 1) * edge), IM_COL32(30, 16, 6, 255),
+                      "?");
+    }
+    draw->AddText(font, mark, at, IM_COL32(255, 222, 70, 255), "?");
+  }
+
+  // The ship, where the game's world map menu puts it
+  const ImVec2 ship_point = MapPoint(s_shown.state.stage, s_shown.x, s_shown.z);
+  const ImVec2 ship = on_map(std::clamp(ship_point.x, 0.0f, static_cast<float>(MAP_WIDTH)),
+                             std::clamp(ship_point.y, 0.0f, static_cast<float>(MAP_HEIGHT)));
+  // Heading: the world's +x and +z are the map's left and up
+  const float angle = static_cast<float>(s_shown.yaw) * (6.28318530718f / 65536.0f);
+  const ImVec2 dir(-std::sin(angle), -std::cos(angle));
+  const ImVec2 side(-dir.y, dir.x);
+  const float length = 7.0f * unit, half = 4.5f * unit;
+  const ImVec2 tip(ship.x + dir.x * length, ship.y + dir.y * length);
+  const ImVec2 back(ship.x - dir.x * length * 0.55f, ship.y - dir.y * length * 0.55f);
+  const ImVec2 wing_a(back.x + side.x * half, back.y + side.y * half);
+  const ImVec2 wing_b(back.x - side.x * half, back.y - side.y * half);
+  draw->AddTriangleFilled(tip, wing_a, wing_b, IM_COL32(220, 40, 30, 255));
+  draw->AddTriangle(tip, wing_a, wing_b, IM_COL32(255, 245, 225, 255), 1.2f * unit);
+}
+}  // namespace host

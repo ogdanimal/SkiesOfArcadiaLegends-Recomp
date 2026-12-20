@@ -161,6 +161,8 @@ u32 RtcSeconds();
 // dol_path: a DOL to boot instead of sys/main.dol (a game-patched one), or empty
 bool DiscOpen(const std::string& game_dir, const std::string& dol_path);
 bool DiscRead(u64 offset, void* out, u32 length);
+// A whole file by its path under files/ ("field/sekai200.mld"), as the game would read it
+bool DiscReadFile(const std::string& path, std::vector<u8>* out);
 std::string DiscPathAt(u64 offset);  // the file at a disc offset, relative to the game folder (traces)
 const u8* DiscHeader();  // boot.bin (0x440 bytes)
 // The console region the game boots on: the disc's, except the European game, which runs as an NTSC-U
@@ -362,6 +364,8 @@ void HdTexturesLog();  // video.cpp, every 600 frames: how many are in use
 int TexturePackCommand(const std::string& pack, bool remove);
 // The window's surface in pixels (false: no window; either pointer may be null)
 bool VideoSurfaceSize(unsigned* width, unsigned* height);
+// Where the game's picture is in the window (the game's thread; false before the first frame)
+bool VideoPictureRect(int* left, int* top, int* width, int* height);
 
 // ---- Dreamcast (dreamcast.cpp) ---------------------------------------------------------------------
 // The Dolphin build's Dreamcast features, its modules kept as they are (standalone/src/dreamcast/):
