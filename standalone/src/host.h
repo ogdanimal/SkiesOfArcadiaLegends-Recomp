@@ -271,7 +271,7 @@ InterpHandoff InterpFrameEndGame();
 // The same frame end on the video thread (not yet sent to Aurora): with interpolation on, keeps the
 // real picture in Aurora slot real_slot (0; -1: off or not fitting, present as usual); the replay
 // then keeps the in-between picture in real_slot + 1 when the frame pairs with the previous one.
-int InterpFrameEndVideo(const InterpHandoff& handoff, int real_slot, u64 id, bool late = false);
+int InterpFrameEndVideo(const InterpHandoff& handoff, int real_slot, u64 id, double late_ms, bool late = false);
 // The frame's replay, later on the video thread (after the copy and the next frame's tokens):
 // 1 the in-between picture kept, 0 not, -1 nothing to replay (InterpFrameEndVideo gave -1).
 int InterpReplayVideo();

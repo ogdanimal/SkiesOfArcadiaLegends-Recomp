@@ -3296,7 +3296,14 @@ void NoteDraw(const u8* p, u32 len)
 // they're off one is made now and then to measure it again: after a second, then after twice as long each
 // time, up to 30 s. Without it one slow moment (a battle's start) kept 60 fps off for the rest of the game.
 // SKIES_INTERP_ADAPTIVE=0: always (to measure the full cost).
+// That work leaves out the waits for the GPU (Aurora's present calls), so a GPU that can't draw the
+// in-betweens never stopped them: the Pocket 5 drew them all, 200 ms behind the clock, with the game at
+// 0.7-0.85x and gaps in the sound. So the clock counts too: a quarter of a second behind it without catching
+// up (a loading hitch does) stops them, for a second, then twice as long each time they fall behind again
+// within ten seconds of coming back, up to 30 s. SKIES_INTERP_LATE_MS=N: how far behind (0: the clock doesn't count).
 constexpr u32 TRIAL_FIRST = 30, TRIAL_LAST = 900;  // frames
+constexpr u32 LATE_FRAMES = 8, LATE_AGAIN = 3;  // in a row; the second soon after coming back
+constexpr double LATE_MS = 40.0;
 struct Budget
 {
   bool have_last = false;
@@ -3314,13 +3321,22 @@ struct Budget
   bool trial = false;  // that replay is due, its cost not counted yet
   u32 trial_tries = 0;  // frames it found nothing to blend in (the one before wasn't recorded)
   double frame = 0.0;  // the last frame's real-time budget, seconds
+  u32 late = 0;  // frames in a row behind the clock
+  double late_from = 0.0;  // how far, ms, at the first of them
+  u32 late_hold = 0;  // off because of that: the frame they may come back at
+  u32 late_wait = TRIAL_FIRST;
   bool display = false;  // FrameMode 2: video.cpp makes fewer pictures instead (InterpDisplayAllowed)
 };
 Budget s_budget;
 u64 s_skipped = 0;
 
-bool ReplayFits(u64 cycles)
+// late_ms: how far behind its guest time the frame's copy came
+bool ReplayFits(u64 cycles, double late_ms)
 {
+  static const double late_limit = [] {
+    const char* env = std::getenv("SKIES_INTERP_LATE_MS");
+    return env ? std::atof(env) : LATE_MS;
+  }();
   static const bool adaptive = [] {
     const char* env = std::getenv("SKIES_INTERP_ADAPTIVE");
     return !env || env[0] != '0';
@@ -3352,7 +3368,14 @@ bool ReplayFits(u64 cycles)
   const double need = b.work + (b.display ? 0.0 : b.replay);
   ++b.frames;
   if (b.on && b.frames == 300)
-    b.trial_wait = TRIAL_FIRST;  // on for ten seconds: the next time off starts over
+    b.trial_wait = b.late_wait = TRIAL_FIRST;  // on for ten seconds: the next time off starts over
+  const u32 late_frames = b.on && b.late_wait != TRIAL_FIRST ? LATE_AGAIN : LATE_FRAMES;
+  if (late_limit <= 0.0 || late_ms < late_limit)
+    b.late = 0;
+  else if (++b.late == 1)
+    b.late_from = late_ms;
+  else if (b.late >= late_frames && late_ms < b.late_from - 5.0)
+    b.late = 0;  // catching up: counted again from here
   if (b.on && need > 0.95 * budget)
   {
     b.on = false;
@@ -3363,13 +3386,26 @@ bool ReplayFits(u64 cycles)
     Log("[interp] replays off: %.1f ms of work and %.1f of replay in a %.1f ms frame\n", b.work * 1e3,
         b.replay * 1e3, budget * 1e3);
   }
+  else if (b.on && b.late >= late_frames)
+  {
+    b.on = false;
+    b.fitting = 0;
+    b.frames = 0;
+    b.trial = false;
+    b.trial_at = b.late_hold = b.late_wait;
+    b.late_wait = std::min(b.late_wait * 2, TRIAL_LAST);
+    Log("[interp] replays off: %.0f ms behind the clock (%.1f ms of work and %.1f of replay in a %.1f ms frame)\n",
+        late_ms, b.work * 1e3, b.replay * 1e3, budget * 1e3);
+  }
   else if (!b.on)
   {
-    b.fitting = need < 0.88 * budget ? b.fitting + 1 : 0;
+    const bool held = b.frames < b.late_hold || b.late != 0;
+    b.fitting = need < 0.88 * budget && !held ? b.fitting + 1 : 0;
     if (b.fitting >= 30)
     {
       b.on = true;
       b.frames = 0;
+      b.late_hold = 0;
       b.trial = false;
       Log("[interp] replays on again\n");
     }
@@ -3804,7 +3840,7 @@ void LogStats()
 }
 }  // namespace
 
-int InterpFrameEndVideo(const InterpHandoff& handoff, int real_slot, u64 id, bool late)
+int InterpFrameEndVideo(const InterpHandoff& handoff, int real_slot, u64 id, double late_ms, bool late)
 {
   Frame* const frame = static_cast<Frame*>(handoff.frame);
   // A replay that never came (no frame end can pass the next one's without it, but a state load)
@@ -3839,7 +3875,7 @@ int InterpFrameEndVideo(const InterpHandoff& handoff, int real_slot, u64 id, boo
     s_display_replays = 0;
   }
   // While replays don't fit, the frame is presented as at 30 fps (-1)
-  const bool fits = ReplayFits(handoff.cycles) && !late && !handoff.real_only;
+  const bool fits = ReplayFits(handoff.cycles, late_ms) && !late && !handoff.real_only;
   if (!fits)
     ++s_skipped;
   if (s_display_mode && s_display_cost > 0.0 && s_budget.frame > 0.0 && Throttled())

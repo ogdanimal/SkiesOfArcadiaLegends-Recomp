@@ -651,6 +651,14 @@ Linux headless (exit 20).
   in the menu too; F11 not when it's bound to a button or hotkey or is being bound. Enter reaches the game
   again once it's let go (`InputAltEnterButtons`). Graphics has a **Screen** row. All of them write
   `config.ini`'s `fullscreen`, the launcher's Screen setting. SDL's full screen is a borderless window.
+- **60 fps slowed the game down on a slow GPU** (v0.94 too). `ReplayFits` counts the video thread's own work, not its
+  waits in Aurora's present calls, so a GPU limit never stopped the in-betweens: the Pocket 5 in the Red Alarm room
+  (Resolution unset = the window's 1440x1080) drew 1,197 of 1,200, 200 ms behind the clock, at 0.67-0.89x with 7-10 s
+  of sound missing in 45 s. Now 8 frames in a row more than 40 ms behind the clock without catching up stop them, for
+  a second, then twice as long each time (up to 30 s; 3 frames within ten seconds of a return).
+  `SKIES_INTERP_LATE_MS=0`: off. Pocket 5: 1.00x, 0.14 s missing (first seconds after the state load), about 30
+  pictures a second there; at Resolution 1x the room holds 60. A Deck with the GPU overloaded (`SKIES_EFB_SCALE=8`,
+  MSAA 8x, tuning off): 0.40x -> 1.00x. Normal play on the Deck never triggers it.
 - **60 fps stayed off after a slow moment** (v0.94 too). `ReplayFits` (interp60.cpp) stops the in-between
   pictures when a frame's work plus their cost doesn't fit, and only making one measures that cost: after one
   slow moment the old cost stood and they never came back. While off, a single one is now made after 1, 2, 4 ..

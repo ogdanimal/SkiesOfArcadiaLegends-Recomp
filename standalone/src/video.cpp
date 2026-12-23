@@ -1867,10 +1867,15 @@ void FrameEndVideo(const FrameEnd& end)
   if ((end.frame % 600) == 1)
     HdTexturesLog();
   ArmDrawLog(end.frame);
+  // How far behind the throttle's clock the copy came (unthrottled runs have none)
+  const double late_ms =
+      end.wall.time_since_epoch().count() == 0
+          ? 0.0
+          : std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - end.wall).count();
   // FrameMode 2: the real picture kept here, its show time on the timeline (DisplayTickNow presents)
   if (end.interp.display)
   {
-    if (InterpFrameEndVideo(end.interp, RealSlot(end.frame), end.frame) >= 0 &&
+    if (InterpFrameEndVideo(end.interp, RealSlot(end.frame), end.frame, late_ms) >= 0 &&
         end.wall.time_since_epoch().count() != 0)
     {
       const double delay = std::max(PresentDelay(end.wall), 0.0);
@@ -1915,16 +1920,16 @@ void FrameEndVideo(const FrameEnd& end)
   // (ReplayVideo), both presented from the retraces
 
   // Optional catch-up for fixed 60 Hz only. Keep normal history rotation and present the real picture.
-  static const int late_ms = [] {
+  static const int late_limit = [] {
     const char* v = std::getenv("SKIES_LATE_MS");
     return v ? std::atoi(v) : 0;
   }();
-  const bool late = late_ms > 0 && end.interp.wanted && !end.interp.display &&
+  const bool late = late_limit > 0 && end.interp.wanted && !end.interp.display &&
                     end.wall.time_since_epoch().count() && !DumpWanted(end.frame) &&
-                    std::chrono::steady_clock::now() - end.wall > std::chrono::milliseconds(late_ms);
+                    std::chrono::steady_clock::now() - end.wall > std::chrono::milliseconds(late_limit);
   if (late && InterpTrace())
     Log("[late] real only %llu\n", static_cast<unsigned long long>(end.frame));
-  if (!end.interp.display && InterpFrameEndVideo(end.interp, RealSlot(end.frame), end.frame, late) >= 0)
+  if (!end.interp.display && InterpFrameEndVideo(end.interp, RealSlot(end.frame), end.frame, late_ms, late) >= 0)
   {
     s_shown.push_back(Shown{end.xfb, end.frame, false, 0, end.wall});
     if (InterpTrace())
