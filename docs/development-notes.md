@@ -683,7 +683,7 @@ repair never runs.
 `logos`, no game patch): the runtime ends the logo's hold (`fn_8022A728`'s frame count, `0x80347824`) and
 starts the second logo already faded out (its step, `0x80347820`). The game still leaves each state only when
 the font and the resident files are loaded, so the table above is complete: compared at the title with a
-normal start, no word differs on the three discs. About 6 s to the intro instead of 14. The Japanese health
+normal start, no word differs on the three discs. The intro starts at 8 s instead of 15 (skipped at 3.5 s; Windows). The Japanese health
 warning stays.
 
 Before ws20 (2026-10-11 to 10-12) the runtime pressed the buttons: Start through the logos, Continue,
