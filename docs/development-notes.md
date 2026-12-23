@@ -4399,7 +4399,7 @@ the order. The script engine runs only in the field, so a battle can't hang this
 ## Crackles going into a battle and out of it (issue #43, 2026-12-23)
 
 Heard on the Deck by the owner; the earlier tests missed them, as they ran at normal battle speed and mostly on the
-world map. `SKIES_SOUND_TRACE=1` (USA) logs each time the sound ran out, for how long, how much of that the game's
+world map. `SKIES_SOUND_TRACE=1` (USA; nothing with `--mute`, so set `[DSP] Volume = 0` for a silent run) logs each time the sound ran out, for how long, how much of that the game's
 thread worked, the battle's phases, and stretches without a new picture (`[still]`). Deck, through Steam, a random
 battle in the Valuan ship from walking to walking again, sound missing before -> now: normal speed 585 -> 0 ms, 3x
 978 -> 14 ms.
