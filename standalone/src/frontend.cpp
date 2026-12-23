@@ -335,4 +335,18 @@ void FrontendResolutionChanged(int scale)
   if (!frontend::SaveConfig(user, saved, &error))
     Log("can't save the new resolution to config.ini: %s\n", error.c_str());
 }
+
+void FrontendFullscreenChanged(bool fullscreen)
+{
+  if (s_config_user_dir.empty())
+    return;
+  const fs::path user = frontend::Utf8Path(s_config_user_dir);
+  frontend::ConfigResult saved = frontend::LoadConfig(user, false);
+  if (!saved || saved.fullscreen == fullscreen)
+    return;
+  saved.fullscreen = fullscreen;
+  std::string error;
+  if (!frontend::SaveConfig(user, saved, &error))
+    Log("can't save the Screen setting to config.ini: %s\n", error.c_str());
+}
 }  // namespace host

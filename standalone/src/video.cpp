@@ -819,6 +819,33 @@ void VideoSetTitleFps(double fps)
 #endif
 }
 
+static std::atomic<bool> s_fullscreen{false};
+
+bool VideoFullscreen()
+{
+  return s_fullscreen.load();
+}
+
+void VideoSetFullscreen(bool on)
+{
+#ifdef SKIES_STANDALONE_AURORA
+  if (!s_active || s_fullscreen.exchange(on) == on)
+    return;
+  VideoPost([on] {
+    SDL_Window* window = MainWindow();
+    if (window && SDL_SetWindowFullscreen(window, on))
+    {
+      Log("[video] full screen %s\n", on ? "on" : "off");
+      return;
+    }
+    Log("[video] full screen %s failed: %s\n", on ? "on" : "off", SDL_GetError());
+    s_fullscreen.store(!on);
+  });
+#else
+  (void)on;
+#endif
+}
+
 #ifdef SKIES_STANDALONE_AURORA
 static const char* BackendName(AuroraBackend backend)
 {
@@ -855,6 +882,32 @@ static void GamescopeWindowSize(unsigned& width, unsigned& height)
     Log("[video] Gamescope: the window opens at the screen's %ux%u\n", width, height);
   }
   SDL_QuitSubSystem(SDL_INIT_VIDEO);
+}
+#endif
+
+#if defined(SKIES_STANDALONE_AURORA) && defined(_WIN32)
+// Aurora opens the window with its picture at the screen's 0,0, which leaves the title bar above the screen:
+// nothing to move it by. In the middle of the free area, and no larger than that (a small or scaled-up screen).
+static void PlaceWindow()
+{
+  SDL_Window* const window = MainWindow();
+  SDL_Rect area{};
+  int width = 0, height = 0;
+  if (!window || !SDL_GetDisplayUsableBounds(SDL_GetDisplayForWindow(window), &area) ||
+      !SDL_GetWindowSize(window, &width, &height) || width <= 0 || height <= 0)
+    return;
+  int top = 0, left = 0, bottom = 0, right = 0;
+  SDL_GetWindowBordersSize(window, &top, &left, &bottom, &right);
+  const int free_width = area.w - left - right, free_height = area.h - top - bottom;
+  const double fit = std::min({1.0, static_cast<double>(free_width) / width, static_cast<double>(free_height) / height});
+  if (fit < 1.0 && fit > 0.0)
+  {
+    width = static_cast<int>(width * fit);
+    height = static_cast<int>(height * fit);
+    SDL_SetWindowSize(window, width, height);
+  }
+  SDL_SetWindowPosition(window, area.x + left + std::max(0, (free_width - width) / 2),
+                        area.y + top + std::max(0, (free_height - height) / 2));
 }
 #endif
 
@@ -956,10 +1009,14 @@ bool VideoInit(bool headless)
     return false;
   }
   aurora_backend_set_guest_address_resolver(ResolveGuestAddress, nullptr);
+#if defined(_WIN32)
+  if (!w && !h)
+    PlaceWindow();
+#endif
   // config.ini's Screen (the launcher's Fullscreen)
   if (g_window.fullscreen)
     if (SDL_Window* window = MainWindow())
-      SDL_SetWindowFullscreen(window, true);
+      s_fullscreen = SDL_SetWindowFullscreen(window, true);
   if (PacingOn())
     aurora_backend_set_present_callback(PresentDone);
 #if defined(__ANDROID__)
@@ -2473,6 +2530,7 @@ void VideoPadRead(u16 buttons[4], s8 sticks[4][4], u8 triggers[4][2], bool conne
   const auto input = VideoInputLock();
   DolPadState state[4];
   dol_platform_pad_read(state);
+  state[0].button &= static_cast<u16>(~InputAltEnterButtons());
   InputPoll();
   for (int i = 0; i < 4; ++i)
   {

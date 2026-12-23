@@ -436,7 +436,10 @@ int FrontendPrepare(const char* argv0, LaunchOptions& options);
 void FrontendError(const char* title, const std::string& message);
 // The in-game menu's Resolution, back into config.ini (which sets it at the next start)
 void FrontendResolutionChanged(int scale);
+void FrontendFullscreenChanged(bool fullscreen);  // its Screen, or Alt+Enter / F11, likewise
 void VideoSetTitleFps(double fps);  // FPS in the title, when config.ini says so (video.cpp)
+void VideoSetFullscreen(bool on);   // the game thread; a borderless window over the whole screen (video.cpp)
+bool VideoFullscreen();
 u32 VideoTakePicturesShown();  // the game's pictures presented (real and in-between) since the last call (video.cpp)
 
 // ---- settings (settings.cpp) -----------------------------------------------------------------------
@@ -512,6 +515,8 @@ bool InputResetDefaults(InputSlot slot);  // false (and a message) without the d
 bool InputKeyboardInUse();                // the keyboard was used after controller 1
 bool InputHasKeyboard();
 bool InputKeyBound(int scancode);  // an SDL scancode bound to any GameCube button or stick
+bool InputF11Free();               // F11 isn't bound to anything, nor being bound now
+u16 InputAltEnterButtons();        // the buttons Enter holds down only as part of Alt+Enter (the game thread)
 // The Menu (0) and Invincible (1) hotkeys, as controller 1's profile binds them ([SkiesHotkeys]; defaults
 // Back / Select + Escape, and the stick clicks): a bound button held on this gamepad, the bound key
 bool InputHotkeyHeld(void* sdl_gamepad, int hotkey);  // an SDL_Gamepad*

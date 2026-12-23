@@ -77,6 +77,7 @@ enum class Option
   SaveState,
   LoadState,
   AutoSave,
+  Screen,
   Picture,
   Hud,
   ShipHud,
@@ -120,7 +121,11 @@ enum class Option
 };
 
 constexpr std::array SAVES_ROWS{Option::SaveState, Option::LoadState, Option::AutoSave, Option::Quit};
-constexpr std::array GRAPHICS_ROWS{Option::Picture,    Option::Hud,          Option::ShipHud,
+constexpr std::array GRAPHICS_ROWS{
+#if !defined(__ANDROID__)
+                                   Option::Screen,
+#endif
+                                   Option::Picture,    Option::Hud,          Option::ShipHud,
                                    Option::CutsceneBars,
                                    Option::FrameRate,  Option::Resolution,   Option::Antialiasing,
                                    Option::TextureFilter, Option::Anisotropy, Option::Scaling,
@@ -309,6 +314,7 @@ struct Values
   int widescreen = 1;
   int hud = 2;
   int ship_hud = 0;  // 1 = the ship battle HUD centred, 2 = its Spirit bar and grid only (issue #25)
+  bool fullscreen = false;  // the window's own state (Alt+Enter changes it too), kept in config.ini
   int cutscene_bars = 0;  // 1 = the letterbox bars hidden (issue #34's request)
   int frame_mode = 0;
   int efb_scale = 0;
@@ -460,6 +466,7 @@ bool s_menu_key_down = false;
 std::atomic<bool> s_back_request{false};
 // F1 (desktop): save a state to the menu's slot, as the Dolphin build's F1 (issue #19), unless F1 is bound
 std::atomic<bool> s_f1_request{false};
+std::atomic<bool> s_alt_enter_request{false}, s_f11_request{false};  // full screen on or off (desktop)
 // The Invincible hotkey's keyboard key (none unless bound), latched as it goes down like the menu key
 std::atomic<bool> s_invincible_request{false};
 bool s_stick_click = false;
@@ -586,6 +593,7 @@ int MsaaRunning(int samples)
 Values ReadValues()
 {
   Values values;
+  values.fullscreen = VideoFullscreen();
   const int widescreen = Get(WIDESCREEN);
   values.widescreen = widescreen < 0 ? 1 : widescreen;
   const int hud = Get(HUD);
@@ -651,6 +659,11 @@ void Apply(const Values& values, const Values& before)
       changed = true;
     }
   };
+  if (values.fullscreen != before.fullscreen)
+  {
+    VideoSetFullscreen(values.fullscreen);
+    FrontendFullscreenChanged(values.fullscreen);
+  }
   set(WIDESCREEN, values.widescreen, before.widescreen);
   set(HUD, values.hud, before.hud);
   set(SHIP_HUD, values.ship_hud, before.ship_hud);
@@ -885,6 +898,9 @@ void Change(Option option, int direction, bool wrap)
     break;
   case Option::AutoSave:
     v.auto_save = Step(AUTO_SAVE_MINUTES, v.auto_save, direction, wrap);
+    break;
+  case Option::Screen:
+    v.fullscreen = !v.fullscreen;
     break;
   case Option::Picture:
     v.widescreen = Step(PICTURES, v.widescreen, direction, wrap);
@@ -2285,6 +2301,14 @@ bool SDLCALL MenuKeyWatch(void*, SDL_Event* event)
 #if !defined(__ANDROID__)
   if (mouse::Event(event))
     return true;
+  // Full screen: only noted here, as the window can't change inside its own event
+  if (event->type == SDL_EVENT_KEY_DOWN && !event->key.repeat)
+  {
+    if (event->key.scancode == SDL_SCANCODE_RETURN && (event->key.mod & SDL_KMOD_ALT))
+      s_alt_enter_request.store(true);
+    else if (event->key.scancode == SDL_SCANCODE_F11)
+      s_f11_request.store(true);
+  }
 #endif
   if (event->type == SDL_EVENT_KEY_DOWN && !event->key.repeat && event->key.scancode == SDL_SCANCODE_F1)
     s_f1_request.store(true);
@@ -2548,6 +2572,14 @@ void MenuFilterPad(PadStatus& pad)
   // Taken every frame, so an F1 pressed in the menu or during a Continue doesn't save later
   const bool f1 = s_f1_request.exchange(false);
   (void)f1;  // used by the Aurora build only
+  // Alt+Enter and F11 (unless a game button or hotkey has it) switch full screen, in the menu too
+  const bool f11 = s_f11_request.exchange(false);
+  if (s_alt_enter_request.exchange(false) || (f11 && InputF11Free()))
+  {
+    VideoSetFullscreen(!VideoFullscreen());
+    FrontendFullscreenChanged(VideoFullscreen());
+    s_staged.fullscreen = s_current.fullscreen = VideoFullscreen();  // an open menu's row
+  }
   // Taken every frame too, so a key pressed in the menu doesn't toggle after it closes
   const bool invincible_key = s_invincible_request.exchange(false);
   if (((keys.stick_click && !s_stick_click) || invincible_key) && s_mode == Mode::Closed)
@@ -2807,6 +2839,10 @@ void Draw(float scale)
       return {"Auto-save",
               v.auto_save <= 0 ? std::string("Off") : "Every " + std::to_string(v.auto_save) + " min",
               saves ? "Saves your place at quiet moments." : no_saves};
+    case Option::Screen:
+      return {"Screen", v.fullscreen ? "Fullscreen" : "Windowed",
+              "Fullscreen fills the screen without a border; Windowed plays in a window you can move and "
+              "resize. Alt+Enter or F11 switches too."};
     case Option::Picture:
       return {"Picture",
               v.widescreen == 2 ? "Match screen" :

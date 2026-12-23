@@ -1067,6 +1067,41 @@ bool InputKeyBound(int scancode)
   return false;
 }
 
+bool InputF11Free()
+{
+#ifdef SKIES_STANDALONE_AURORA
+  return s_capture.row < 0 && !InputKeyBound(SDL_SCANCODE_F11) && InputHotkeyKey(0) != SDL_SCANCODE_F11 &&
+         InputHotkeyKey(1) != SDL_SCANCODE_F11;
+#else
+  return false;
+#endif
+}
+
+u16 InputAltEnterButtons()
+{
+  u16 held = 0;
+#ifdef SKIES_STANDALONE_AURORA
+  // From Alt+Enter until Enter is let go, whichever key goes up first
+  static bool s_alt_enter = false;
+  int count = 0;
+  const bool* keys = SDL_GetKeyboardState(&count);
+  if (!keys || !keys[SDL_SCANCODE_RETURN])
+    s_alt_enter = false;
+  else if (keys[SDL_SCANCODE_LALT] || keys[SDL_SCANCODE_RALT])
+    s_alt_enter = true;
+  if (!s_alt_enter)
+    return 0;
+  u32 bindings = 0;
+  const PADKeyButtonBinding* buttons = PADGetKeyButtonBindings(PAD_CHAN0, &bindings);
+  for (u32 i = 0; buttons && i < bindings; ++i)
+  {
+    if (buttons[i].scancode == SDL_SCANCODE_RETURN)
+      held |= static_cast<u16>(buttons[i].padButton);
+  }
+#endif
+  return held;
+}
+
 int InputMappingRows()
 {
 #ifdef SKIES_STANDALONE_AURORA
