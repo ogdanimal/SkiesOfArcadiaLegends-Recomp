@@ -1,0 +1,231 @@
+diff --git a/tools/moderngekko_launcher.cpp b/tools/moderngekko_launcher.cpp
+index 5af99cd..340fb6c 100644
+--- a/tools/moderngekko_launcher.cpp
++++ b/tools/moderngekko_launcher.cpp
+@@ -1028,6 +1028,13 @@ int RunLauncher(int argc, char** argv, LauncherRestart* restart)
+   std::optional<std::string> import_texture_pack_only;
+   std::optional<std::string> move_data_only;
+   bool move_earlier_data_only = false;
++  // RecompLauncher's setup step and Play (recomplauncher.json), without the window. --game is read
++  // only with --prepare; without it, the arguments are read as before.
++  bool prepare_only = false;
++  bool play_only = false;
++  std::optional<fs::path> prepare_game;
++  for (int i = 1; i < argc; ++i)
++    prepare_only = prepare_only || std::string_view(argv[i]) == "--prepare";
+   for (int i = 1; i < argc; ++i)
+   {
+     if (std::string_view(argv[i]) == "-X11" || std::string_view(argv[i]) == "--x11")
+@@ -1046,6 +1053,12 @@ int RunLauncher(int argc, char** argv, LauncherRestart* restart)
+       move_data_only = argv[++i];
+     else if (std::string_view(argv[i]) == "--move-earlier-data")
+       move_earlier_data_only = true;
++    else if (std::string_view(argv[i]) == "--play")
++      play_only = true;
++    else if (prepare_only && std::string_view(argv[i]).starts_with("--game="))
++      prepare_game = fs::path(argv[i] + 7);
++    else if (prepare_only && std::string_view(argv[i]) == "--game" && i + 1 < argc)
++      prepare_game = argv[++i];
+   }
+ 
+   const fs::path release_directory = ExecutableDirectory(argv[0]);
+@@ -1055,7 +1068,8 @@ int RunLauncher(int argc, char** argv, LauncherRestart* restart)
+       moderngekko::frontend::FindUserDirectory(release_directory, default_user_directory);
+   if (user_directory_choice.missing)
+   {
+-    if (extract_only || import_save_only || import_dc_music_only || move_data_only)
++    if (extract_only || import_save_only || import_dc_music_only || move_data_only ||
++        prepare_only || play_only)
+     {
+       std::cerr << "the data folder " << moderngekko::frontend::PathUtf8(user_directory_choice.path)
+                 << " isn't there\n";
+@@ -1215,6 +1229,77 @@ int RunLauncher(int argc, char** argv, LauncherRestart* restart)
+       std::cout << extraction.status << ": " << *extraction.finished_game << '\n';
+     return success ? 0 : 1;
+   }
++  // RecompLauncher's setup step (recomplauncher.json's prepare), without the window: --game=DISC
++  // imports the disc as Select Disc does, with "progress <0-1> <text>" lines. Without --game (run
++  // again after an update), the import already there is brought up to this release's DOL patch.
++  if (prepare_only)
++  {
++    const auto progress = [](double value, const std::string& text)
++    { std::cout << "progress " << value << ' ' << text << std::endl; };
++    if (!prepare_game)
++    {
++      const fs::path game = ReadDefaultGame(user_directory, release_directory);
++      std::error_code ec;
++      bool changed = false;
++      std::string error;
++      const bool ready =
++          !game.empty() && fs::is_directory(game, ec) &&
++          ApplyBundledDolPatch(game, release_directory, &changed, &error) && [&]
++      {
++        const auto inspected = InspectForLauncher(game);
++        return inspected && RequiredGameError(*inspected.metadata, game, release_directory).empty();
++      }();
++      if (!ready)
++      {
++        std::cout << "wrong-input game The game needs your disc image again to be set up."
++                  << std::endl;
++        return 1;
++      }
++      progress(1, "Already built");
++      return 0;
++    }
++    ExtractionState extraction;
++    extraction.running = true;
++    bool success = false;
++    progress(0, "Opening your disc image");
++    std::thread worker(
++        [&] { success = ExtractDisc(*prepare_game, user_directory, release_directory, &extraction); });
++    std::string shown;
++    while (extraction.running)
++    {
++      std::this_thread::sleep_for(std::chrono::milliseconds(250));
++      std::string status;
++      {
++        std::lock_guard lock(extraction.mutex);
++        status = extraction.status;
++      }
++      if (status != shown && !status.empty())
++      {
++        progress(0.95 * extraction.completed / std::max(1u, extraction.total.load()), status);
++        shown = status;
++      }
++    }
++    worker.join();
++    if (!success)
++    {
++      const std::string& error = extraction.error;
++      // A disc that isn't this game (or can't be read): Easy Setup asks for another
++      for (const std::string_view input_error :
++           {"Dolphin rejected", "Dolphin could not read", "this disc", "this frontend requires",
++            "the selected image", "expected ", "extracted game validation failed"})
++      {
++        if (error.starts_with(input_error))
++        {
++          std::cout << "wrong-input game " << error << std::endl;
++          break;
++        }
++      }
++      std::cout << "Setting the game up from your disc image failed: " << error << std::endl;
++      return 1;
++    }
++    progress(1, extraction.status);
++    return 0;
++  }
+ #ifdef MODERNGEKKO_RELEASE_GAMES
+   // Settings, Saves' Import without the window and the picker (for tests): for the default game
+   if (import_save_only)
+@@ -1256,6 +1341,48 @@ int RunLauncher(int argc, char** argv, LauncherRestart* restart)
+                              config.error.c_str(), nullptr);
+     return 2;
+   }
++  // RecompLauncher's Play (recomplauncher.json's start), without the window: the imported game,
++  // started as Start Game starts it; the game's exit code is this one's
++  if (play_only)
++  {
++    const fs::path game = ReadDefaultGame(user_directory, release_directory);
++    std::error_code ec;
++    if (game.empty() || !fs::is_directory(game, ec))
++    {
++      std::cerr << "no game is set up in " << moderngekko::frontend::PathUtf8(user_directory)
++                << '\n';
++      return 1;
++    }
++    // Start Game, not Continue: the title screen
++    std::string error;
++    if (!WriteDolphinOption(user_directory, {"Dolphin.ini", "Skies", "AutoLoadCard"}, 0, &error))
++    {
++      std::cerr << "can't set up the start: " << error << '\n';
++      return 1;
++    }
++    std::vector<std::string> storage = {SiblingRunner(argv[0]).string(), "--game", game.string(),
++                                        "--user-dir", user_directory.string()};
++    if (use_wayland)
++      storage.emplace_back("--wayland");
++#if defined(__linux__)
++    else
++      storage.emplace_back("-X11");
++#endif
++    std::vector<const char*> arguments;
++    for (const std::string& argument : storage)
++      arguments.push_back(argument.c_str());
++    arguments.push_back(nullptr);
++    SDL_Process* process = SDL_CreateProcess(arguments.data(), false);
++    if (!process)
++    {
++      std::cerr << "can't start " << storage[0] << ": " << SDL_GetError() << '\n';
++      return 1;
++    }
++    int exit_code = 1;
++    const bool waited = SDL_WaitProcess(process, true, &exit_code);
++    SDL_DestroyProcess(process);
++    return waited ? exit_code : 1;
++  }
+ 
+ #if defined(__linux__)
+   SDL_SetHint(SDL_HINT_VIDEO_DRIVER, use_wayland ? "wayland" : "x11");
+@@ -2679,7 +2806,8 @@ int RunLauncher(int argc, char** argv, LauncherRestart* restart)
+       ImGui::TextUnformatted(folder.c_str());
+       ImGui::PopTextWrapPos();
+       control_column();
+-      ImGui::BeginDisabled(busy || kind == UserDirectoryKind::Portable);
++      ImGui::BeginDisabled(busy || kind == UserDirectoryKind::Portable ||
++                           kind == UserDirectoryKind::Launcher);
+       if (ImGui::Button("Change..."))
+       {
+         data_message.clear();
+@@ -2708,6 +2836,9 @@ int RunLauncher(int argc, char** argv, LauncherRestart* restart)
+         if (!SDL_OpenURL(folder.c_str()))
+           data_message = std::string("Couldn't open the folder: ") + SDL_GetError();
+       }
++      if (kind == UserDirectoryKind::Launcher)
++        describe("RecompLauncher keeps this game's data in the game's own folder, and moves, backs "
++                 "up and removes it with the game.");
+       if (kind == UserDirectoryKind::Portable)
+       {
+         describe("Portable: portable.txt beside the program keeps the data in this folder. Remove "
+diff --git a/tools/user_directory.cpp b/tools/user_directory.cpp
+index 9e682a4..5179c83 100644
+--- a/tools/user_directory.cpp
++++ b/tools/user_directory.cpp
+@@ -311,6 +311,9 @@ UserDirectoryChoice FindUserDirectory(const fs::path& executable_directory,
+                                       const fs::path& default_directory)
+ {
+   std::error_code ec;
++  // Started by RecompLauncher: its folder for this game, before portable.txt and the pointer
++  if (const fs::path launcher = EnvironmentPath(RECOMPLAUNCHER_DATA); launcher.is_absolute())
++    return {fs::path(launcher).make_preferred(), UserDirectoryKind::Launcher, false};
+   // Native separators throughout: shown in Settings, and a pointer written by hand may mix them
+   if (fs::exists(executable_directory / PORTABLE_MARKER, ec) ||
+       fs::exists(executable_directory / PORTABLE_MARKER_TXT_TXT, ec))
+diff --git a/tools/user_directory.hpp b/tools/user_directory.hpp
+index de777ef..777e85f 100644
+--- a/tools/user_directory.hpp
++++ b/tools/user_directory.hpp
+@@ -2,6 +2,7 @@
+ 
+ // Where the launcher and the runner keep the imported game, saves, settings and logs (the user
+ // directory, Dolphin's User folder). Both use these, so they always agree:
++//  0. RecompLauncher: RECOMPLAUNCHER_DATA, the folder it keeps for the game, wins over the rest.
+ //  1. Portable: a file named portable.txt beside the programs puts it in a User folder there.
+ //  2. Moved: Settings, Disc, Data folder moves it anywhere and leaves data-folder.txt in the
+ //     default folder, one UTF-8 line naming the new place.
+@@ -22,6 +23,7 @@ enum class UserDirectoryKind
+   Default,
+   Moved,
+   Portable,
++  Launcher,  // RECOMPLAUNCHER_DATA
+ };
+ 
+ struct UserDirectoryChoice
+@@ -39,6 +41,8 @@ inline constexpr std::string_view USER_DIRECTORY_POINTER = "data-folder.txt";
+ inline constexpr std::string_view PORTABLE_MARKER = "portable.txt";
+ // The same, named in Explorer with extensions hidden
+ inline constexpr std::string_view PORTABLE_MARKER_TXT_TXT = "portable.txt.txt";
++// Set by RecompLauncher to the folder it keeps for this game (its {data})
++inline constexpr const char* RECOMPLAUNCHER_DATA = "RECOMPLAUNCHER_DATA";
+ 
+ // The default folder named `name`, from the environment. `in_documents`: Documents/<name>.
+ std::filesystem::path DefaultUserDirectory(std::string_view name, bool in_documents);
