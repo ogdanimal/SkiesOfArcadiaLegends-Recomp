@@ -24,6 +24,7 @@ apply $MG moderngekko-no-dolphin-runner.patch
 apply $MG moderngekko-cutscene-bars.patch
 apply $MG moderngekko-disc-id.patch
 apply $MG moderngekko-recomplauncher.patch
+apply $MG moderngekko-launcher-highlight.patch
 for p in $(grep -v '^#' "$P/recompcore.series"); do
   apply $RC recompcore-$p.patch
 done

@@ -1,0 +1,51 @@
+diff --git a/tools/moderngekko_launcher.cpp b/tools/moderngekko_launcher.cpp
+index dc21239..0d2cef9 100644
+--- a/tools/moderngekko_launcher.cpp
++++ b/tools/moderngekko_launcher.cpp
+@@ -1938,6 +1938,10 @@ int RunLauncher(int argc, char** argv, LauncherRestart* restart)
+   // [Skies] AutoLoadCard for this launch, written at the launch whatever starts it (Continue from a
+   // card save sets it; Start, a state and netplay clear a value an earlier Continue left)
+   int launch_card_file = 0;
++  // The mouse (or a tap) was used last, not the pad or the keyboard: only then does the item under the
++  // pointer take the home menu's highlight. A pointer left lying there would light a second one.
++  bool pointer_used = false;
++  ImVec2 pointer_at{-1.0f, -1.0f};
+   while (!done)
+   {
+     bool controllers_changed = false;
+@@ -1990,6 +1994,23 @@ int RunLauncher(int argc, char** argv, LauncherRestart* restart)
+         }
+ #endif
+       }
++      if (event.type == SDL_EVENT_MOUSE_MOTION)
++      {
++        // The first one only says where the pointer already was
++        if (pointer_at.x >= 0.0f && (std::abs(event.motion.x - pointer_at.x) > 1.0f ||
++                                     std::abs(event.motion.y - pointer_at.y) > 1.0f))
++          pointer_used = true;
++        pointer_at = ImVec2(event.motion.x, event.motion.y);
++      }
++      else if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN)
++      {
++        pointer_used = true;
++      }
++      else if (event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN || event.type == SDL_EVENT_KEY_DOWN ||
++               (event.type == SDL_EVENT_GAMEPAD_AXIS_MOTION && std::abs(int{event.gaxis.value}) > 12000))
++      {
++        pointer_used = false;
++      }
+       if (event.type == SDL_EVENT_JOYSTICK_ADDED || event.type == SDL_EVENT_JOYSTICK_REMOVED ||
+           event.type == SDL_EVENT_GAMEPAD_REMAPPED)
+       {
+@@ -3622,7 +3643,10 @@ int RunLauncher(int argc, char** argv, LauncherRestart* restart)
+         // EnableNav: an invisible button is left out of pad and keyboard navigation otherwise
+         const bool pressed =
+             ImGui::InvisibleButton(menu[i].label, size, ImGuiButtonFlags_EnableNav);
+-        const bool lit = ImGui::IsItemHovered() || ImGui::IsItemFocused();
++        // One highlight, on the item A and Enter press: the pointer takes it along
++        const bool lit = ImGui::IsItemFocused();
++        if (!lit && pointer_used && ImGui::IsItemHovered())
++          ImGui::SetKeyboardFocusHere(-1);
+         ImDrawList* draw = ImGui::GetWindowDrawList();
+         if (lit)
+         {
