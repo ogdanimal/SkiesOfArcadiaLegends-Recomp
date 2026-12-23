@@ -4324,3 +4324,34 @@ tested together only like that; the European and Japanese discs, and every other
 - **Window size:** under Gamescope (`GAMESCOPE_WAYLAND_DISPLAY`, or `XDG_CURRENT_DESKTOP=gamescope`) a window opens
   at the screen's size, on any disc. Gamescope scales a window to fit, so the usual 1707x960 one was 16:9 with bars
   and Match screen followed it. `SKIES_WIDTH` / `SKIES_HEIGHT` still win.
+
+## Less work for the same picture (issue #43, 2026-12-22, branch `local/speed`)
+
+The Deck's stutter in fights had three parts: freezes (the game waits for the emulated drive), stretches at 30 fps
+(`SKIES_INTERP_AUDIO` holding the in-betweens while the sound queue is low) and in-betweens shown late. None of it is
+solved by a higher clock or by waiting busily; these make the work cheaper. Guest cycles, sound and pictures are the
+same as before in every scene compared.
+
+- **Drawing commands** (`hw_gpu.cpp`): a 32-byte burst inside a command that is still arriving is only appended.
+- **Generated code**: `dolrecomp-no-reservations.patch` leaves out the reservation clear of every store when the program
+  has no `lwarx` / `stwcx.` (this game has none).
+- **Single-precision helpers**: `recompcore-gxruntime-single-fast-path.patch`, a short path when the result is a zero or a
+  normal single. `tools/sa-single-math-test.sh` compares it with the versions before.
+- **The in-between's blend** (`interp60.cpp`): keys are sorted beside their indices, the replay reads the array copies in
+  place. A wide shot in the boss fight has 3,400-3,900 draws a frame (2,200 normally) and took 11-12 ms instead of 5-6.
+- **The present delay** (`video.cpp`): the first late picture raises it at once. It was counted again only every 30
+  pictures, so a heavier scene lost up to half a second of in-betweens. `SKIES_PRESENT_RISE=0`: as before.
+- **`SKIES_BATTLE_FILES=1`** (off by default, `hw_di.cpp`): attack effects, voices and 96-byte sound headers load without
+  the drive's seeks in battles. Still being tested.
+- **`SKIES_LATE_TRACE=1`**: how late each step of a picture ran, what each in-between cost and a fingerprint of its data.
+
+A module built for x86-64-v3 (`DOLRECOMP_LLVM_CPU=x86-64-v3`, C parts with `-march=x86-64-v3 -ffp-contract=off`) saves
+a further 2-6% on the game's thread. How to ship it beside a build for older processors is open.
+
+Deck, boss fight, 16:10, all of it together with that module (3 runs) against the release branch (7 runs): late
+in-betweens 3-5 against 33-47, frames held at 30 fps 6-7 against 5-33, freezes over 90 ms 2 against 5, the game's
+thread 52-53% against 62-63%.
+
+**The intro hangs with fast loading**, and that is the game's own script: `field/me299a.sct` waits for a 25-frame timer
+on an object that a parallel part removes after a 20-frame sleep; only a slow load of `a299a29.mld` between them keeps
+the order. The script engine runs only in the field, so a battle can't hang this way. Keep the drive's own speed there.
