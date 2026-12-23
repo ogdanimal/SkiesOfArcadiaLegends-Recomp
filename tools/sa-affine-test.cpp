@@ -51,7 +51,9 @@ void reject(){
  }
  save32(ptr(A),0);
 }
+int CopyTest();  // sa-copy-test.cpp
 int main(){
+ if(CopyTest())return 1;
  std::vector<B> mem(24*1024*1024);
  host::g_ram=mem.data();
  save32(ptr(0x8034689c),0x3f800000);

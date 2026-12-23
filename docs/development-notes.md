@@ -4346,6 +4346,11 @@ tested together only like that; the European and Japanese discs, and every other
 - The log says `[host] Steam Deck tuning: on` or `off`; without that line it doesn't apply.
 - `SKIES_AFFINE` is read by the USA module, not the host: `tools/module-linux.sh` links
   `standalone/module/affine-us.*` around the matrix routine `0x80238a00`. `tools/sa-affine-test.sh` compares the two.
+- `SKIES_COPY` is the module's too: `standalone/module/copy-us.cpp` around the game's `memcpy` (`0x80005520`), which
+  copies byte by byte and was 15% of the work just after a special attack at 4x, 2.5% later. It does up to 62 bytes of a
+  time slice at once with the same registers, flags and cycles, and the slices end where they did (the same test: 200,000
+  copies, a million slices). Boss fight at 4x on the Deck, two runs each: 16 and 13 ms of sound missing without it, 12
+  and 7 with it, at 2.8x and 2.9x.
 - **The cost:** `SKIES_INTERP_AUDIO` stops the in-between pictures while the sound queue runs low, so 60 fps turns
   into 30 for a while.
 - **Window size:** under Gamescope (`GAMESCOPE_WAYLAND_DISPLAY`, or `XDG_CURRENT_DESKTOP=gamescope`) a window opens

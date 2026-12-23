@@ -23,7 +23,7 @@ struct Switch
 constexpr Switch SWITCHES[] = {
     // Loading into and out of a battle on the world map
     {"SKIES_DI_BATTLE", "1"}, {"SKIES_MAP_DECODE", "1"}, {"SKIES_MODEL_TRIAL", "1"}, {"SKIES_MODEL_FOLD", "1"},
-    {"SKIES_ANTONIO_ENTRY", "1"}, {"SKIES_AFFINE", "1"},
+    {"SKIES_ANTONIO_ENTRY", "1"}, {"SKIES_AFFINE", "1"}, {"SKIES_COPY", "1"},
     // Waits for the music and the voices jump to the drive's next event
     {"SKIES_MUSIC_WAIT", "1"}, {"SKIES_ENTRY_MUSIC_WAIT", "1"}, {"SKIES_VOICE_WAIT", "1"}, {"SKIES_DSP_WAIT", "1"},
     {"SKIES_LOAD_WAIT", "1"}, {"SKIES_ENTRY_INFO", "1"},
