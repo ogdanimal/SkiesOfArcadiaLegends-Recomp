@@ -1667,7 +1667,8 @@ int GiveWay(Place place, int quarters)
   }();
   const std::chrono::duration<double> step = std::min<Clock::duration>(now - s_give_poll, std::chrono::milliseconds(50));
   s_give_poll = now;
-  if (Read32(NORMAL_SPEED) == 1)
+  const bool special = Read32(NORMAL_SPEED) == 1;
+  if (special)
   {
     s_ramp_since = now;
     s_tried = 4;
@@ -1712,11 +1713,12 @@ int GiveWay(Place place, int quarters)
   quarters = s_tried = std::min(quarters, s_most);
   const double behind = std::clamp((ThrottleLate() - GIVE_FROM_MS) / (GIVE_ALL_MS - GIVE_FROM_MS), 0.0, 1.0);
   const int gives = std::min(quarters, 16 - static_cast<int>(behind * 12 + 0.5));
-  if (Read32(NORMAL_SPEED) != 1)
-  {
-    s_at_speed += step;
-    s_speeds += step * (gives / 4.0);
-  }
+  // The game says a special attack plays only at a speed above 1x: at 1x it took it back, the speed went up again, and
+  // 60 fps switched on and off up to 15 times a second
+  if (special)
+    return std::max(gives, 5);
+  s_at_speed += step;
+  s_speeds += step * (gives / 4.0);
   return gives;
 }
 

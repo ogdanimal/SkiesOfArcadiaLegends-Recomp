@@ -4433,6 +4433,11 @@ battle in the Valuan ship from walking to walking again, sound missing before ->
   (`recompcore-gxruntime-unseen-frames.patch`). `SKIES_FAST_PRESENTS=1`: as before. Deck at its slow 2.0 GHz, 4x, sound
   missing before -> now with the next item: two scripted boss fights 118 -> 33-36 ms and 92 -> 23 ms, the ship's random
   battle 39-47 -> 0. Left: once a fight, as the first special attack ends and the next files are unpacked.
+- **Never 1x during a special attack** (`GiveWay`): the game sets `qol_normal_speed` only at a speed above 1x, so giving
+  1x there made it take the special back, which raised the speed again: 60 fps on and off up to 15 times a second, and
+  pictures 50-70 ms apart. In boss fights at 4x on the Deck 82-272 switches became 7-9, and 29-35 pictures more than
+  50 ms apart in 600 became 1. Count `[interp] frame interpolation` lines and read `[present-pacing]` in a speed test,
+  not the sound alone.
 - **A battle remembers what the device holds** (`GiveWay`): a quarter less for each second it is behind above 2x, a quarter
   more for each second it keeps up at its most; not below 2x, and not counted before the first command or on the way up
   below 3x. A device that fell behind lately plays the opening shots at 2x, and works up again after a spell or special
