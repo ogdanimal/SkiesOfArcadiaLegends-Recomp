@@ -246,11 +246,33 @@ bool BattleRead(u64 offset)
   return std::find(std::begin(assets), std::end(assets), name) != std::end(assets);
 }
 
+// SKIES_BATTLE_FILES=1 (USA): in a battle on any map, what the game stops drawing for while an attack starts is read
+// without the drive's seeks: spell and attack effects (f0500080.mlk, pcp00.mlk), voices (stv01.samp, .info) and the
+// 96-byte headers of the streamed effects. World map battles read everything like that already. Scripts, models
+// and the rest keep the drive's timing: the USA intro's script stalls when its files come too soon.
+bool BattleEffectRead(u64 offset, u32 length)
+{
+  static const bool enabled = [] {
+    const char* value = std::getenv("SKIES_BATTLE_FILES");
+    return value && std::string_view(value) == "1";
+  }();
+  if (!enabled || Read32(0x803475cc) != 7)
+    return false;
+  const std::string name = DiscPathAt(offset);
+  const auto matches = [&name](std::string_view pattern) {  // # = a digit
+    return name.size() == pattern.size() &&
+           std::equal(name.begin(), name.end(), pattern.begin(),
+                      [](char c, char p) { return p == '#' ? c >= '0' && c <= '9' : c == p; });
+  };
+  return matches("f#######.mlk") || matches("pcp##.mlk") || matches("stv##.samp") || matches("stv##.info") ||
+         (length == 0x60 && name.ends_with(".dsp"));
+}
+
 // Cycles until a read of LENGTH bytes at OFFSET completes, and the buffer's state after it
 // (ScheduleReads; Dolphin completes each ECC block apart, but the game sees only the last one's interrupt)
 u64 ReadLatency(u64 offset, u32 length)
 {
-  if (Fast() || (s_battle_enabled && (BattleRead(offset) || AntonioEntryRead(offset, length))))
+  if (Fast() || (s_battle_enabled && (BattleRead(offset) || AntonioEntryRead(offset, length) || BattleEffectRead(offset, length))))
     return CPU_HZ / 10000 + static_cast<u64>(length) * (CPU_HZ / 1000000) / 16;
   const u64 now = Now();
   bool seek = false;
