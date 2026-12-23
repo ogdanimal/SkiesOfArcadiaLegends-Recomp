@@ -136,6 +136,10 @@ PGO profile. The profiles are trained with
 ```sh
 MODULE_TABLES_INC=codegen/linux/generated/module_tables.inc \
   tools/module-linux.sh codegen/linux/generated build/module-linux
+# Optional: the same for x86-64-v3 processors (package it with MODULE_V3=build/module-linux-v3/gGEAE8P_recomp.so)
+CFLAGS="-march=x86-64-v3 -ffp-contract=off" CXXFLAGS="-march=x86-64-v3 -ffp-contract=off" \
+  MODULE_TABLES_INC=codegen/linux-v3/generated/module_tables.inc \
+  tools/module-linux.sh codegen/linux-v3/generated build/module-linux-v3
 MODULE_TABLES_INC=codegen/linux-eu/generated/module_tables.inc GAME_ID=GEAP8P \
   tools/module-linux.sh codegen/linux-eu/generated build/module-linux-eu
 MODULE_TABLES_INC=codegen/linux-jp/generated/module_tables.inc GAME_ID=GEAJ8P \

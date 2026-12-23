@@ -1224,7 +1224,13 @@ int main(int argc, char** argv)
   if (module.empty())
     module = DefaultModule(disc_id, argv[0]);
   if (!LoadModule(module.c_str()))
-    return 1;
+  {
+    // A damaged copy in v3/ (frontend.cpp): the usual module beside the program does the same
+    const std::filesystem::path path(module);
+    const std::string usual = (path.parent_path().parent_path() / path.filename()).string();
+    if (path.parent_path().filename() != "v3" || !LoadModule(usual.c_str()))
+      return 1;
+  }
   if (disc_id != ModuleGameId())
     Log("[host] warning: disc %s, module built for %s\n", disc_id.c_str(), ModuleGameId());
   if (!Boot(game) || !VerifyModule())

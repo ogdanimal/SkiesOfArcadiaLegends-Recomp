@@ -4346,7 +4346,13 @@ same as before in every scene compared.
 - **`SKIES_LATE_TRACE=1`**: how late each step of a picture ran, what each in-between cost and a fingerprint of its data.
 
 A module built for x86-64-v3 (`DOLRECOMP_LLVM_CPU=x86-64-v3`, C parts with `-march=x86-64-v3 -ffp-contract=off`) saves
-a further 2-6% on the game's thread. How to ship it beside a build for older processors is open.
+a further 2-6% on the game's thread. The Linux packages carry it as a second USA module, `v3/gGEAE8P_recomp.so`
+(`tools/codegen-targets.txt`'s `linux-v3`, `MODULE_V3` in `tools/build-release-linux.sh`), about 38 MB more to download.
+The runner takes it if the processor has x86-64-v3 (`HostRunsV3Modules`, `frontend.cpp`; `SKIES_MODULE_V3=0`: never), and
+the usual one if it's missing, cut off or doesn't load. The log's `[cpu] module` line says which. Save states work with both:
+`ModuleFingerprint` is made of the game's addresses and code, not the host's. One file with both versions
+(`--targets=host,x86-64-v3`) saves nothing, misses the profile and the affine path for its v3 half, and asks CPUID at
+every dispatch on Windows.
 
 Deck, boss fight, 16:10, all of it together with that module (3 runs) against the release branch (7 runs): late
 in-betweens 3-5 against 33-47, frames held at 30 fps 6-7 against 5-33, freezes over 90 ms 2 against 5, the game's

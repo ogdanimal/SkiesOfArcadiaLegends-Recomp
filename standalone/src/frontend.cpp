@@ -19,6 +19,7 @@
 #include "user_directory.hpp"
 
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -32,6 +33,8 @@
 #include <windows.h>
 #elif defined(__APPLE__)
 #include <mach-o/dyld.h>
+#elif defined(__linux__)
+#include <elf.h>
 #endif
 
 #ifndef SKIES_USER_DIRECTORY_NAME
@@ -87,6 +90,41 @@ fs::path DataDirectory(const fs::path& program_directory)
     return contents / "Resources";
 #endif
   return program_directory;
+}
+
+// The Linux packages have some games' modules twice: the usual one runs on every x86-64 processor, and the one in v3/ is
+// the same code compiled for x86-64-v3 (AVX2, FMA, BMI: Intel since 2013, AMD since 2015, the Steam Deck), which takes
+// less of the game's thread. Same results, same save states. SKIES_MODULE_V3=0 keeps the usual one.
+constexpr const char* MODULE_V3_FOLDER = "v3";
+
+bool HostRunsV3Modules()
+{
+#if defined(__linux__) && !defined(__ANDROID__) && defined(__x86_64__)
+  const char* option = std::getenv("SKIES_MODULE_V3");
+  if (option && !std::strcmp(option, "0"))
+    return false;
+  __builtin_cpu_init();
+  return __builtin_cpu_supports("x86-64-v3");
+#else
+  return false;
+#endif
+}
+
+// Loading a module that was cut off (an extraction that ran out of space) ends the program with a bus error, so its
+// section headers, which are at the end, must be inside the file
+bool WholeModule(const fs::path& path)
+{
+#if defined(__linux__) && !defined(__ANDROID__)
+  std::ifstream file(path, std::ios::binary);
+  Elf64_Ehdr header{};
+  std::error_code ec;
+  const std::uintmax_t size = fs::file_size(path, ec);
+  return !ec && file.read(reinterpret_cast<char*>(&header), sizeof(header)) &&
+         !std::memcmp(header.e_ident, ELFMAG, SELFMAG) &&
+         header.e_shoff + std::uintmax_t{header.e_shnum} * header.e_shentsize <= size;
+#else
+  return fs::is_regular_file(path);
+#endif
 }
 
 std::string ModuleName(const std::string& disc_id)
@@ -243,12 +281,15 @@ int FrontendPrepare(const char* argv0, LaunchOptions& o)
     }
   }
 
-  // The module beside the program, else one the player put in the data folder
+  // The module beside the program (the one in v3/ on a processor that runs it), else one the player put in the data
+  // folder
   if (o.module.empty() && !disc_id.empty())
   {
     const std::string name = ModuleName(disc_id);
     std::error_code ec;
-    if (fs::is_regular_file(program_directory / name, ec))
+    if (HostRunsV3Modules() && WholeModule(program_directory / MODULE_V3_FOLDER / name))
+      o.module = frontend::PathUtf8(program_directory / MODULE_V3_FOLDER / name);
+    else if (fs::is_regular_file(program_directory / name, ec))
       o.module = frontend::PathUtf8(program_directory / name);
     else if (fs::is_regular_file(user / "StaticRecompModules" / name, ec))
       o.module = frontend::PathUtf8(user / "StaticRecompModules" / name);
