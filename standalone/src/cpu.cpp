@@ -189,10 +189,9 @@ void Fatal(const char* fmt, ...)
   std::_Exit(1);  // no static destructors: Dawn aborts when torn down mid-frame
 }
 
-u32 Read32(u32 address)
+u32 Read32Mmio(u32 address)
 {
-  const u8* p = RamPtr(address, 4);
-  return p ? BE32(p) : static_cast<u32>(MmioRead(address, 4));
+  return static_cast<u32>(MmioRead(address, 4));
 }
 u16 Read16(u32 address)
 {

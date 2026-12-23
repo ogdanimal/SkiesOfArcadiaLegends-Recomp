@@ -64,7 +64,7 @@ inline u8* RamPtr(u32 address, u32 size)
   const u32 physical = address & 0x1FFFFFFFu;
   return physical + size <= RAM_SIZE ? g_ram + physical : nullptr;
 }
-u32 Read32(u32 address);
+u32 Read32Mmio(u32 address);  // outside RAM
 u16 Read16(u32 address);
 u8 Read8(u32 address);
 void Write32(u32 address, u32 value);
@@ -73,6 +73,11 @@ void Write8(u32 address, u8 value);
 inline u32 BE32(const u8* p)
 {
   return (u32(p[0]) << 24) | (u32(p[1]) << 16) | (u32(p[2]) << 8) | p[3];
+}
+inline u32 Read32(u32 address)
+{
+  const u8* p = RamPtr(address, 4);
+  return p ? BE32(p) : Read32Mmio(address);
 }
 inline u16 BE16(const u8* p)
 {

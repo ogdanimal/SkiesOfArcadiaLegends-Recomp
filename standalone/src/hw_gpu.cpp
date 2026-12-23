@@ -186,6 +186,9 @@ void LoadCpReg(VertexState& s, u8 reg, u32 value)
   }
 }
 
+// The bytes the last command CommandLength found incomplete needs at least: its length, or enough to know it.
+u32 s_needed = 0;
+
 // Length of the command at p, 0 when it is not complete in avail bytes.
 u32 CommandLength(const VertexState& s, const u8* p, u32 avail)
 {
@@ -194,7 +197,10 @@ u32 CommandLength(const VertexState& s, const u8* p, u32 avail)
   if (cmd & 0x80)
   {
     if (avail < 3)
+    {
+      s_needed = 3;
       return 0;
+    }
     len = 3 + BE16(p + 1) * VertexSize(s, cmd & 7);
   }
   else
@@ -211,7 +217,10 @@ u32 CommandLength(const VertexState& s, const u8* p, u32 avail)
       break;
     case 0x10:
       if (avail < 5)
+      {
+        s_needed = 5;
         return 0;
+      }
       len = 5 + 4 * (((BE32(p + 1) >> 16) & 0xF) + 1);
       break;
     case 0x20:
@@ -237,7 +246,10 @@ u32 CommandLength(const VertexState& s, const u8* p, u32 avail)
     }
     }
   }
-  return len <= avail ? len : 0;
+  if (len <= avail)
+    return len;
+  s_needed = len;
+  return 0;
 }
 
 enum class Effect
@@ -448,6 +460,8 @@ bool ParseDisplayList(u32 address, u32 size, int depth)
 
 // FIFO bytes not yet forming a whole command
 std::vector<u8> s_pending;
+// The length s_pending's first command needs before parsing can go on, 0 when unknown (then it is parsed)
+u32 s_pending_needed = 0;
 // For 60 fps (interp60.cpp): the game object drawing when each 32-byte chunk of s_pending came in
 // (offset, task), which is while the game writes it (the GPU runs synchronously)
 std::vector<std::pair<u32, u32>> s_pending_tasks;
@@ -476,11 +490,15 @@ void ProcessCommands()
   bool reads_ram = false;  // in data[sent, pos)
   const u32 size = static_cast<u32>(s_pending.size());
   const u8* data = s_pending.data();
+  s_pending_needed = 0;
   while (pos < size)
   {
     const u32 len = CommandLength(s_vtx, data + pos, size - pos);
     if (len == 0)
+    {
+      s_pending_needed = s_needed;
       break;
+    }
     {
       size_t k = 0;
       while (k + 1 < s_pending_tasks.size() && s_pending_tasks[k + 1].first <= pos)
@@ -519,7 +537,7 @@ void ProcessCommands()
   if (pos > sent)
     VideoCommands(data + sent, pos - sent, reads_ram);
   // An incomplete first command consumed no bytes. Keep every offset intact.
-  if (pos == 0 && CompactTasks())
+  if (pos == 0)
     return;
   s_pending.erase(s_pending.begin(), s_pending.begin() + pos);
   // The chunk holding the new first byte stays, at offset 0
@@ -535,8 +553,9 @@ void ProcessCommands()
 
 void RunGpu()
 {
-  bool consumed = false;
-  const u32 task = InterpDrawTask();
+  bool parse = false;
+  bool have_task = false;
+  u32 task = 0;
   while ((s_cp_ctrl & CTRL_READ_ENABLE) && s_fifo.distance > 0)
   {
     if ((s_cp_ctrl & CTRL_BP_ENABLE) && s_fifo.rp == s_fifo.bp)
@@ -547,16 +566,23 @@ void RunGpu()
       Log("[gpu] FIFO read pointer %08x outside RAM\n", s_fifo.rp);
       break;
     }
-    // Always mark the first burst after a reset or restoration, including
-    // when the restored FIFO already contains unassigned pending bytes.
-    if (!CompactTasks() || s_pending_tasks.empty() || s_pending_tasks.back().second != task)
-      s_pending_tasks.emplace_back(static_cast<u32>(s_pending.size()), task);
+    // A burst wholly inside a command still arriving (a draw is often dozens of them): there is nothing to parse
+    // yet and no command starts in it, so nothing asks for its task.
+    if (s_pending.size() + 32 >= s_pending_needed || s_pending_tasks.empty())
+    {
+      if (!have_task)
+        task = InterpDrawTask();
+      have_task = parse = true;
+      // Always mark the first burst after a reset or restoration, including
+      // when the restored FIFO already contains unassigned pending bytes.
+      if (!CompactTasks() || s_pending_tasks.empty() || s_pending_tasks.back().second != task)
+        s_pending_tasks.emplace_back(static_cast<u32>(s_pending.size()), task);
+    }
     s_pending.insert(s_pending.end(), src, src + 32);
     s_fifo.rp = s_fifo.rp == s_fifo.end ? s_fifo.base : s_fifo.rp + 32;
     s_fifo.distance -= 32;
-    consumed = true;
   }
-  if (consumed)
+  if (parse)
     ProcessCommands();
 }
 
@@ -647,6 +673,7 @@ void GpuInit()
   s_vtx = {};
   s_vsize_valid = 0;
   s_pending.clear();
+  s_pending_needed = 0;
   s_pending_tasks.clear();
   s_gp_ptr = s_gp;
 }
@@ -683,6 +710,8 @@ void GpuDoState(StateIO& p)
   p.Do(s_copy_dest);
   p.Do(s_copy_stride);
   p.Do(s_pending);
+  if (p.Reading())
+    s_pending_needed = 0;
 }
 
 // A Dolphin state's GPU side: the gather pipe, the CP FIFO and registers, the PE (a token or finish
@@ -758,6 +787,7 @@ void GpuFromDolphin(const DolphinState& d)
   if (read > write || write > buffer.size())
     throw dsr::ParseError("the state's GPU FIFO buffer is out of order");
   s_pending.assign(buffer.begin() + static_cast<long>(read), buffer.begin() + static_cast<long>(write));
+  s_pending_needed = 0;
   UpdateCpInterrupt();
 }
 
@@ -784,7 +814,8 @@ void GatherPipeFlush(CPUState*)
     processed += GP_SIZE;
     GatherPipeBursted();
   }
-  std::memmove(s_gp, s_gp + processed, count - processed);
+  if (processed != 0 && count != processed)
+    std::memmove(s_gp, s_gp + processed, count - processed);
   s_gp_ptr = s_gp + (count - processed);
 }
 
