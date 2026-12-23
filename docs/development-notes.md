@@ -4355,3 +4355,17 @@ thread 52-53% against 62-63%.
 **The intro hangs with fast loading**, and that is the game's own script: `field/me299a.sct` waits for a 25-frame timer
 on an object that a parallel part removes after a 20-frame sleep; only a slow load of `a299a29.mld` between them keeps
 the order. The script engine runs only in the field, so a battle can't hang this way. Keep the drive's own speed there.
+
+## Invincible froze a battle at a knock-out hit (2026-12-22, ws44)
+
+With Invincible on, any hit that would have knocked a party member out stopped the battle for good: the picture kept
+moving, but no next turn came (battle phase 5, `gBtlPhase` `0x8034733C`). v0.94 does it too. The cause and the fix are in
+the ws44 row of `patches/game/README.md`: the game had already decided on a knock-out, waited for a fall that never came,
+and kept the unit's bit in `lbl_80347378` set.
+
+- **To reproduce:** start scripted battle 17, 21 or 26 with an early party (`SKIES_POKE=@+2:803473C8=<stage><id>...`, as the
+  field script would) and Invincible on. Before: frozen at the first deadly hit. A freeze of this kind shows as a nonzero
+  `0x80347378` with nobody acting.
+- **Not the same:** the freeze after changing the battle speed in the middle of a round (the save
+  `18-retroid-battle-softlock.sav`). There `lbl_80347378` is 0 and another counter, `lbl_80347374`, is stuck at 3.
+- **Still so:** instant-death effects knock a member out with Invincible on (they set HP to 0 without any damage).

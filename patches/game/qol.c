@@ -20,8 +20,10 @@
  * Invincible  the party's battle records (lbl_80309DE4[0..3]: HP +0x14, max +0x18, MP +0xFE, max
  *             +0xFF) are refilled every frame in battle, and so is the Spirit gauge (battle data
  *             +0x8 / +0xA, max +0x6), so magic and S-moves cost nothing; damage to the party is
- *             zeroed in fn_8002DC14 (the damage function: HP -= action +0x8), so nothing can knock
- *             a member out. Ship battles: the ship's HP (lbl_8034727C +0x20 -> +0x18, max +0x14),
+ *             zeroed in fn_8002DC14 (the damage function: HP -= action +0x8), and a hit that would
+ *             have knocked a member out isn't played as one (qol_hit_contact, ws44: the battle
+ *             waited for good for the knock-out that never came). Instant-death effects still
+ *             work: they set HP to 0 themselves. Ship battles: the ship's HP (lbl_8034727C +0x20 -> +0x18, max +0x14),
  *             the Spirit gauge (lbl_803063F0 +0x8, max +0x6) and the crew's MP (crew entries at
  *             lbl_803063F0 +0x1C6, and the party records) are refilled every frame, and the
  *             enemy's damage is zeroed in fn_8014419C (applies a phase's HP changes, then ends the
@@ -66,6 +68,8 @@ extern int fn_80078610(int slot);  /* nonzero if the party slot is filled */
 extern u32 fn_80144E60(u32, u32, u32, u32, u32, u32, u32, u32); /* ship battle results */
 extern u32 VIGetRetraceCount(void);
 extern void fn_8002DC14(unsigned char *action, int target); /* battle damage */
+extern void fn_8002ECA4(unsigned char *attacker, int target); /* battle: a hit reaches its target */
+extern void *fn_80021658(int unit); /* a battle unit's model task */
 extern void fn_8014419C(int phase, int side); /* ship battle: a phase's HP changes */
 extern void fn_80159F28(int side); /* ship battle playback: one hit on a side's HP gauge (ws40) */
 extern void fn_801453D0(void); /* ship battle: allocates its data into lbl_8034727C */
@@ -533,4 +537,30 @@ __attribute__((section(".trkcave_ws41"))) void qol_ship_hit_ws42(int side) {
     }
   }
   fn_80159F28(side);
+}
+
+/* ws44: a hit that would knock a member out, with Invincible on, froze the battle for good. When a hit reaches its
+ * target, fn_8002ECA4 reads the HP, applies the damage (qol_damage, once for all the hits of one action) and compares
+ * the two: a hit that takes all the HP marks the target's model (+0x50, 0x40000000). A marked model plays the
+ * knock-out and holds the battle (lbl_80347378, a bit for each unit) until the fall is over, but a member who took no
+ * damage never falls, and the next turn never came. So the mark goes again if the member is still standing. The
+ * instant-death results (5, 6 and 0x44 at +0x3C, three s16) keep theirs: those effects set HP to 0 themselves. */
+__attribute__((section(".trkcave_ws44"))) void qol_hit_contact(unsigned char *attacker, int target) {
+  const int member = (s8)target;
+  fn_8002ECA4(attacker, target);
+  if (member < 0 || member > 3 || !qol_invincible())
+    return;
+  const unsigned char *unit = BATTLE_UNITS[member];
+  unsigned char *task = fn_80021658(member);
+  if (!qol_ram(unit) || *(const int *)(unit + 0x14) <= 0 || !qol_ram(task))
+    return;
+  unsigned char *model = *(unsigned char **)(*(unsigned char **)(task + 0x24) + 0x4C);
+  if ((s8)model[0] != member)
+    return;
+  for (int i = 0; i < 3; i++) {
+    const int result = *(short *)(model + 0x3C + 2 * i);
+    if (result == 5 || result == 6 || result == 0x44)
+      return;
+  }
+  *(u32 *)(model + 0x50) &= ~0x40000000u;
 }

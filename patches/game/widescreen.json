@@ -338,6 +338,11 @@
     {
       "target": "fn_8002DC14",
       "to": "qol_damage"
+    },
+    {
+      "target": "fn_8002ECA4",
+      "to": "qol_hit_contact",
+      "why": "a hit reaches its target and is judged a knock-out or not (qol.c, Invincible; ws44)"
     }
   ],
   "redirect_pointers": [

@@ -18,6 +18,7 @@ A stability round on top of 0.94: steadier sound on a Steam Deck, menu text that
 - **Shortcuts:** the Invincible button can be cleared in the button mapping, and **Speed shortcuts** (Controls) turns the battle and field speed buttons off ([#40](https://github.com/ogdanimal/SkiesOfArcadiaLegends-Recomp/issues/40)).
 - **Battle light** (Controls): pick the colour a DualSense or DualShock 4 shows in battle ([#39](https://github.com/ogdanimal/SkiesOfArcadiaLegends-Recomp/issues/39)).
 - **Starting up:** if a graphics API crashes while it starts, the next start tries another one and leaves your Renderer setting alone ([#41](https://github.com/ogdanimal/SkiesOfArcadiaLegends-Recomp/issues/41)).
+- **Invincible:** a battle no longer freezes when a hit would have knocked someone out.
 - **Ship battles in widescreen:** the flash of Recumen's Red Ray covers the whole picture ([#48](https://github.com/ogdanimal/SkiesOfArcadiaLegends-Recomp/issues/48)).
 - **Importing a disc:** the message for an unsupported disc says which one it found and which ones work ([#27](https://github.com/ogdanimal/SkiesOfArcadiaLegends-Recomp/issues/27)).
 - **RecompLauncher:** install the game, import your disc and play from [RecompLauncher](https://recomplauncher.com), with backups of your saves. Thanks to Xarishark ([#45](https://github.com/ogdanimal/SkiesOfArcadiaLegends-Recomp/pull/45)).

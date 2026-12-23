@@ -72,6 +72,8 @@ SECTIONS
    * ".trkcave_ws41"; the first area is full. */
   .trkcave2 0x80254228 : {
     *(.trkcave_ws41)
+    /* ws44's (qol.c: qol_hit_contact). */
+    *(.trkcave_ws44)
   }
   ASSERT(. <= 0x802548E8, "ws41 code doesn't fit in the third area (0x80254228-0x802548E8)")
   .trkcave 0x802548E8 : {
