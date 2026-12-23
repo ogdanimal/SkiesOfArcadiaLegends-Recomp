@@ -1,0 +1,78 @@
+From 14309a5a3b3d8ef8d8faebf2af6592232af34575 Mon Sep 17 00:00:00 2001
+From: ogdanimal <306057786+ogdanimal@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 16:45:34 -0500
+Subject: [PATCH] D3D12: a lock around the sampler heap cache
+
+SamplerHeapCache's set was looked up, filled and emptied without a lock. Two threads creating or
+releasing bind groups that hold a sampler (Aurora: the thread that records the draws, and the render
+worker's copy conversion) could rehash it under each other: a crash in GetOrCreate, seen in one start
+of about sixty. An entry about to be deleted by another thread isn't handed out again.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/dawn/native/d3d12/SamplerHeapCacheD3D12.cpp | 16 +++++++++++++---
+ src/dawn/native/d3d12/SamplerHeapCacheD3D12.h   |  5 +++++
+ 2 files changed, 18 insertions(+), 3 deletions(-)
+
+diff --git a/src/dawn/native/d3d12/SamplerHeapCacheD3D12.cpp b/src/dawn/native/d3d12/SamplerHeapCacheD3D12.cpp
+index 4ee5371..1517717 100644
+--- a/src/dawn/native/d3d12/SamplerHeapCacheD3D12.cpp
++++ b/src/dawn/native/d3d12/SamplerHeapCacheD3D12.cpp
+@@ -131,9 +131,15 @@ ResultOrError<Ref<SamplerHeapCacheEntry>> SamplerHeapCache::GetOrCreate(const Bi
+     // Check the cache if there exists a sampler heap allocation that corresponds to the
+     // samplers.
+     SamplerHeapCacheEntry blueprint(std::move(samplers));
++    std::lock_guard<std::mutex> lock(mMutex);
+     auto iter = mCache.find(&blueprint);
+     if (iter != mCache.end()) {
+-        return Ref<SamplerHeapCacheEntry>(*iter);
++        // Another thread may have dropped the last reference and be about to remove the entry: then
++        // it can't be used anymore, and a new one takes its place.
++        if ((*iter)->TryAddRef()) {
++            return AcquireRef(*iter);
++        }
++        mCache.erase(iter);
+     }
+ 
+     // Steal the sampler vector back from the blueprint to avoid creating a new copy for the
+@@ -175,8 +181,12 @@ Device* SamplerHeapCache::GetDevice() const {
+ 
+ void SamplerHeapCache::RemoveCacheEntry(SamplerHeapCacheEntry* entry) {
+     DAWN_ASSERT(entry->GetRefCountForTesting() == 0);
+-    size_t removedCount = mCache.erase(entry);
+-    DAWN_ASSERT(removedCount == 1);
++    std::lock_guard<std::mutex> lock(mMutex);
++    // GetOrCreate may have replaced it already
++    auto iter = mCache.find(entry);
++    if (iter != mCache.end() && *iter == entry) {
++        mCache.erase(iter);
++    }
+ }
+ 
+ size_t SamplerHeapCacheEntry::HashFunc::operator()(const SamplerHeapCacheEntry* entry) const {
+diff --git a/src/dawn/native/d3d12/SamplerHeapCacheD3D12.h b/src/dawn/native/d3d12/SamplerHeapCacheD3D12.h
+index 6e8425d..9905022 100644
+--- a/src/dawn/native/d3d12/SamplerHeapCacheD3D12.h
++++ b/src/dawn/native/d3d12/SamplerHeapCacheD3D12.h
+@@ -28,6 +28,7 @@
+ #ifndef SRC_DAWN_NATIVE_D3D12_SAMPLERHEAPCACHED3D12_H_
+ #define SRC_DAWN_NATIVE_D3D12_SAMPLERHEAPCACHED3D12_H_
+ 
++#include <mutex>
+ #include <vector>
+ 
+ #include "absl/container/flat_hash_set.h"
+@@ -114,6 +115,10 @@ class SamplerHeapCache {
+                                       SamplerHeapCacheEntry::HashFunc,
+                                       SamplerHeapCacheEntry::EqualityFunc>;
+ 
++    // Bind groups are created and released on several threads at once (without
++    // ImplicitDeviceSynchronization nothing else serializes them). An entry whose last reference is
++    // gone stays in the set until its destructor gets the lock.
++    std::mutex mMutex;
+     Cache mCache;
+ };
+ 
+-- 
+2.53.0
+

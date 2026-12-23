@@ -23,6 +23,8 @@ findstr /c:"#define DAWN_NATIVE_EXTRA_SAMPLE_COUNTS" "%SRC%\include\dawn\native\
   || (echo %SRC% lacks patches\dawn\0001 & exit /b 1)
 findstr /c:"A device without VK_KHR_swapchain can't present" "%SRC%\src\dawn\native\vulkan\PhysicalDeviceVk.cpp" >nul ^
   || (echo %SRC% lacks patches\dawn\0002 & exit /b 1)
+findstr /c:"std::mutex mMutex" "%SRC%\src\dawn\native\d3d12\SamplerHeapCacheD3D12.h" >nul ^
+  || (echo %SRC% lacks patches\dawn\0003 & exit /b 1)
 if not exist "%DXC%\dxcompiler.dll" (echo %DXC% has no dxcompiler.dll & exit /b 1)
 if not exist "%DXC%\dxil.dll" (echo %DXC% has no dxil.dll & exit /b 1)
 rem MSVC: the CI job sets it up (ilammy/msvc-dev-cmd); locally the Build Tools' vcvars

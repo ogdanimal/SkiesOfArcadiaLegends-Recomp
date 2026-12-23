@@ -1,6 +1,6 @@
 # The emulator-free host for one platform, called by validate.yml once per platform (so each platform's release
 # job waits for its own build only):
-#   dawn: Dawn with patches/dawn/ (MSAA 2x / 8x, the Vulkan swapchain check) as the package Aurora takes
+#   dawn: Dawn with patches/dawn/ (MSAA 2x / 8x, the Vulkan swapchain check, a D3D12 lock) as the package Aurora takes
 #         (tools/ci-dawn.sh), cached by the patches, the scripts and Aurora's pinned Dawn; artifact dawn-<target>
 #   host: the standalone built against it (tools/build-standalone-release.*), artifact standalone-<target> (a
 #         tarball: artifacts drop the executable bit); Linux in the release's Ubuntu 22.04 container. Android's

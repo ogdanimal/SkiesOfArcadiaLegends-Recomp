@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# CI: Dawn with patches/dawn/ (MSAA 2x / 8x, the Vulkan swapchain check) as the package Aurora's
+# CI: Dawn with patches/dawn/ (MSAA 2x / 8x, the Vulkan swapchain check, a D3D12 lock) as the package Aurora's
 # AURORA_DAWN_PROVIDER=package takes, for one platform, into OUT_DIR. .github/workflows/standalone-host.yml runs it behind
 # a cache and builds the standalone against the package (DAWN_PACKAGE); a release fails without it, other runs fall
 # back to the stock prebuilt (anti-aliasing Off / 4x only).

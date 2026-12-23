@@ -1,5 +1,5 @@
 #!/bin/bash
-# A Dawn package with our patches (patches/dawn/: the 2x / 8x MSAA sample counts, the Vulkan swapchain check): the
+# A Dawn package with our patches (patches/dawn/: the 2x / 8x MSAA sample counts, the Vulkan swapchain check, a D3D12 lock): the
 # install tree tarball Aurora's AURORA_DAWN_PROVIDER=package takes, built from encounter/dawn at Aurora's
 # AURORA_DAWN_REF the way encounter's own release workflow builds the prebuilt ones (.github/workflows/release.yml
 # and dawn-ci.cmake in that tree). The standalone then builds against it with

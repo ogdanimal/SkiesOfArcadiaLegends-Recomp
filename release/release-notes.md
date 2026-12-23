@@ -30,6 +30,7 @@ A stability round on top of 0.94: steadier sound on a Steam Deck, menu text that
 - **Launcher:** A works on the highlighted button as soon as the launcher opens, without moving the stick first. Only one button is highlighted at a time; on the Steam Deck a tap on the screen could leave a second one lit.
 - **Full screen:** Alt+Enter or F11 switches it while you play, and the in-game menu has it too (**Graphics → Screen**). The game remembers it.
 - **Windows:** the game's window opens in the middle of the screen. Its title bar was above the top edge, so it couldn't be moved.
+- **Windows, Direct3D 12:** fixed a rare crash, seen just after loading a save state.
 - **Invincible:** a battle no longer freezes when a hit would have knocked someone out.
 - **Ship battles in widescreen:** the flash of Recumen's Red Ray covers the whole picture ([#48](https://github.com/ogdanimal/SkiesOfArcadiaLegends-Recomp/issues/48)).
 - **Importing a disc:** the message for an unsupported disc says which one it found and which ones work ([#27](https://github.com/ogdanimal/SkiesOfArcadiaLegends-Recomp/issues/27)).
