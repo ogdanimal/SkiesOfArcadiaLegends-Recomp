@@ -957,6 +957,8 @@ void SkipTo(CPUState& c, u64 when)
 // has the three calls; it knows a few files and jumps to the event itself, this takes the rest). They only look: a trip that leaves every
 // register as it was and takes as long as the one before is the same again until the next event, so whole trips are
 // skipped up to just before it. Not while Start + B + X are held: 0x801DBF94 times those for the reset.
+u64 g_processor_cycles = 0;  // run, not skipped
+
 struct LoadWait
 {
   CPUState state;
@@ -968,20 +970,33 @@ struct LoadWait
     CPUState now;
     std::memcpy(&now, &c, sizeof(now));
     now.timebase = 0;
-    const u64 took = g_cycles - tick, ran = dispatches - runs;
+    // At 3x and 4x (the processor clocked up) in its own cycles, before they become the clock's
+    const u64 took = g_processor_cycles - tick, ran = dispatches - runs;
     const bool same = site == pc && end == g_next_event && std::memcmp(&now, &state, sizeof(now)) == 0;
     const bool again = same && took == step >> 16 && ran == (step & 0xffff);
     step = same && ran < 0x10000 ? took << 16 | ran : 0;
     std::memcpy(&state, &now, sizeof(now));
     site = pc;
     end = g_next_event;
-    tick = g_cycles;
+    tick = g_processor_cycles;
     runs = dispatches;
-    const u64 turns = again && took ? (g_next_event - g_cycles - 1) / took : 0;
+    const bool clocked = g_overclock != 1.0f;
+    const double turn = static_cast<double>(took) / g_overclock;
+    u64 turns = 0;
+    if (again && took)
+      turns = clocked ? static_cast<u64>((g_next_event - g_cycles - 1) / turn) : (g_next_event - g_cycles - 1) / took;
+    if (clocked && turns)
+      --turns;  // the fraction kept from cycle to cycle
     if (!turns)
       return false;
-    SkipTo(c, g_cycles + turns * took);
-    tick = g_cycles;
+    u64 cycles = turns * took;
+    if (clocked)
+    {
+      s_overclock_cycles += turns * turn;
+      cycles = static_cast<u64>(s_overclock_cycles);
+      s_overclock_cycles -= static_cast<double>(cycles);
+    }
+    SkipTo(c, g_cycles + cycles);
     trips += turns;
     return true;
   }
@@ -1068,7 +1083,7 @@ void RunCpu()
       continue;
     }
 
-    if (load_wait && IsLoadWait(pc) && c.lr == pc && c.gpr[3] != 0 && g_overclock == 1.0f &&
+    if (load_wait && IsLoadWait(pc) && c.lr == pc && c.gpr[3] != 0 &&
         !s_watch_address && (c.msr & PPC_MSR_EE) && g_next_event > g_cycles && g_next_event != ~0ull &&
         Read32(Read32(PAD_NOW)) != RESET_BUTTONS)
       s_load_wait.Skip(c, pc, dispatches);
@@ -1142,6 +1157,7 @@ void RunCpu()
     const s64 charge = -c.downcount;
     c.downcount = 0;
     u64 cycles = charge > 0 ? static_cast<u64>(charge) : 1;
+    g_processor_cycles += cycles;
     if (g_overclock != 1.0f)
     {
       // The speed options' overclock (menu.cpp): the same code in fewer guest cycles

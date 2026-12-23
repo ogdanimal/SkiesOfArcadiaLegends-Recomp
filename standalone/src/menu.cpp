@@ -1606,6 +1606,9 @@ int EffectiveQuarters(Place place, int quarters)
 // and its end are each too much for less than that. SKIES_BATTLE_GIVE=0: not.
 constexpr double GIVE_FROM_MS = 8, GIVE_ALL_MS = 24;
 Clock::time_point s_battle_since{};
+// On a device that fell behind lately, a battle (and each round of it) works up to its speed instead of jumping there
+Clock::time_point s_ramp_since{}, s_behind_at{};
+bool s_struggles = true;
 
 int GiveWay(Place place, int quarters)
 {
@@ -1615,12 +1618,24 @@ int GiveWay(Place place, int quarters)
   }();
   const Clock::time_point now = Clock::now();
   if (place != Place::Battle)
-    s_battle_since = now;
+    s_battle_since = s_behind_at = now;
   if (!enabled || place != Place::Battle)
     return quarters;
   // It starts by loading behind a black screen, about half a second of it
   if (now - s_battle_since < std::chrono::milliseconds(600))
+  {
+    s_ramp_since = now;
     return std::min(quarters, 4);
+  }
+  if (ThrottleLate() > GIVE_FROM_MS)
+  {
+    s_behind_at = now;
+    s_struggles = true;
+  }
+  else if (now - s_behind_at > std::chrono::seconds(10))
+    s_struggles = false;
+  if (s_struggles && quarters > 8)
+    quarters = std::min<int>(quarters, 8 + (now - s_ramp_since) / std::chrono::milliseconds(100));
   const double behind = std::clamp((ThrottleLate() - GIVE_FROM_MS) / (GIVE_ALL_MS - GIVE_FROM_MS), 0.0, 1.0);
   return std::min(quarters, 16 - static_cast<int>(behind * 12 + 0.5));
 }
@@ -1660,6 +1675,8 @@ void Write()
                                              std::clamp(Get(BATTLE_SPEED), 1, 4) * 4;
   const bool choosing = place == Place::Battle && wanted > 4 && ChoosingCommands();
   const int allowed = choosing ? 4 : EffectiveQuarters(place, wanted);
+  if (choosing)
+    s_ramp_since = Clock::now();
   const int quarters = choosing ? 4 : GiveWay(place, allowed);
   Write32(INPUT, INPUT_MAGIC);
   // Percentages, held to the menus' range: a hand-edited Dolphin.ini can say anything.

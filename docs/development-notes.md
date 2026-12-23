@@ -4368,10 +4368,10 @@ same as before in every scene compared.
   place. A wide shot in the boss fight has 3,400-3,900 draws a frame (2,200 normally) and took 11-12 ms instead of 5-6.
 - **The present delay** (`video.cpp`): the first late picture raises it at once. It was counted again only every 30
   pictures, so a heavier scene lost up to half a second of in-betweens. `SKIES_PRESENT_RISE=0`: as before.
-- **`SKIES_BATTLE_FILES=1`** (off by default, `hw_di.cpp`): attack effects, voices and 96-byte sound headers load without
+- **`SKIES_BATTLE_FILES=1`** (`hw_di.cpp`): attack effects, voices and 96-byte sound headers load without
   the drive's seeks in battles. 60 of the game's 252 scripted battles, 90 s each with it off and on: none froze, about
   the same number of rounds (405 / 409). Ship battles aren't affected (they run in game mode 6, this acts in mode 7).
-  Still off until someone has listened to the voices with it on.
+  In the Deck tuning since 2026-12-23.
 - **`SKIES_LATE_TRACE=1`**: how late each step of a picture ran, what each in-between cost and a fingerprint of its data.
 
 A module built for x86-64-v3 (`DOLRECOMP_LLVM_CPU=x86-64-v3`, C parts with `-march=x86-64-v3 -ffp-contract=off`) saves
@@ -4405,15 +4405,19 @@ battle in the Valuan ship from walking to walking again, sound missing before ->
   music and sound banks), a turn that left every register as it was and took as long as the one before is the same
   again until the next event, so whole turns are skipped up to just before it. Not while Start + B + X are held
   (`0x801DBF94` times them). With it on and off: the same cycles, reads, sound and all 24 MB of memory, on the world
-  map and in the ship. Not at 3x or 4x while the emulated processor is clocked up.
+  map and in the ship. At 3x and 4x it counts in the emulated processor's own cycles.
 - **3x and 4x more than the Deck holds.** They clock the emulated processor up (1.5 and 2), and the step down
   only came after 1.5 s under 95%. `GiveWay` (menu.cpp, every platform): the further the game is behind the clock (8 to
   24 ms, the better of the last two fields, `ThrottleLate`), the slower the battle, down to normal speed; it settles
-  where the device just keeps up. A battle's first 0.6 s, black, run at normal speed. World map battle at 3x on the
+  where the device just keeps up. A battle's first 0.6 s, black, run at normal speed,
+  and on a device that fell behind in the last ten seconds of battle each round works up from 2x, a quarter every 0.1 s. World map battle at 3x on the
   Deck: 648 -> 9 ms missing, 2.75x on average. `SKIES_BATTLE_GIVE=0`: as before. A device that keeps up never slows.
 - **The picture stood still before the transition**, 0.1 s once or twice: the descriptions of the battle music and the
   voices (`m0458`-`m0465.info`, `stv##.info`), waited for with a jump back of the drive each. `SKIES_ENTRY_INFO=1` (in the
   Deck tuning) reads them without the seek. The battle starts 0.05-0.1 s sooner, so cycles differ from before.
+- **Attacks and victory poses** stopped for 0.17 s for a voice's two 96-byte headers (`152_L.dsp` at an attack, `253_L.dsp`
+  at Aika's victory pose), off the world map and in a world map battle loaded from a state. `SKIES_BATTLE_FILES=1` is in
+  the Deck tuning now.
 - **Left:** 0.5 s of black while a battle off the world map loads its place, and up to 0.3 s without a new picture on
   the way out. The European and Japanese discs have none of the Deck tuning.
 
