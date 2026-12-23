@@ -4342,7 +4342,9 @@ same as before in every scene compared.
 - **The present delay** (`video.cpp`): the first late picture raises it at once. It was counted again only every 30
   pictures, so a heavier scene lost up to half a second of in-betweens. `SKIES_PRESENT_RISE=0`: as before.
 - **`SKIES_BATTLE_FILES=1`** (off by default, `hw_di.cpp`): attack effects, voices and 96-byte sound headers load without
-  the drive's seeks in battles. Still being tested.
+  the drive's seeks in battles. 60 of the game's 252 scripted battles, 90 s each with it off and on: none froze, about
+  the same number of rounds (405 / 409). Ship battles aren't affected (they run in game mode 6, this acts in mode 7).
+  Still off until someone has listened to the voices with it on.
 - **`SKIES_LATE_TRACE=1`**: how late each step of a picture ran, what each in-between cost and a fingerprint of its data.
 
 A module built for x86-64-v3 (`DOLRECOMP_LLVM_CPU=x86-64-v3`, C parts with `-march=x86-64-v3 -ffp-contract=off`) saves
