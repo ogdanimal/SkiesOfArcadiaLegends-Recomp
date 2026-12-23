@@ -1,8 +1,23 @@
 diff --git a/tools/moderngekko_launcher.cpp b/tools/moderngekko_launcher.cpp
-index 5af99cd..340fb6c 100644
 --- a/tools/moderngekko_launcher.cpp
 +++ b/tools/moderngekko_launcher.cpp
-@@ -1028,6 +1028,13 @@ int RunLauncher(int argc, char** argv, LauncherRestart* restart)
+@@ -495,6 +495,15 @@
+   std::getline(file, value);
+   if (!value.empty() && value.back() == '\r')
+     value.pop_back();
++  if (const auto* data = std::getenv("RECOMPLAUNCHER_DATA");
++      data && fs::path(data).is_absolute() && !value.empty())
++  {
++    // The marker may contain an absolute path from an earlier install.
++    const auto id = fs::path(value).filename();
++    if (id.empty() || id == "." || id == ".." || id.has_root_path())
++      return {};
++    return user_directory / "games" / id;
++  }
+   return moderngekko::frontend::ResolveDefaultGame(value, release_directory, user_directory);
+ }
+ 
+@@ -1036,6 +1045,13 @@
    std::optional<std::string> import_texture_pack_only;
    std::optional<std::string> move_data_only;
    bool move_earlier_data_only = false;
@@ -16,7 +31,7 @@ index 5af99cd..340fb6c 100644
    for (int i = 1; i < argc; ++i)
    {
      if (std::string_view(argv[i]) == "-X11" || std::string_view(argv[i]) == "--x11")
-@@ -1046,6 +1053,12 @@ int RunLauncher(int argc, char** argv, LauncherRestart* restart)
+@@ -1054,6 +1070,12 @@
        move_data_only = argv[++i];
      else if (std::string_view(argv[i]) == "--move-earlier-data")
        move_earlier_data_only = true;
@@ -24,12 +39,12 @@ index 5af99cd..340fb6c 100644
 +      play_only = true;
 +    else if (prepare_only && std::string_view(argv[i]).starts_with("--game="))
 +      prepare_game = fs::path(argv[i] + 7);
-+    else if (prepare_only && std::string_view(argv[i]) == "--game" && i + 1 < argc)
-+      prepare_game = argv[++i];
++    else if (prepare_only && std::string_view(argv[i]) == "--game")
++      prepare_game = i + 1 < argc ? fs::path(argv[++i]) : fs::path{};
    }
  
    const fs::path release_directory = ExecutableDirectory(argv[0]);
-@@ -1055,7 +1068,8 @@ int RunLauncher(int argc, char** argv, LauncherRestart* restart)
+@@ -1063,7 +1085,8 @@
        moderngekko::frontend::FindUserDirectory(release_directory, default_user_directory);
    if (user_directory_choice.missing)
    {
@@ -39,7 +54,7 @@ index 5af99cd..340fb6c 100644
      {
        std::cerr << "the data folder " << moderngekko::frontend::PathUtf8(user_directory_choice.path)
                  << " isn't there\n";
-@@ -1215,6 +1229,77 @@ int RunLauncher(int argc, char** argv, LauncherRestart* restart)
+@@ -1223,6 +1246,83 @@
        std::cout << extraction.status << ": " << *extraction.finished_game << '\n';
      return success ? 0 : 1;
    }
@@ -50,6 +65,11 @@ index 5af99cd..340fb6c 100644
 +  {
 +    const auto progress = [](double value, const std::string& text)
 +    { std::cout << "progress " << value << ' ' << text << std::endl; };
++    if (prepare_game && prepare_game->empty())
++    {
++      std::cout << "wrong-input game Choose a disc image." << std::endl;
++      return 1;
++    }
 +    if (!prepare_game)
 +    {
 +      const fs::path game = ReadDefaultGame(user_directory, release_directory);
@@ -100,7 +120,8 @@ index 5af99cd..340fb6c 100644
 +      // A disc that isn't this game (or can't be read): Easy Setup asks for another
 +      for (const std::string_view input_error :
 +           {"Dolphin rejected", "Dolphin could not read", "this disc", "this frontend requires",
-+            "the selected image", "expected ", "extracted game validation failed"})
++            "unsupported disc ID ", "the selected image", "expected ",
++            "extracted game validation failed"})
 +      {
 +        if (error.starts_with(input_error))
 +        {
@@ -117,10 +138,31 @@ index 5af99cd..340fb6c 100644
  #ifdef MODERNGEKKO_RELEASE_GAMES
    // Settings, Saves' Import without the window and the picker (for tests): for the default game
    if (import_save_only)
-@@ -1256,6 +1341,48 @@ int RunLauncher(int argc, char** argv, LauncherRestart* restart)
-                              config.error.c_str(), nullptr);
+@@ -1253,16 +1353,64 @@
+                 ")\n\nMove the program to a folder of your own (not Program Files), or remove "
+                 "portable.txt to keep the data in your user folder." :
+             "The data folder can't be written to:\n\n" + folder + "\n(" + problem + ")";
+-    SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Data folder", message.c_str(), nullptr);
++    if (play_only)
++      std::cerr << message << '\n';
++    else
++      SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Data folder", message.c_str(), nullptr);
      return 2;
    }
+   auto config = moderngekko::frontend::LoadConfig(user_directory, true);
+   if (!config)
+   {
+-    SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR,
+-                             "Invalid " MODERNGEKKO_FRONTEND_NAME " config.ini",
+-                             config.error.c_str(), nullptr);
++    if (play_only)
++      std::cerr << "Invalid config.ini: " << config.error << '\n';
++    else
++      SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR,
++                               "Invalid " MODERNGEKKO_FRONTEND_NAME " config.ini",
++                               config.error.c_str(), nullptr);
+     return 2;
++  }
 +  // RecompLauncher's Play (recomplauncher.json's start), without the window: the imported game,
 +  // started as Start Game starts it; the game's exit code is this one's
 +  if (play_only)
@@ -162,11 +204,10 @@ index 5af99cd..340fb6c 100644
 +    const bool waited = SDL_WaitProcess(process, true, &exit_code);
 +    SDL_DestroyProcess(process);
 +    return waited ? exit_code : 1;
-+  }
+   }
  
  #if defined(__linux__)
-   SDL_SetHint(SDL_HINT_VIDEO_DRIVER, use_wayland ? "wayland" : "x11");
-@@ -2679,7 +2806,8 @@ int RunLauncher(int argc, char** argv, LauncherRestart* restart)
+@@ -2687,7 +2835,8 @@
        ImGui::TextUnformatted(folder.c_str());
        ImGui::PopTextWrapPos();
        control_column();
@@ -176,7 +217,7 @@ index 5af99cd..340fb6c 100644
        if (ImGui::Button("Change..."))
        {
          data_message.clear();
-@@ -2708,6 +2836,9 @@ int RunLauncher(int argc, char** argv, LauncherRestart* restart)
+@@ -2716,6 +2865,9 @@
          if (!SDL_OpenURL(folder.c_str()))
            data_message = std::string("Couldn't open the folder: ") + SDL_GetError();
        }

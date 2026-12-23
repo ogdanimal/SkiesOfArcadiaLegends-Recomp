@@ -62,28 +62,10 @@ void DolphinState::Copy(const std::string& path, void* out, size_t size) const
 }
 
 // Into the machine as it runs (state.cpp keeps the state from before, for a load that fails)
-bool DolphinStateApply(const std::vector<u8>& file, double* guest_seconds, std::string* error)
+bool DolphinStateApply(const dsr::StateWalk& walk, double* guest_seconds, std::string* error)
 {
   try
   {
-    dsr::SavInfo info;
-    const std::vector<u8> raw = dsr::unpack_sav_data(file, &info);
-    if (info.state_version != 191)
-    {
-      *error = "a Dolphin state of another version (" + std::to_string(info.state_version) + ")";
-      return false;
-    }
-    const dsr::StateWalk walk = dsr::walk_state(raw.data(), raw.size());
-    if (!walk.ended_exactly)
-    {
-      *error = "a Dolphin state this host can't read to its end";
-      return false;
-    }
-    if (walk.is_wii || walk.u64("mem1_size") != RAM_SIZE)
-    {
-      *error = "not a GameCube state";
-      return false;
-    }
     const DolphinState d(walk);
     SchedFromDolphin(d);
     const std::span<const u8> ram = d.Bytes("hw/memory/ram");

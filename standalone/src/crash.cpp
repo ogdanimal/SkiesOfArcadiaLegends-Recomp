@@ -308,14 +308,13 @@ void Handler(int sig, siginfo_t* info, void* context)
 #endif
 }  // namespace
 
-void CrashHandlerInstall(const std::string& user)
+void CrashHandlerInstall(const std::string& logs_dir)
 {
   const char* off = std::getenv("SKIES_CRASH_HANDLER");
   if (off && std::atoi(off) == 0)
     return;
   s_log_fd = LogFileFd();
-  if (!user.empty())
-    s_logs_dir = (std::filesystem::path(user) / "Logs").string();
+  s_logs_dir = logs_dir;
 #if defined(_WIN32)
   SetUnhandledExceptionFilter(Filter);
   std::signal(SIGABRT, AbortHandler);

@@ -1,0 +1,108 @@
+diff --git a/GXRuntime/graphics/aurora/lib/gx/gx.cpp b/GXRuntime/graphics/aurora/lib/gx/gx.cpp
+index 664cf6b..3a9392d 100644
+--- a/GXRuntime/graphics/aurora/lib/gx/gx.cpp
++++ b/GXRuntime/graphics/aurora/lib/gx/gx.cpp
+@@ -31,6 +31,7 @@
+ #include <mutex>
+ #include <optional>
+ #include <utility>
++#include <vector>
+ 
+ static aurora::Module Log("aurora::gx");
+ 
+@@ -202,6 +203,26 @@ void count_replay_bind(bool fromFrame, bool differs) noexcept {
+ const bool s_hashEveryBind = std::getenv("AURORA_RETAIL_TEXHASH_EVERY_BIND") != nullptr;
+ constexpr size_t kHashMemoMax = 8192;
+ 
++// The Items screen draws even the hidden tabs. More than 512 glyphs in a single
++// picture means that two characters can use the same address *in that picture*.
++// Keep their resolved textures in draw order, including HD replacements. The
++// replay submits the same binds again, possibly several times at display rate.
++static bool glyph_texture(const GXTexObj_& obj) noexcept {
++  return obj.texObjId == 0 && obj.width() == 24 && obj.height() == 24 &&
++         obj.format() == GX_TF_I4 && obj.has_data();
++}
++struct GlyphFrame {
++  struct Bind {
++    const void* address;
++    gfx::TextureHandle handle;
++    u64 diagnosticHash;
++  };
++  u32 frame = 0;
++  std::vector<Bind> binds;
++};
++static std::array<GlyphFrame, 4> s_glyphFrames;
++static size_t s_replayGlyph = 0;
++
+ bool make_retail_key(const GXTexObj_& obj, const GXTlutObj_* tlut, RetailTextureKey& key) noexcept {
+   if (!s_retailTextureCacheEnabled || obj.texObjId != 0 || !obj.has_data()) {
+     return false;
+@@ -223,7 +244,7 @@ bool make_retail_key(const GXTexObj_& obj, const GXTlutObj_* tlut, RetailTexture
+     key.tlutFormat = static_cast<u32>(tlut->format) | (static_cast<u32>(tlut->numEntries) << 8);
+   }
+   s_keyFromHistory = false;
+-  if (!s_hashEveryBind) {
++  if (!s_hashEveryBind && !glyph_texture(obj)) {
+     const HashMemoKey memoKey{obj.data, size, hasTlut ? tlut->data : nullptr, tlutBytes};
+     const bool replay = in_replay_context() && s_replayTextureFrame != 0;
+     const u32 frame = replay ? s_replayTextureFrame : s_textureFrame;
+@@ -781,11 +802,41 @@ void texture_frame_tick() noexcept {
+     }
+   }
+   ++s_textureFrame;
++  // Release the previous occupant even when the new frame contains no text.
++  auto& glyphs = s_glyphFrames[s_textureFrame % s_glyphFrames.size()];
++  glyphs.binds.clear();
++  glyphs.frame = s_textureFrame;
+ }
+ 
+ u32 texture_frame() noexcept { return s_textureFrame; }
+ 
+-void set_replay_texture_frame(u32 frame) noexcept { s_replayTextureFrame = frame; }
++void set_replay_texture_frame(u32 frame) noexcept {
++  s_replayTextureFrame = frame;
++  s_replayGlyph = 0;
++}
++
++static gfx::TextureHandle resolve_glyph(const GXTexObj_& obj) {
++  const u32 frame = s_replayContext ? s_replayTextureFrame : s_textureFrame;
++  auto& slot = s_glyphFrames[frame % s_glyphFrames.size()];
++  if (s_replayContext) {
++    const size_t i = s_replayGlyph++;
++    const bool found = frame != 0 && slot.frame == frame && i < slot.binds.size() &&
++                       slot.binds[i].address == obj.data;
++    if (replay_hash_check()) {
++      count_replay_bind(found, found && slot.binds[i].diagnosticHash !=
++                                           hash_bytes(obj.data, recomp::texture_byte_size(obj)));
++    }
++    if (found) {
++      return slot.binds[i].handle;
++    }
++    return resolve_static_texture(obj);
++  }
++  slot.frame = frame; // Also covers the first frame before texture_frame_tick.
++  auto handle = resolve_static_texture(obj);
++  const u64 hash = replay_hash_check() ? hash_bytes(obj.data, recomp::texture_byte_size(obj)) : 0;
++  slot.binds.push_back({obj.data, handle, hash});
++  return handle;
++}
+ 
+ static void clear_padded_copies() noexcept;
+ 
+@@ -1102,7 +1153,7 @@ void resolve_sampled_textures(const ShaderInfo& info) noexcept {
+         handle = padded_copy_texture(*copyRef, obj);
+       }
+     } else if (obj.has_data()) {
+-      handle = resolve_static_texture(obj);
++      handle = glyph_texture(obj) ? resolve_glyph(obj) : resolve_static_texture(obj);
+     }
+ 
+     if (::aurora_debug_draw_log) {
+@@ -1592,6 +1643,7 @@ void shutdown() noexcept {
+   s_replayState = GXState{};
+   s_replayContext = s_replayInit = false;
+   s_liveCopyRevisions = {};
++  s_glyphFrames = {};
+   s_retailTextureCache.clear();
+   s_hashMemo.clear();
+   g_emptyTextureBindGroup = {};

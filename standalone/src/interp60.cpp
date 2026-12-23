@@ -3687,7 +3687,7 @@ void LogStats()
 }
 }  // namespace
 
-int InterpFrameEndVideo(const InterpHandoff& handoff, int real_slot, u64 id)
+int InterpFrameEndVideo(const InterpHandoff& handoff, int real_slot, u64 id, bool late)
 {
   Frame* const frame = static_cast<Frame*>(handoff.frame);
   // A replay that never came (no frame end can pass the next one's without it, but a state load)
@@ -3722,7 +3722,7 @@ int InterpFrameEndVideo(const InterpHandoff& handoff, int real_slot, u64 id)
     s_display_replays = 0;
   }
   // While replays don't fit, the frame is presented as at 30 fps (-1)
-  const bool fits = ReplayFits(handoff.cycles);
+  const bool fits = ReplayFits(handoff.cycles) && !late;
   if (!fits)
     ++s_skipped;
   if (s_display_mode && s_display_cost > 0.0 && s_budget.frame > 0.0 && Throttled())

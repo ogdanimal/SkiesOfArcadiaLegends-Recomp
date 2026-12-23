@@ -52,6 +52,8 @@ u16 s_pe_token = 0;
 bool s_pe_token_int = false;
 bool s_pe_finish_int = false;
 u64 s_draw_dones = 0, s_tokens = 0, s_frames = 0;
+// Host-side scheduling only. No emulated counter or guest interrupt is changed.
+u32 s_glyph_loads = 0;
 
 void PeUpdateInterrupts()
 {
@@ -303,6 +305,17 @@ Effect BpWrite(u8 reg, u32 value)
 {
   switch (reg)
   {
+  case 0xAB:  // TexImage0 for texture unit 7
+    // TextDrawGlyph uploads a 24x24 I4 texture here. The game reuses the first
+    // of 512 RAM slots while still drawing the Items menu. Give the video
+    // thread time to consume its first batch before any address is overwritten.
+    // Leave space for the in-flight FIFO burst. Shorter menus need no wait.
+    if (value == (23 | (23 << 10)) && ++s_glyph_loads == 480)
+    {
+      s_glyph_loads = 0;
+      return Effect::Sync;
+    }
+    break;
   case 0x4A:
     s_copy_size = value;
     break;
@@ -482,6 +495,7 @@ void ProcessCommands()
       sent = pos;
       reads_ram = false;
       ++s_frames;
+      s_glyph_loads = 0;
       DffFrameEnd(s_frames);
       VideoFrameEnd();
       StateFrameEnd();
@@ -602,6 +616,7 @@ u16* FifoHalf(u32 offset, u16& mask)
 
 void GpuInit()
 {
+  s_glyph_loads = 0;
   s_fifo = {};
   s_cp_ctrl = 0;
   s_cp_int = false;

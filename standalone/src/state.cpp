@@ -23,10 +23,15 @@
 
 #include <zstd.h>
 
+#include <algorithm>
 #include <chrono>
+#include <future>
+#include <stdexcept>
 #include <condition_variable>
 #include <deque>
+#include <memory>
 #include <mutex>
+#include <span>
 #include <thread>
 #include <cstdlib>
 #include <cstring>
@@ -143,7 +148,7 @@ void DoAll(StateIO& p)
   p.Marker("cpu");
   CpuDoState(p);
   p.Marker("ram");
-  p.DoArray(g_ram, RAM_SIZE);
+  p.DoMemory(g_ram, RAM_SIZE);
   p.Marker("pi");
   PiDoState(p);
   p.Marker("vi");
@@ -167,7 +172,7 @@ void DoAll(StateIO& p)
   p.Marker("end");
 }
 
-bool WriteAtomic(const fs::path& path, const std::vector<u8>& bytes, std::string* error)
+bool WriteAtomic(const fs::path& path, std::span<const u8> bytes, std::string* error)
 {
   std::error_code ec;
   fs::create_directories(path.parent_path(), ec);
@@ -219,19 +224,52 @@ bool s_write_quit = false;
 std::thread s_writer;  // joined at the end of the run (a detached one waiting on the condition variable
                        // hung the exit when the statics were destroyed)
 
+// One budget for state payloads, independent of GPU and codec internals.
+// Serialize one save at a time. A load waits on the worker for any previous
+// write and consumes its cache. The game thread starts no save until the
+// prepared state is committed or discarded.
+constexpr size_t MIB = 1u << 20;
+constexpr size_t ROLLBACK_BYTES = 64 * MIB;
+
+size_t StateBudget()
+{
+  static const size_t budget = [] {
+    if (const char* value = std::getenv("SKIES_STATE_BUDGET_MIB"))
+    {
+      char* end = nullptr;
+      const long n = std::strtol(value, &end, 10);
+      if (end && !*end && n >= 160 && n <= 1024)
+        return static_cast<size_t>(n) * MIB;
+    }
+    return 256 * MIB;
+  }();
+  return budget;
+}
+
+struct RecentState
+{
+  std::vector<u8> packed, raw;
+};
+RecentState s_recent;
+
 void WriteJobNow(WriteJob& job)
 {
   const auto start = std::chrono::steady_clock::now();
   WriteResult result{false, {}, job.message};
   const size_t bound = ZSTD_compressBound(job.raw.size());
-  std::vector<u8> out(sizeof(Header) + bound);
+  // The bound is close to the uncompressed size. Zeroing all of it before
+  // compression can evict the live guest and the recent save. Only publish
+  // the header and the bytes actually produced by a successful compressor.
+  const size_t capacity = sizeof(Header) + bound;
+  auto storage = std::make_unique_for_overwrite<u8[]>(capacity);
+  std::span<u8> out(storage.get(), capacity);
   std::memcpy(out.data(), &job.header, sizeof(Header));
   const size_t packed = ZSTD_compress(out.data() + sizeof(Header), bound, job.raw.data(), job.raw.size(), 1);
   if (ZSTD_isError(packed))
     result.error = std::string("compression failed: ") + ZSTD_getErrorName(packed);
   else
   {
-    out.resize(sizeof(Header) + packed);
+    out = out.first(sizeof(Header) + packed);
     result.ok = WriteAtomic(job.path, out, &result.error);
   }
   if (result.ok)
@@ -242,7 +280,25 @@ void WriteJobNow(WriteJob& job)
         job.path.c_str(), job.header.guest_seconds, static_cast<unsigned long long>(job.frame),
         job.raw.size() / 1048576.0, out.size() / 1048576.0, job.serialize_ms, ms);
   }
+  RecentState recent;
+  const char* cache = std::getenv("SKIES_RECENT_STATE");
+  const size_t limit = std::min(96 * MIB, StateBudget() / 2);
+  if (result.ok && cache && std::strcmp(cache, "1") == 0 &&
+      job.raw.capacity() + out.size() <= limit &&
+      job.raw.capacity() + capacity + out.size() <= StateBudget())
+  {
+    try
+    {
+      recent.packed.assign(out.begin(), out.end());
+      recent.raw = std::move(job.raw);
+    }
+    catch (const std::bad_alloc&)
+    {
+      // The file is already safely on disk. Caching it is optional.
+    }
+  }
   std::lock_guard lk(s_write_lock);
+  s_recent = std::move(recent);
   s_write_results.push_back(std::move(result));
 }
 
@@ -258,7 +314,15 @@ void WriterThread()
     s_write_jobs.pop_front();
     s_write_busy = true;
     lk.unlock();
-    WriteJobNow(job);
+    try
+    {
+      WriteJobNow(job);
+    }
+    catch (const std::exception& e)
+    {
+      std::lock_guard guard(s_write_lock);
+      s_write_results.push_back({false, e.what(), job.message});
+    }
     lk.lock();
     s_write_busy = false;
     s_write_cv.notify_all();
@@ -276,12 +340,19 @@ void WaitForWrites()
 bool Save(const std::string& path, const std::string& message)
 {
   const auto start = std::chrono::steady_clock::now();
+  WaitForWrites();
+  {
+    std::lock_guard lk(s_write_lock);
+    s_recent = {};
+  }
   WriteJob job;
   job.path = path;
   job.message = message;
   job.raw.reserve(72u << 20);
-  StateIO p(&job.raw, false);
+  StateIO p(&job.raw, false, StateBudget() / 2);
   DoAll(p);
+  if (sizeof(Header) + ZSTD_compressBound(job.raw.size()) > StateBudget() - job.raw.capacity())
+    throw std::runtime_error("save exceeds the state memory budget");
 
   Header& header = job.header;
   header = {};
@@ -345,116 +416,166 @@ void Loaded(const std::string& path, double guest_seconds, std::chrono::steady_c
       static_cast<unsigned long long>(GpuFrameCount()), ms);
 }
 
-// The Dolphin build's state (dolphin_state.cpp), with this host's state from before kept to go back to
-bool LoadDolphin(const std::string& path, const std::vector<u8>& bytes,
-                 std::chrono::steady_clock::time_point start, std::string* error)
+// A single worker owns all load buffers. It never touches guest RAM, the scheduler,
+// the GPU or the menu. A later request supersedes this one without waiting in Queue().
+struct Prepared
 {
-  // The video thread finishes the frames it has (they read guest RAM) before the RAM changes
-  VideoSync([] {});
-  std::vector<u8> backup;
-  {
-    StateIO w(&backup, false);
-    w.with_gpu = false;
-    DoAll(w);
-  }
-  double guest_seconds = 0;
-  if (!DolphinStateApply(bytes, &guest_seconds, error))
-  {
-    StateIO b(&backup, true);
-    DoAll(b);
-    return false;
-  }
-  Loaded(path, guest_seconds, start, "the Dolphin build's state ");
-  return true;
+  Header header{};
+  std::vector<u8> raw, backup;
+  dsr::StateWalk walk;  // borrows raw's allocation, which survives moves
+  fs::file_time_type modified{};
+  std::uintmax_t size = 0;
+  bool hit = false;
+  double prepare_ms = 0;
+};
+std::future<Prepared> s_read;
+bool s_superseded = false;
+
+bool Unchanged(const std::string& path, const Prepared& state)
+{
+  return fs::file_size(path) == state.size && fs::last_write_time(path) == state.modified;
 }
 
-bool Load(const std::string& path, std::string* error)
+Prepared Prepare(const std::string& path, const std::string& game_id)
 {
-  WaitForWrites();
   const auto start = std::chrono::steady_clock::now();
-  std::ifstream file(path, std::ios::binary);
-  if (!file)
+  WaitForWrites();
+  // No new save can start while s_read is outstanding. Consume the optional
+  // cache on any attempt, releasing it before allocating a different raw state.
+  RecentState recent;
   {
-    *error = "couldn't open " + path;
-    return false;
+    std::lock_guard lk(s_write_lock);
+    recent = std::move(s_recent);
   }
-  std::vector<u8> bytes((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
-  Header header{};
-  if (bytes.size() < sizeof(Header))
+  Prepared result;
+  result.modified = fs::last_write_time(path);
+  result.size = fs::file_size(path);
+  if (result.size < sizeof(Header))
+    throw std::runtime_error("not a save state");
+  const size_t budget = StateBudget();
+  if (result.size > budget)
+    throw std::runtime_error("file exceeds the state memory budget");
+  if (recent.raw.capacity() + recent.packed.capacity() > budget - result.size)
+    recent = {};
+  std::vector<u8> bytes(static_cast<size_t>(result.size));
   {
-    *error = "not a save state";
-    return false;
+    std::ifstream file(path, std::ios::binary);
+    if (!file.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(bytes.size())) ||
+        file.peek() != std::ifstream::traits_type::eof() || !Unchanged(path, result))
+      throw std::runtime_error("couldn't read a consistent save file");
   }
-  std::memcpy(&header, bytes.data(), sizeof(Header));
-  if (header.magic != MAGIC && header.magic != DOLPHIN_COOKIE)
+  Header& h = result.header;
+  std::memcpy(&h, bytes.data(), sizeof(h));
+  if (h.magic != MAGIC && h.magic != DOLPHIN_COOKIE)
+    throw std::runtime_error("not a save state");
+  if (std::memcmp(h.game_id, game_id.data(), 6) != 0)
+    throw std::runtime_error("a save state of another game (" + std::string(h.game_id, 6) + ")");
+  if (h.magic == DOLPHIN_COOKIE)
   {
-    *error = "not a save state";
-    return false;
+    recent = {};
+    dsr::SavInfo info;
+    result.raw = dsr::unpack_sav_data(bytes, &info, budget - bytes.capacity());
+    if (info.state_version != 191)
+      throw std::runtime_error("a Dolphin state of another version");
   }
-  if (std::memcmp(header.game_id, DiscHeader(), 6) != 0)
+  else
   {
-    *error = "a save state of another game (" + std::string(header.game_id, 6) + ")";
-    return false;
+    if (h.version != VERSION)
+      throw std::runtime_error("a save state of another version (" + std::to_string(h.version) + ")");
+    if (!h.raw_size || h.raw_size > MAX_RAW_SIZE)
+      throw std::runtime_error("a damaged save state");
+    result.hit = recent.raw.size() == h.raw_size && recent.packed == bytes;
+    if (result.hit)
+      result.raw = std::move(recent.raw);
+    recent = {};
+    if (!result.hit)
+    {
+      if (h.raw_size > budget - bytes.capacity())
+        throw std::runtime_error("decoded state exceeds the state memory budget");
+      result.raw.resize(static_cast<size_t>(h.raw_size));
+      const size_t n = ZSTD_decompress(result.raw.data(), result.raw.size(),
+                                       bytes.data() + sizeof(Header), bytes.size() - sizeof(Header));
+      if (ZSTD_isError(n) || n != result.raw.size())
+        throw std::runtime_error("a damaged save state");
+    }
   }
-  if (header.magic == DOLPHIN_COOKIE)
-    return LoadDolphin(path, bytes, start, error);
-  if (header.version != VERSION)
+  std::vector<u8>().swap(bytes);
+  if (result.raw.capacity() > budget - ROLLBACK_BYTES)
+    throw std::runtime_error("no room for rollback in the state memory budget");
+  if (h.magic == DOLPHIN_COOKIE)
   {
-    *error = "a save state of another version (" + std::to_string(header.version) + ")";
-    return false;
+    result.walk = dsr::walk_state(result.raw.data(), result.raw.size());
+    if (!result.walk.ended_exactly || result.walk.is_wii || result.walk.u64("mem1_size") != RAM_SIZE)
+      throw std::runtime_error("incompatible Dolphin GameCube state");
   }
-  // As the Dolphin build loads its states: one from before an update (another game patch or module
-  // build) loads too, since the game's data and the CPU's registers are the same kind of thing
-  if (header.dol_hash != DolHash() || header.module_hash != ModuleFingerprint())
-    Log("[state] %s was saved with another game patch or module build\n", path.c_str());
-  if (header.raw_size == 0 || header.raw_size > MAX_RAW_SIZE)
-  {
-    *error = "a damaged save state";
-    return false;
-  }
-  std::vector<u8> raw(static_cast<size_t>(header.raw_size));
-  const size_t unpacked = ZSTD_decompress(raw.data(), raw.size(), bytes.data() + sizeof(Header),
-                                          bytes.size() - sizeof(Header));
-  if (ZSTD_isError(unpacked) || unpacked != raw.size())
-  {
-    *error = "a damaged save state";
-    return false;
-  }
-  bytes = {};
+  // Keep the existing cap. Native rollback omits the three bulk regions,
+  // so fault in only the space typical register and device data need.
+  result.backup.reserve(ROLLBACK_BYTES);
+  result.backup.resize(h.magic == DOLPHIN_COOKIE ? ROLLBACK_BYTES : 2 * MIB);
+  result.backup.clear();
+  result.prepare_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+  return result;
+}
 
-  // The video thread finishes the frames it has (they read guest RAM) before the RAM changes
+bool Commit(const std::string& path, Prepared& state, std::string* error)
+{
+  const auto start = std::chrono::steady_clock::now();
+  const auto& h = state.header;
+  const bool dolphin = h.magic == DOLPHIN_COOKIE;
+  if (!dolphin && (h.dol_hash != DolHash() || h.module_hash != ModuleFingerprint()))
+    Log("[state] %s was saved with another game patch or module build\n", path.c_str());
   VideoSync([] {});
-  // What to go back to if the state doesn't fit
-  std::vector<u8> backup;
-  backup.reserve(raw.size());
+  StateIO w(&state.backup, false, ROLLBACK_BYTES);
+  if (!dolphin)
+    w.memory_mode = StateIO::MemoryMode::Omit;
+  w.with_gpu = false;
+  DoAll(w);
+  if (!Unchanged(path, state))
+    throw std::runtime_error("the save changed while loading");
+  double seconds = h.guest_seconds;
+  bool ok = false;
+  if (dolphin)
+    ok = DolphinStateApply(state.walk, &seconds, error);
+  else
   {
-    StateIO w(&backup, false);
-    w.with_gpu = false;
-    DoAll(w);
+    StateIO r(&state.raw, true);
+    r.memory_mode = StateIO::MemoryMode::Exchange;
+    try
+    {
+      DoAll(r);
+    }
+    catch (const std::exception& e)
+    {
+      r.Fail(std::string("a damaged save state (") + e.what() + ")");
+    }
+    ok = r.Ok();
+    if (!ok)
+    {
+      // Restore memory before device deserialization observes guest RAM.
+      r.UndoMemory();
+      *error = r.Error();
+    }
   }
-  StateIO r(&raw, true);
-  // A damaged or crafted state may also throw (a list the memory can't hold): back to the state before it
-  try
+  if (!ok)
   {
-    DoAll(r);
-  }
-  catch (const std::exception& e)
-  {
-    r.Fail(std::string("a damaged save state (") + e.what() + ")");
-  }
-  if (!r.Ok())
-  {
-    *error = r.Error();
-    StateIO b(&backup, true);
+    StateIO b(&state.backup, true);
+    if (!dolphin)
+      b.memory_mode = StateIO::MemoryMode::Omit;
     DoAll(b);
+    if (!b.Ok())
+      Fatal("state rollback failed: %s\n", b.Error().c_str());
     return false;
   }
-  Loaded(path, header.guest_seconds, start, "");
+  Loaded(path, seconds, start, dolphin ? "the Dolphin build's state " : "");
+  Log("[state] prepared %.1f ms, cache %s, commit buffers %zu KiB, budget %zu MiB\n",
+      state.prepare_ms, state.hit ? "hit" : "miss",
+      (state.raw.capacity() + state.backup.capacity()) >> 10, StateBudget() >> 20);
   return true;
 }
 
 void Queue(Kind kind, const std::string& path, const std::string& message)
 {
+  s_superseded = s_read.valid();
   s_request = {kind, path, message, g_cycles};
   s_frame_ended = false;
   g_state_request = true;
@@ -509,28 +630,58 @@ void StateFrameEnd()
 
 void StateRun()
 {
+  // Only poll on a safe frame boundary (or the existing no-display timeout).
   if (!s_frame_ended && g_cycles - s_request.since < FRAME_WAIT)
     return;
-  const Request request = s_request;
+  s_frame_ended = false;
+  s_request.since = g_cycles;
+  std::string error;
+  bool ok = false;
+  try
+  {
+    if (s_superseded)
+    {
+      if (s_read.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
+        return;
+      s_read = {};  // discard the old result, including any worker exception
+      s_superseded = false;
+    }
+    if (s_request.kind == Kind::Save)
+      ok = Save(s_request.path, s_request.message);
+    else
+    {
+      if (!s_read.valid())
+      {
+        const std::string game_id(reinterpret_cast<const char*>(DiscHeader()), 6);
+        s_read = std::async(std::launch::async, Prepare, s_request.path, game_id);
+      }
+      // Boot must not run past the first frame. In play, continue producing
+      // audio and drawing frames until a complete snapshot is available.
+      if (!s_request.fatal && s_read.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
+        return;
+      Prepared state = s_read.get();
+      ok = Commit(s_request.path, state, &error);
+    }
+  }
+  catch (const std::exception& e)
+  {
+    error = e.what();
+  }
+  const Request request = std::move(s_request);
   s_request = {};
   g_state_request = false;
-  s_frame_ended = false;
-  std::string error;
-  if (request.kind == Kind::Save)
-    Save(request.path, request.message);
-  else if (request.kind == Kind::Load)
+  if (!ok)
   {
-    if (Load(request.path, &error))
-    {
-      if (!request.message.empty())
-        MenuMessage(request.message, 2500);
-    }
-    else if (request.fatal)
+    if (request.fatal)
       Fatal("can't load %s: %s\n", request.path.c_str(), error.c_str());
-    else
-      MenuMessage("Couldn't load the state: " + error, 5000);
+    Log("[state] %s failed: %s\n", request.kind == Kind::Load ? "load" : "save", error.c_str());
+    MenuMessage((request.kind == Kind::Load ? "Couldn't load the state: " : "Couldn't save the state: ") +
+                    error, 5000);
   }
+  else if (request.kind == Kind::Load && !request.message.empty())
+    MenuMessage(request.message, 2500);
 }
+
 void StateFinishWrites()
 {
   {
@@ -540,6 +691,12 @@ void StateFinishWrites()
   }
   if (s_writer.joinable())
     s_writer.join();  // after the queued saves (the thread drains them first)
+  if (s_read.valid())
+  {
+    s_read.wait();
+    s_read = {};
+  }
+  s_recent = {};
   TakeWriteResults();
 }
 }  // namespace host

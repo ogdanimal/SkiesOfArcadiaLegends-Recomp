@@ -1,0 +1,20 @@
+diff --git a/tools/moderngekko_launcher.cpp b/tools/moderngekko_launcher.cpp
+--- a/tools/moderngekko_launcher.cpp
++++ b/tools/moderngekko_launcher.cpp
+@@ -768,7 +768,15 @@
+   }
+   return output;
+ #else
+-  *error = "this disc is not the pinned patched release";
++  if (!moderngekko::frontend::IsReleaseBuild())
++    *error = "this launcher has no configured release disc IDs";
++  else if (source_id.size() != 6 ||
++           !std::ranges::all_of(source_id, [](unsigned char c) { return std::isalnum(c) != 0; }))
++    *error = "the selected image has an invalid disc ID. Expected " +
++             moderngekko::frontend::ReleaseDiscIds();
++  else
++    *error = "unsupported disc ID " + source_id + ". Expected " +
++             moderngekko::frontend::ReleaseDiscIds();
+   return std::nullopt;
+ #endif
+ }

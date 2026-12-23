@@ -8,9 +8,14 @@
 #include "host.h"
 #include "state.h"
 
+#if defined(__linux__) && !defined(__ANDROID__)
+#include <sys/resource.h>
+#include <time.h>
+#endif
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <string_view>
 
 namespace host
 {
@@ -115,11 +120,81 @@ bool Fast()
   return s_fast;
 }
 
+// Opt-in experiment for the US world map. A cold boot, an unrelated battle or a
+// loaded mid-battle state must never arm the return path on its own.
+enum class BattleDrive { Normal, Battle, Returning };
+bool s_battle_enabled = false;
+BattleDrive s_phase = BattleDrive::Normal;
+bool s_on_world_map = false;
+bool s_prefetch_pending = false;
+u64 s_return_start = 0;
+
+void ResetDriveTiming()
+{
+  ResetReadBuffer();
+  s_phase = BattleDrive::Normal;
+  s_on_world_map = false;
+  s_prefetch_pending = false;
+  s_return_start = 0;
+}
+
+void ObserveBattle()
+{
+  if (!s_battle_enabled)
+    return;
+  const u32 mode = Read32(0x803475cc);
+  const bool map99 = Read32(0x80311ac4) == 99;
+  const bool field = map99 && mode == 6;
+  BattleDrive next = BattleDrive::Normal;
+  if (map99 && mode == 7 && (s_on_world_map || s_phase == BattleDrive::Battle))
+    next = BattleDrive::Battle;
+  else if (field && s_phase == BattleDrive::Battle)
+  {
+    s_return_start = Now();
+    next = BattleDrive::Returning;
+  }
+  else if (field && s_phase == BattleDrive::Returning && Now() - s_return_start < 3ULL * CPU_HZ)
+    next = BattleDrive::Returning;
+  s_on_world_map = field;
+  if (s_phase == next)
+    return;
+  ResetReadBuffer();
+  s_phase = next;
+  const char* prefetch = std::getenv("SKIES_RETURN_PREFETCH");
+  s_prefetch_pending = next == BattleDrive::Battle && prefetch && std::string_view(prefetch) == "1";
+  if (std::getenv("SKIES_DI_TRACE"))
+    Log("[battle-di] %.3f s %s\n", static_cast<double>(Now()) / CPU_HZ,
+        next == BattleDrive::Battle ? "battle" : next == BattleDrive::Returning ? "return" : "normal");
+}
+
+bool BattleRead(u64 offset)
+{
+  ObserveBattle(); // The first command can precede the next VI field.
+  if (s_phase == BattleDrive::Battle)
+  {
+    if (s_prefetch_pending && DiscPathAt(offset) == "pcwin.mlk")
+    {
+      s_prefetch_pending = false;
+      DiscPrefetchReturn();
+    }
+    return true;
+  }
+  if (s_phase != BattleDrive::Returning)
+    return false;
+  // Only the measured map reload. Keep unrelated reads on the normal drive.
+  static constexpr std::string_view assets[] = {
+      "ts000110.gvr", "me099e.sct", "a099a.ect", "a099a_ep.enp", "sora00.mld", "hrs_bend.bin",
+      "a099e.mld", "a099aa.mld", "fiel41a.mld", "fiel42a.mld", "fiel43a.mld", "fiel31a.mld",
+      "fiel32a.mld", "fiel33a.mld", "fiel21a.mld", "fiel22a.mld", "fiel23a.mld"};
+  const auto name = DiscPathAt(offset);
+  return std::find(std::begin(assets), std::end(assets), name) != std::end(assets);
+}
+
 // Cycles until a read of LENGTH bytes at OFFSET completes, and the buffer's state after it
 // (ScheduleReads; Dolphin completes each ECC block apart, but the game sees only the last one's interrupt)
 u64 ReadLatency(u64 offset, u32 length)
 {
-  if (Fast())
+  if (Fast() || (s_battle_enabled && BattleRead(offset)))
     return CPU_HZ / 10000 + static_cast<u64>(length) * (CPU_HZ / 1000000) / 16;
   const u64 now = Now();
   bool seek = false;
@@ -204,13 +279,68 @@ void Complete(u64)
   UpdateInterrupts();
 }
 
+// Read-only Linux probes. CPU and run-queue delay are distinct from blocking
+// in a system call. Missing scheduler data is unknown, not a zero-length wait.
+struct ReadSample
+{
+  double cpu = -1;
+  double ready = -1;
+  long blocks = -1;
+  long voluntary = -1;
+  long involuntary = -1;
+
+  void Sample()
+  {
+#if defined(__linux__) && !defined(__ANDROID__)
+    timespec ts{};
+    if (clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts) == 0)
+      cpu = ts.tv_sec * 1000.0 + ts.tv_nsec * 1e-6;
+    if (auto* f = std::fopen("/proc/thread-self/schedstat", "r"))
+    {
+      unsigned long long runtime, delay;
+      if (std::fscanf(f, "%llu %llu", &runtime, &delay) == 2 && delay != 0)
+        ready = static_cast<double>(delay) * 1e-6;
+      std::fclose(f);
+    }
+    rusage usage{};
+    if (getrusage(RUSAGE_THREAD, &usage) == 0)
+    {
+      blocks = usage.ru_inblock;
+      voluntary = usage.ru_nvcsw;
+      involuntary = usage.ru_nivcsw;
+    }
+#endif
+  }
+};
+
 bool DmaRead(u64 disc_offset, u32 source_length)
 {
   const u32 length = s_dilength < source_length ? s_dilength : source_length;
   if (length)
   {
     u8* dst = RamPtr(s_dimar, length);
-    if (!dst || !DiscRead(disc_offset, dst, length))
+    static const bool trace = std::getenv("SKIES_RETURN_TRACE") != nullptr;
+    const bool timing = trace && s_phase == BattleDrive::Returning;
+    DiscReadStats stats;
+    ReadSample before;
+    if (timing)
+      before.Sample();
+    const auto start = timing ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
+    const bool ok = dst && DiscRead(disc_offset, dst, length, timing ? &stats : nullptr);
+    if (timing)
+    {
+      const auto elapsed = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start);
+      ReadSample after;
+      after.Sample();
+      auto delta = [](auto x, auto y) { return x < 0 || y < x ? decltype(x)(-1) : y - x; };
+      Log("[return-read] bytes=%u ms=%.3f open=%.3f seek=%.3f read=%.3f hits=%u opens=%u "
+          "cpu=%.3f ready=%.3f blocks=%ld voluntary=%ld involuntary=%ld offset=%llu\n",
+          length, elapsed.count(), stats.open_ms, stats.seek_ms, stats.read_ms, stats.hits, stats.opens,
+          delta(before.cpu, after.cpu), delta(before.ready, after.ready), delta(before.blocks, after.blocks),
+          delta(before.voluntary, after.voluntary), delta(before.involuntary, after.involuntary),
+          static_cast<unsigned long long>(disc_offset));
+    }
+    if (!ok)
     {
       Log("[di] read %llx (%u bytes) to %08x failed\n", static_cast<unsigned long long>(disc_offset),
           length, s_dimar);
@@ -280,6 +410,16 @@ void Execute()
 }
 }  // namespace
 
+bool DiReturning()
+{
+  return s_phase == BattleDrive::Returning;
+}
+
+void DiObserveField()
+{
+  ObserveBattle();
+}
+
 void DiInit()
 {
   s_disr = s_dicvr = s_dimar = s_dilength = s_dicr = s_diimmbuf = 0;
@@ -287,7 +427,14 @@ void DiInit()
   s_dicfg = 1;
   s_error = ERR_NONE;
   s_drive_ready = false;
-  ResetReadBuffer();
+  const char* option = std::getenv("SKIES_DI_BATTLE");
+  s_battle_enabled = option && std::string_view(option) == "1" && !Fast() &&
+                     std::string_view(ModuleGameId()) == "GEAE8P" &&
+                     std::string_view(reinterpret_cast<const char*>(DiscHeader()), 6) == "GEAE8P" &&
+                     DiscHeader()[6] == 0 && DiscHeader()[7] == 0;
+  if (option && std::getenv("SKIES_DI_TRACE"))
+    Log("[battle-di] enabled=%d\n", static_cast<int>(s_battle_enabled));
+  ResetDriveTiming();
   SchedRegister(EV_DI, Complete);
 }
 
@@ -306,7 +453,7 @@ void DiDoState(StateIO& p)
   p.Do(s_pending_deint);
   // Only a load drops the buffer; a save (and the backup taken before each load) leaves the live one
   if (p.Reading())
-    ResetReadBuffer();
+    ResetDriveTiming();
 }
 
 // A Dolphin state's DI. A command it had in flight completes here at the same time: a disc read
@@ -314,7 +461,7 @@ void DiDoState(StateIO& p)
 // RAM now, which the game sees only at the transfer interrupt anyway.
 void DiFromDolphin(const DolphinState& d)
 {
-  ResetReadBuffer();
+  ResetDriveTiming();
   s_disr = static_cast<u32>(d.U("hw/dvd/DISR"));
   s_dicvr = static_cast<u32>(d.U("hw/dvd/DICVR"));
   d.Array("hw/dvd/DICMDBUF", s_cmd, 3);

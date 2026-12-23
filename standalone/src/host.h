@@ -31,12 +31,13 @@ void Log(const char* fmt, ...);
 void LogAlsoToFile(const std::string& path);
 int LogFileFd();  // the log file's descriptor (-1: none; stderr is 2)
 // crash.cpp: a crash's report into the log (and a minidump on Windows) beside USER/Logs
-void CrashHandlerInstall(const std::string& user);
+void CrashHandlerInstall(const std::string& logs_dir);
 // main.cpp: USER/Logs/skies-standalone.log kept as .1.log before a start writes a new one (.2, .3 older)
 void RotateLogs(const std::string& logs_dir);
 // The game has shown its first frames: the renderer started (main.cpp, Vulkan's crash safeguard on Android)
 void GpuStartSurvived();
 // The graphics API the first frame went out with ("Direct3D 12", ...): the desktop crash safeguard notes it
+bool GpuStartAttempt(const char* name);
 void GpuStartApi(const char* name);
 // A tap or click at (x, y), fractions of the screen: true when the in-game menu is open and takes it (menu.cpp)
 bool MenuTap(float x, float y);
@@ -160,7 +161,13 @@ u32 RtcSeconds();
 // ---- disc (disc.cpp) ---------------------------------------------------------------------------
 // dol_path: a DOL to boot instead of sys/main.dol (a game-patched one), or empty
 bool DiscOpen(const std::string& game_dir, const std::string& dol_path);
-bool DiscRead(u64 offset, void* out, u32 length);
+struct DiscReadStats
+{
+  double open_ms{}, seek_ms{}, read_ms{};
+  unsigned opens{}, hits{};
+};
+bool DiscRead(u64 offset, void* out, u32 length, DiscReadStats* stats = nullptr);
+void DiscPrefetchReturn();
 std::string DiscPathAt(u64 offset);  // the file at a disc offset, relative to the game folder (traces)
 const u8* DiscHeader();  // boot.bin (0x440 bytes)
 // The console region the game boots on: the disc's, except the European game, which runs as an NTSC-U
@@ -254,7 +261,7 @@ InterpHandoff InterpFrameEndGame();
 // The same frame end on the video thread (not yet sent to Aurora): with interpolation on, keeps the
 // real picture in Aurora slot real_slot (0; -1: off or not fitting, present as usual); the replay
 // then keeps the in-between picture in real_slot + 1 when the frame pairs with the previous one.
-int InterpFrameEndVideo(const InterpHandoff& handoff, int real_slot, u64 id);
+int InterpFrameEndVideo(const InterpHandoff& handoff, int real_slot, u64 id, bool late = false);
 // The frame's replay, later on the video thread (after the copy and the next frame's tokens):
 // 1 the in-between picture kept, 0 not, -1 nothing to replay (InterpFrameEndVideo gave -1).
 int InterpReplayVideo();
@@ -287,6 +294,8 @@ u8* Aram();
 constexpr u32 ARAM_SIZE = 0x01000000;
 
 void DiInit();
+void DiObserveField();
+bool DiReturning();  // selective US world-map reload only
 u32 DiRead32(u32 offset);
 void DiWrite32(u32 offset, u32 value);
 

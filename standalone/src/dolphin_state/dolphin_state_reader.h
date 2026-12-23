@@ -124,5 +124,6 @@ struct SavInfo
 // (or an uncompressed payload).  Throws ParseError on a malformed file.
 std::vector<uint8_t> unpack_sav(const std::string& path, SavInfo* info = nullptr);
 // The same from the file's bytes
-std::vector<uint8_t> unpack_sav_data(const std::vector<uint8_t>& file, SavInfo* info = nullptr);
+std::vector<uint8_t> unpack_sav_data(const std::vector<uint8_t>& file, SavInfo* info = nullptr,
+                                     size_t limit = static_cast<size_t>(-1));
 }  // namespace dsr

@@ -1,0 +1,153 @@
+diff --git a/GXRuntime/backends/aurora/audio_recovery.h b/GXRuntime/backends/aurora/audio_recovery.h
+new file mode 100644
+index 0000000..fa017fb
+--- /dev/null
++++ b/GXRuntime/backends/aurora/audio_recovery.h
+@@ -0,0 +1,49 @@
++// SPDX-License-Identifier: GPL-3.0-or-later
++#pragma once
++
++#include <algorithm>
++#include <array>
++#include <cstdint>
++#include <limits>
++
++namespace gx_aurora {
++// Opt-in for 512-frame stereo blocks at 32 kHz. Keep the ends of the packet
++// intact. Insert one short waveform-matched overlap, with a shared offset for
++// both channels. No sample-rate change, lookahead, allocation or DSP mutation.
++using RecoveryBlock = std::array<int16_t, (512 + 256) * 2>;
++
++inline int recover_audio(const int16_t* in, RecoveryBlock& out, int queued_frames, int target_ms) {
++    // A pair of 16 ms packets often arrives at once. Leave headroom for the
++    // second packet and the existing +30 ms high-water guard.
++    const int deficit = (std::clamp(target_ms, 14, 56) - 14) * 32 - queued_frames;
++    if (deficit < 96)
++        return 0;
++    const int max_lag = std::min(deficit, 256);
++    constexpr int start = 288;
++    constexpr int fade = 160;
++    int lag = max_lag;
++    int64_t best = std::numeric_limits<int64_t>::max();
++    for (int offset = max_lag; offset >= std::max(64, max_lag / 2); --offset) {
++        int64_t error = 0;
++        for (int i = start * 2; i < (start + fade) * 2; ++i) {
++            const int64_t diff = in[i] - in[i - offset * 2];
++            error += diff * diff;
++            if (error >= best)
++                break;
++        }
++        if (error < best) {
++            best = error;
++            lag = offset;
++        }
++    }
++    std::copy_n(in, start * 2, out.begin());
++    for (int i = 0; i < fade; ++i) {
++        for (int ch = 0; ch < 2; ++ch) {
++            const int pos = (start + i) * 2 + ch;
++            out[pos] = static_cast<int16_t>((in[pos] * (fade - i) + in[pos - lag * 2] * i) / fade);
++        }
++    }
++    std::copy(in + (start + fade - lag) * 2, in + 1024, out.begin() + (start + fade) * 2);
++    return lag;
++}
++} // namespace gx_aurora
+diff --git a/GXRuntime/backends/aurora/aurora_audio.cpp b/GXRuntime/backends/aurora/aurora_audio.cpp
+index 30f6b51..38c7a86 100644
+--- a/GXRuntime/backends/aurora/aurora_audio.cpp
++++ b/GXRuntime/backends/aurora/aurora_audio.cpp
+@@ -12,9 +12,57 @@ void aurora_backend_audio_push(const s16*, u32) {}
+ #include <SDL3/SDL_audio.h>
+ #include <SDL3/SDL_timer.h>
+ #include <algorithm>
++#include <atomic>
++#include <cstdlib>
++#include "audio_recovery.h"
+ #include <cmath>
+ #include <cstdio>
+ 
++namespace {
++// SDL requests input bytes that the converted stream cannot supply. This is
++// a mixer-side estimate, independent of drops in the producer's high-water guard.
++// No logging, allocation or locks from the audio device thread.
++struct Demand {
++    std::atomic<unsigned> calls{}, short_calls{}, missing{}, requested{};
++    unsigned reported = 0;
++    Uint64 last = 0;
++};
++Demand demand;
++
++void SDLCALL observe_demand(void*, SDL_AudioStream*, int additional, int total) {
++    demand.calls.fetch_add(1, std::memory_order_relaxed);
++    demand.requested.fetch_add(total, std::memory_order_relaxed);
++    if (additional > 0) {
++        demand.missing.fetch_add(additional, std::memory_order_relaxed);
++        demand.short_calls.fetch_add(1, std::memory_order_relaxed);
++    }
++}
++
++void trace_demand(int queued, int bytes_per_second) {
++    const auto now = SDL_GetTicksNS();
++    if (gx_aurora::g_audio_push_count == 1) {
++        demand.calls = 0;
++        demand.short_calls = 0;
++        demand.missing = 0;
++        demand.requested = 0;
++        demand.reported = 0;
++        demand.last = now;
++        if (!SDL_SetAudioStreamGetCallback(gx_aurora::g_audio_stream, observe_demand, nullptr))
++            std::fprintf(stderr, "[audio-demand] callback unavailable: %s\n", SDL_GetError());
++    }
++    const unsigned shortages = demand.short_calls.load(std::memory_order_relaxed);
++    const double gap = static_cast<double>(now - demand.last) / 1e6;
++    demand.last = now;
++    if (shortages != demand.reported || gap >= 25 || gx_aurora::g_audio_push_count % 64 == 0) {
++        demand.reported = shortages;
++        std::fprintf(stderr, "[audio-demand] push=%llu calls=%u short=%u missing=%u requested=%u "
++                     "bps=%d gap=%.2f queued=%.2f\n", gx_aurora::g_audio_push_count,
++                     demand.calls.load(), shortages, demand.missing.load(), demand.requested.load(),
++                     bytes_per_second, gap, 1000.0 * queued / bytes_per_second);
++    }
++}
++} // namespace
++
+ extern "C" {
+ 
+ void aurora_backend_audio_set_sample_rate(u32 sample_rate) {
+@@ -49,6 +97,8 @@ void aurora_backend_audio_push(const s16* samples, u32 frames) {
+     gx_aurora::g_audio_push_count++;
+ 
+     int queued = SDL_GetAudioStreamQueued(gx_aurora::g_audio_stream);
++    if (gx_aurora::g_audio_queue_log)
++        trace_demand(queued, bytes_per_second);
+     unsigned waited_ms = 0;
+     while (queued > max_queued_bytes && waited_ms < 20u) {
+         gx_aurora::g_audio_throttle_count++;
+@@ -108,7 +158,25 @@ void aurora_backend_audio_push(const s16* samples, u32 frames) {
+                      gx_aurora::g_audio_push_count, queued, queued + bytes,
+                      gx_aurora::g_audio_playing ? 1u : 0u, gx_aurora::g_audio_throttle_count);
+     }
+-    if (!SDL_PutAudioStreamData(gx_aurora::g_audio_stream, samples, bytes))
++    // Only stretch a low queue. Leave the guest clock, DSP output and WAV capture alone.
++    static const bool recovery = [] {
++        const char* value = std::getenv("DOL_AUDIO_RECOVERY");
++        return value && value[0] == '1' && value[1] == 0;
++    }();
++    int submitted = bytes;
++    gx_aurora::RecoveryBlock expanded;
++    if (recovery && gx_aurora::g_audio_playing && gx_aurora::g_audio_sample_rate == 32000 &&
++        frames == 512 && queued >= 0) {
++        const int extra = gx_aurora::recover_audio(samples, expanded, queued / 4, gx_aurora::g_audio_target_ms);
++        if (extra) {
++            samples = expanded.data();
++            submitted += 4 * extra;
++            if (gx_aurora::g_audio_queue_log)
++                std::fprintf(stderr, "[audio-recover] push=%llu queued=%d extra=%d\n",
++                             gx_aurora::g_audio_push_count, queued, extra);
++        }
++    }
++    if (!SDL_PutAudioStreamData(gx_aurora::g_audio_stream, samples, submitted))
+         std::fprintf(stderr, "[audio] failed to queue samples: %s\n", SDL_GetError());
+     else if (!gx_aurora::g_audio_playing && queued + bytes >= prebuffer_bytes) {
+         if (SDL_ResumeAudioStreamDevice(gx_aurora::g_audio_stream))

@@ -15,6 +15,11 @@
 #include <string>
 #include <string_view>
 #include <vector>
+#if defined(__linux__) && !defined(__ANDROID__)
+#include <fcntl.h>
+#include <future>
+#include <unistd.h>
+#endif
 
 namespace host
 {
@@ -55,13 +60,19 @@ void AddSystemFile(u64 offset, std::vector<u8> data, const char* name)
   s_extents.push_back(std::move(e));
 }
 
-std::ifstream* Stream(const std::string& path)
+std::ifstream* Stream(const std::string& path, DiscReadStats* stats)
 {
   for (OpenFile& f : s_open)
   {
     if (f.path == path)
+    {
+      if (stats)
+        ++stats->hits;
       return &f.stream;
+    }
   }
+  if (stats)
+    ++stats->opens;
   OpenFile& f = s_open[s_open_next++ % std::size(s_open)];
   f.stream.close();
   f.stream.clear();
@@ -71,14 +82,28 @@ std::ifstream* Stream(const std::string& path)
 }
 
 // n bytes of path at in_file (what the file doesn't have stays zero); false when it can't be opened
-bool ReadFile(const std::string& path, u64 in_file, u8* out, u64 n)
+bool ReadFile(const std::string& path, u64 in_file, u8* out, u64 n, DiscReadStats* stats)
 {
-  std::ifstream* f = Stream(path);
+  using Clock = std::chrono::steady_clock;
+  auto stamp = stats ? Clock::now() : Clock::time_point{};
+  auto elapsed = [&] {
+    const auto now = Clock::now();
+    const auto ms = std::chrono::duration<double, std::milli>(now - stamp).count();
+    stamp = now;
+    return ms;
+  };
+  std::ifstream* f = Stream(path, stats);
+  if (stats)
+    stats->open_ms += elapsed();
   if (!f)
     return false;
   f->clear();
   f->seekg(static_cast<std::streamoff>(in_file));
+  if (stats)
+    stats->seek_ms += elapsed();
   f->read(reinterpret_cast<char*>(out), static_cast<std::streamsize>(n));
+  if (stats)
+    stats->read_ms += elapsed();
   return true;
 }
 }  // namespace
@@ -312,7 +337,57 @@ std::string DiscPathAt(u64 offset)
   return it->path.empty() ? std::string("(system)") : std::filesystem::path(it->path).filename().string();
 }
 
-bool DiscRead(u64 offset, void* out, u32 length)
+// Best effort only. Never share a seek position, cache slot or game memory
+// with the worker. The normal DI read remains authoritative on every path.
+void DiscPrefetchReturn()
+{
+#if defined(__linux__) && !defined(__ANDROID__)
+  static std::future<void> worker;
+  if (worker.valid() && worker.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
+    return;
+  std::vector<std::string> paths;
+  for (const auto& e : s_extents)
+  {
+    if (e.path.ends_with("/field/ts000110.gvr") || e.path.ends_with("/field/me099e.sct"))
+      paths.push_back(e.path);
+    if (paths.size() == 2)
+      break;
+  }
+  if (paths.empty())
+    return;
+  try
+  {
+    worker = std::async(std::launch::async, [files = std::move(paths)] {
+      for (const auto& path : files)
+      {
+        const int fd = open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NONBLOCK);
+        if (fd >= 0)
+        {
+          // A single WILLNEED hint left the second 128 KiB chunk cold on
+          // SteamOS. Read through a private buffer with a hard per-file cap.
+          char scratch[64 * 1024];
+          for (size_t left = 1024 * 1024; left;)
+          {
+            const auto count = read(fd, scratch, std::min(left, sizeof(scratch)));
+            if (count <= 0)
+              break;
+            left -= static_cast<size_t>(count);
+          }
+          close(fd);
+        }
+      }
+    });
+    if (std::getenv("SKIES_RETURN_TRACE"))
+      Log("[return-prefetch] started\n");
+  }
+  catch (const std::system_error&)
+  {
+    // Worker unavailable. The ordinary read will still run.
+  }
+#endif
+}
+
+bool DiscRead(u64 offset, void* out, u32 length, DiscReadStats* stats)
 {
   u8* dst = static_cast<u8*>(out);
   std::memset(dst, 0, length);
@@ -340,7 +415,7 @@ bool DiscRead(u64 offset, void* out, u32 length)
 #else
     const std::string& path = it->path;
 #endif
-    if (ReadFile(path, in_file, dst + (from - offset), n))
+    if (ReadFile(path, in_file, dst + (from - offset), n, stats))
       continue;
     // A served copy that went away (removed with the game running, a cache cleared): the disc's
     // own file rather than a read error (the Dolphin build's review D8, D19)
@@ -349,7 +424,7 @@ bool DiscRead(u64 offset, void* out, u32 length)
     static int s_warned = 0;
     if (s_warned++ < 8)
       Log("[disc] %s can't be read: the disc's own %s instead\n", path.c_str(), it->path.c_str());
-    if (!ReadFile(it->path, in_file, dst + (from - offset), n))
+    if (!ReadFile(it->path, in_file, dst + (from - offset), n, stats))
       return false;
   }
   return true;

@@ -685,7 +685,11 @@ void LoadHotkeys()
     const SkiesBindings::Input* input = HotkeyInput(h);
     // The defaults when the profile names no controller button (none, or only a trigger or an axis, which a
     // hotkey can't use): the menu must stay reachable from a controller
-    if (b.buttons.empty() && input && input->controller)
+    // Missing terms still select the historical defaults. Only an explicit controller
+    // clear disables the stick clicks. A new binding from the launcher takes precedence.
+    const bool disabled = h == 1 && !controller_term &&
+        SettingGet(SettingFile::Pad, SkiesBindings::HOTKEY_SECTION, "InvinciblePadDisabled", 0) != 0;
+    if (!disabled && b.buttons.empty() && input && input->controller)
     {
       for (std::string rest = input->controller; !rest.empty();)
       {
@@ -720,7 +724,7 @@ int HotkeyRow(int row)
 }
 
 // One slot of a hotkey into the profile (control "": the slot's terms removed, so its defaults again)
-void WriteHotkey(int h, SkiesBindings::Slot slot, const std::string& control)
+void WriteHotkey(int h, SkiesBindings::Slot slot, const std::string& control, bool disable_pad = false)
 {
   if (SettingsConfigDir().empty())
     return;
@@ -731,6 +735,8 @@ void WriteHotkey(int h, SkiesBindings::Slot slot, const std::string& control)
     if (device.empty())
       device = SkiesBindings::DefaultKeyboardDevice();
   }
+  if (h == 1 && slot == SkiesBindings::Slot::Controller)
+    SettingSet(SettingFile::Pad, SkiesBindings::HOTKEY_SECTION, "InvinciblePadDisabled", disable_pad);
   SettingSetString(SettingFile::Pad, SkiesBindings::HOTKEY_SECTION, HOTKEY_KEYS[h],
                    SkiesBindings::SetSlot(HotkeyExpression(h), slot, control.empty() ? "" : device, control));
   SettingsSave();
@@ -1092,6 +1098,8 @@ std::string InputBindingLabel(int row, InputSlot slot)
     const HotkeyBinding& b = Hotkey(h);
     if (slot == InputSlot::Keyboard)
       return KeyLabel(b.key);
+    if (h == 1 && b.buttons.empty())
+      return "Unbound";
     SDL_Gamepad* hotkey_pad = Port1Gamepad();
     if (!hotkey_pad)
       return "-";
@@ -1133,7 +1141,7 @@ bool InputClearable(int row, InputSlot slot)
   if (row < 0 || row >= InputMappingRows())
     return false;
 #ifdef SKIES_STANDALONE_AURORA
-  // A hotkey slot clears back to its defaults (so the menu can always be opened)
+  // The menu always clears back to its defaults. Invincible can be unbound.
   if (HotkeyRow(row) >= 0)
     return true;
 #endif
@@ -1201,8 +1209,11 @@ void InputClear(int row, InputSlot slot)
     return;
   if (const int h = HotkeyRow(row); h >= 0)
   {
-    WriteHotkey(h, slot == InputSlot::Keyboard ? SkiesBindings::Slot::Keyboard : SkiesBindings::Slot::Controller, "");
-    Log("[input] %s (%s) back to its defaults\n", HOTKEY_KEYS[h], slot == InputSlot::Keyboard ? "keyboard" : "controller");
+    const bool unbind = h == 1 && slot == InputSlot::Controller;
+    WriteHotkey(h, slot == InputSlot::Keyboard ? SkiesBindings::Slot::Keyboard : SkiesBindings::Slot::Controller,
+                "", unbind);
+    Log("[input] %s (%s) %s\n", HOTKEY_KEYS[h], slot == InputSlot::Keyboard ? "keyboard" : "controller",
+        unbind ? "unbound" : "back to defaults");
     return;
   }
   const MapRow& r = MAP_ROWS[row];

@@ -224,7 +224,7 @@ void DspDoState(StateIO& p)
   p.Do(s_audio_current);
   p.Do(s_audio_remaining);
   p.Do(s_pending);
-  p.DoArray(s_aram, ARAM_SIZE);
+  p.DoMemory(s_aram, ARAM_SIZE);
   dsphle::DoState(p);
 }
 

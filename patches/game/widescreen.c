@@ -287,9 +287,15 @@ static int spans_screen(const float *vertices, int count, int stride) {
 
 void ws_poly_wide(const float *vertices, int count, int mode) {
   float saved = ORTHO_M00;
+  /* The ship sprite wrapper borrows full_m00 to keep the textured tutorial
+   * grid at HUD width (#11). Its untextured full-screen flashes, including
+   * Red Ray (#48), still need the real scale both here and in the scissor
+   * test in ws_set_projection. Restore the enclosing sprite's scale after. */
+  float outer = ws_config.full_m00;
   if (spans_screen(vertices, count, 4))
-    ORTHO_M00 = ws_config.full_m00;
+    ORTHO_M00 = ws_config.full_m00 = 2.0f / NJ_WIDTH;
   fn_80290ED4(vertices, count, mode);
+  ws_config.full_m00 = outer;
   ORTHO_M00 = saved;
 }
 

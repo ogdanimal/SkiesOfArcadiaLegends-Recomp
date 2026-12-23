@@ -351,7 +351,11 @@ Your imported game, saves and settings are kept in:
 | **Android** | The app's own storage. Uninstalling deletes it: back up first (**Settings → Saves → Back up saves**), or move it out. |
 
 Started from [RecompLauncher](https://recomplauncher.com), they're kept in the `recompdata` folder inside the
-game's folder there instead, which RecompLauncher moves, backs up and removes with the game.
+game's folder there instead. Easy Setup imports the disc once. Play starts at the title screen.
+The launcher can back up memory cards, save states and settings. It keeps the imported disc and
+shader cache outside those backups. Use **Open Logs Folder** to find the game log in
+`recompdata/Logs/Skies`. For texture packs and save imports, use **Start With** to open the
+game's own launcher.
 
 To keep them somewhere else, open **Settings → Disc → Data folder → Change...** and pick a folder or
 drive: everything moves there (into a folder named *Skies of Arcadia Legends*) and the launcher starts

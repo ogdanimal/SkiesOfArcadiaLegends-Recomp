@@ -69,9 +69,9 @@ private:
   std::vector<Event> m_events;
 };
 
-// A Dolphin build's .sav (the whole file) into the machine; false with the reason if it can't be
+// A validated Dolphin state walk into the machine; false with the reason if it can't be
 // taken (the caller puts back the state from before). *guest_seconds: the state's clock.
-bool DolphinStateApply(const std::vector<u8>& file, double* guest_seconds, std::string* error);
+bool DolphinStateApply(const dsr::StateWalk& walk, double* guest_seconds, std::string* error);
 
 // Each part from a Dolphin state, in the order dolphin_state.cpp runs them
 void SchedFromDolphin(const DolphinState& d);

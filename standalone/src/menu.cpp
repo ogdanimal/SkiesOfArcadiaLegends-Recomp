@@ -106,6 +106,8 @@ enum class Option
   DeadZone,
   Rumble,
   ControllerLight,
+  SpeedShortcuts,
+  BattleLight,
   TouchControls,
   TouchOpacity,
   TouchSize,
@@ -144,9 +146,10 @@ constexpr std::array DREAMCAST_ROWS{Option::Music, Option::Uncensored};
 #if defined(__ANDROID__)
 constexpr std::array CONTROLS_ROWS{Option::Mapping,       Option::DeadZone,     Option::Rumble,
                                    Option::ControllerLight, Option::TouchControls, Option::TouchOpacity,
-                                   Option::TouchSize};
+                                   Option::TouchSize, Option::SpeedShortcuts, Option::BattleLight};
 #else
-constexpr std::array CONTROLS_ROWS{Option::Mapping, Option::DeadZone, Option::Rumble, Option::ControllerLight};
+constexpr std::array CONTROLS_ROWS{Option::Mapping, Option::DeadZone, Option::Rumble, Option::ControllerLight,
+                                    Option::SpeedShortcuts, Option::BattleLight};
 #endif
 struct Tab
 {
@@ -209,6 +212,9 @@ constexpr Key CUTSCENE_BARS_KEY{SettingFile::Main, "Skies", "CutsceneBars", 0};
 constexpr Key FRAME_MODE{SettingFile::Main, "Skies", "FrameMode", -1};
 constexpr Key CAMERA_CONTROL{SettingFile::Main, "Skies", "CameraControl", 1};
 constexpr Key MOUSE_CAMERA{SettingFile::Main, "Skies", "MouseCamera", 0};  // desktop: the mouse turns the camera
+constexpr Key SPEED_SHORTCUTS{SettingFile::Main, "Skies", "SpeedShortcuts", 1};
+constexpr Key BATTLE_LIGHT{SettingFile::Main, "Skies", "BattleLight", 0};
+constexpr std::array BATTLE_LIGHTS{0, 1, 2, 3};
 constexpr Key CONTROLLER_LIGHT{SettingFile::Main, "Skies", "ControllerLight", 1};  // a pad's light by the game
 constexpr Key ENCOUNTERS{SettingFile::Main, "Skies", "Encounters", 100};
 constexpr Key EXP{SettingFile::Main, "Skies", "Exp", 100};
@@ -323,6 +329,8 @@ struct Values
   int dead_zone = 0;
   int rumble = 1;
   int controller_light = 1;
+  int speed_shortcuts = 1;
+  int battle_light = 0;
   int touch = 0;  // TOUCH_CONTROLS
   int touch_opacity = 75;
   int touch_size = 100;
@@ -604,6 +612,8 @@ Values ReadValues()
   values.language = std::clamp(Get(LANGUAGE), 0, 3);
   values.dead_zone = ReadDeadZone();
   values.rumble = ReadRumble();
+  values.speed_shortcuts = Get(SPEED_SHORTCUTS) != 0;
+  values.battle_light = std::clamp(Get(BATTLE_LIGHT), 0, 3);
   values.controller_light = Get(CONTROLLER_LIGHT) != 0 ? 1 : 0;
   values.touch = std::clamp(Get(TOUCH_CONTROLS), 0, 2);
   values.touch_opacity = std::clamp(Get(TOUCH_OPACITY), 25, 100);
@@ -662,6 +672,8 @@ void Apply(const Values& values, const Values& before)
   set(DEAD_ZONE, values.dead_zone, before.dead_zone);
   set(RUMBLE, values.rumble, before.rumble);
   set(CONTROLLER_LIGHT, values.controller_light, before.controller_light);
+  set(SPEED_SHORTCUTS, values.speed_shortcuts, before.speed_shortcuts);
+  set(BATTLE_LIGHT, values.battle_light, before.battle_light);
   if (values.dead_zone != before.dead_zone)
   {
     SettingSet(SettingFile::Pad, "GCPad1", "Main Stick/Dead Zone", values.dead_zone);
@@ -921,6 +933,12 @@ void Change(Option option, int direction, bool wrap)
     break;
   case Option::DeadZone:
     v.dead_zone = Step(DEAD_ZONES, v.dead_zone, direction, wrap);
+    break;
+  case Option::SpeedShortcuts:
+    v.speed_shortcuts = !v.speed_shortcuts;
+    break;
+  case Option::BattleLight:
+    v.battle_light = Step(BATTLE_LIGHTS, v.battle_light, direction, wrap);
     break;
   case Option::ControllerLight:
     v.controller_light = v.controller_light ? 0 : 1;
@@ -1382,8 +1400,9 @@ void ControllerLight()
   const u32 mode = Read32(camera::GAME_MODE);
   const bool battle = mode == 7;
   const bool world = mode == 6 && Read32(camera::MAP_ID) == camera::WORLD_MAP;
-  const float target[3] = {battle ? 255.0f : world ? 90.0f : 40.0f, battle ? 60.0f : world ? 190.0f : 120.0f,
-                           battle ? 20.0f : 255.0f};
+  static constexpr float colors[][3] = {{255, 60, 20}, {255, 0, 0}, {255, 140, 0}, {0, 255, 0},
+                                        {90, 190, 255}, {40, 120, 255}};
+  const auto& target = colors[battle ? std::clamp(Get(BATTLE_LIGHT), 0, 3) : world ? 4 : 5];
   static float s_color[3] = {40.0f, 120.0f, 255.0f};
   static u8 s_sent[3] = {0, 0, 0};
   static u64 s_last = 0;
@@ -1687,7 +1706,7 @@ PadStatus FilterClosed(const PadStatus& raw)
   }
   // Z+X in the field: the field speed (a Z tap there is the game's: the minimap on foot, the world
   // map's menu). Neither reaches the game until both are let go.
-  const qol::Place place = qol_present ? qol::WhereNow() : qol::Place::Other;
+  const qol::Place place = qol_present && Get(SPEED_SHORTCUTS) ? qol::WhereNow() : qol::Place::Other;
   if (s_speed_chord && !z && !x)
     s_speed_chord = false;
   if (!s_speed_chord && z && x && (s_z_held_back || s_z_passed) && place == qol::Place::Field)
@@ -2890,10 +2909,10 @@ void Draw(float scale)
               "lets the mouse go."};
     case Option::BattleSpeed:
       return {"Battle speed", SpeedText(v.battle_speed),
-              "Plays battles faster. Tap Z during a battle to switch speeds."};
+              "Plays battles faster. With Speed shortcuts enabled, tap Z to switch speeds."};
     case Option::FieldSpeed:
       return {"Field speed", FieldSpeedText(v.field_speed),
-              "Plays cutscenes, walking and sailing faster. Hold Z and press X outside battle to "
+              "With Speed shortcuts enabled, hold Z and press X outside battle to "
               "switch speeds."};
     case Option::Encounters:
       return {"Encounters", RateText(v.encounters), "How often random battles happen. Off means none."};
@@ -2907,8 +2926,8 @@ void Draw(float scale)
     case Option::MagicExp:
       return {"Magic EXP", RateText(v.magic_exp), "Magic experience from battles, for learning new spells."};
     case Option::Invincible:
-      return {"Invincible", v.invincible ? "On (L3 / R3)" : "Off (L3 / R3)",
-              "Keeps the party's HP and MP full. L3 or R3 switches it in game."};
+      return {"Invincible", v.invincible ? "On" : "Off",
+              "Keeps HP and MP full. Change or clear its shortcut in Controls > Button mapping."};
     case Option::Cheats:
     {
       const int n = CheatsEnabledCount(), skipped = CheatsSkippedCount();
@@ -2931,10 +2950,18 @@ void Draw(float scale)
     case Option::DeadZone:
       return {"Stick dead zone", v.dead_zone <= 0 ? std::string("Off") : std::to_string(v.dead_zone) + "%",
               "Ignores small stick movements. Raise it if a stick drifts."};
+    case Option::SpeedShortcuts:
+      return {"Speed shortcuts", v.speed_shortcuts ? "On" : "Off",
+              "Switch speeds with Z in battle or Z and X in the field. Off keeps the current speeds."};
+    case Option::BattleLight:
+    {
+      static constexpr const char* names[] = {"Original", "Red", "Amber", "Green"};
+      return {"Battle light", names[v.battle_light], "Battle colour when Controller light is enabled."};
+    }
     case Option::ControllerLight:
       return {"Controller light", v.controller_light ? "By the game" : "Off",
               "A controller with a colour light (DualSense, DualShock 4, Switch Pro) glows sky blue in the "
-              "field and on the world map and red in battle. Off leaves the light to the controller."};
+              "field and changes colour in battle. Off leaves the light to the controller."};
     case Option::Rumble:
       return {"Rumble", v.rumble ? "On" : "Off", "Controller vibration."};
     case Option::TouchControls:

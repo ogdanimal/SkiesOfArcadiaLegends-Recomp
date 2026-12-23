@@ -5,7 +5,9 @@
 
 #include "core/types.h"
 
+#include <array>
 #include <cstring>
+#include <stdexcept>
 #include <string>
 #include <type_traits>
 #include <vector>
@@ -16,7 +18,10 @@ class StateIO
 {
 public:
   // Writing appends to *buffer; reading takes it from the start.
-  StateIO(std::vector<u8>* buffer, bool reading) : m_buffer(buffer), m_reading(reading) {}
+  StateIO(std::vector<u8>* buffer, bool reading, size_t write_limit = static_cast<size_t>(-1))
+      : m_buffer(buffer), m_reading(reading), m_write_limit(write_limit)
+  {
+  }
 
   bool Reading() const { return m_reading; }
   // false: the backup a load keeps in memory, which leaves out what only the GPU holds
@@ -25,10 +30,64 @@ public:
   bool Ok() const { return m_ok; }
   const std::string& Error() const { return m_error; }
 
+  // Native input is private and consumed once. Exchange large, fixed-location
+  // regions with their serialized bytes, keeping old contents there until the
+  // entire load succeeds. Ordinary saves and Dolphin rollback still copy them.
+  enum class MemoryMode { Copy, Omit, Exchange };
+  MemoryMode memory_mode = MemoryMode::Copy;
+
+  void DoMemory(u8* live, size_t size)
+  {
+    if (memory_mode == MemoryMode::Copy)
+    {
+      DoBytes(live, size);
+      return;
+    }
+    if (memory_mode == MemoryMode::Omit || !m_ok)
+      return;
+    if (!m_reading || size > m_buffer->size() - m_pos || m_regions == m_undo.size())
+    {
+      Fail("invalid save memory region");
+      return;
+    }
+    u8* incoming = m_buffer->data() + m_pos;
+    m_pos += size;
+    m_undo[m_regions++] = {live, incoming, size};
+    // Do not dirty either side for identical pages (especially the card).
+    u8 scratch[4096];
+    while (size)
+    {
+      const size_t n = size < sizeof(scratch) ? size : sizeof(scratch);
+      if (std::memcmp(live, incoming, n) != 0)
+      {
+        std::memcpy(scratch, live, n);
+        std::memcpy(live, incoming, n);
+        std::memcpy(incoming, scratch, n);
+      }
+      live += n;
+      incoming += n;
+      size -= n;
+    }
+  }
+
+  void UndoMemory()
+  {
+    while (m_regions)
+    {
+      const Region& region = m_undo[--m_regions];
+      std::memcpy(region.live, region.previous, region.size);
+    }
+  }
+
   void DoBytes(void* data, size_t size)
   {
     if (!m_reading)
     {
+      if (size > m_write_limit - m_buffer->size())
+        throw std::length_error("serialized state exceeds the state memory budget");
+      // Avoid implicit doubling past the payload limit.
+      if (m_buffer->size() + size > m_buffer->capacity() && m_buffer->capacity() > m_write_limit / 2)
+        m_buffer->reserve(m_write_limit);
       const u8* p = static_cast<const u8*>(data);
       m_buffer->insert(m_buffer->end(), p, p + size);
       return;
@@ -105,8 +164,17 @@ public:
   }
 
 private:
+  struct Region
+  {
+    u8* live;
+    const u8* previous;
+    size_t size;
+  };
+  std::array<Region, 3> m_undo{};  // RAM, ARAM and the optional memory card
+  size_t m_regions = 0;
   std::vector<u8>* m_buffer;
   bool m_reading;
+  size_t m_write_limit;
   size_t m_pos = 0;
   bool m_ok = true;
   std::string m_error;

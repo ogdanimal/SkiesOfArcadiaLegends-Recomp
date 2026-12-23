@@ -24,6 +24,8 @@
 // --sys is the folder with Skies/uncensor-manifest.json (by default the source tree's standalone/data/Sys).
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "host.h"
+#include "renderer_recovery.h"
+#include "return_pacing.h"
 
 #include "dsphle/ax.h"
 #include "dsphle/dsp_hle.h"
@@ -47,6 +49,7 @@
 
 #if defined(__linux__)
 #include <sched.h>
+#include <time.h>
 #endif
 
 #if defined(_WIN32)
@@ -106,6 +109,8 @@ double s_stop_relative = 0.0;
 // The menu asked for the game to start again (a new language): main runs itself again
 bool s_restart = false;
 std::chrono::steady_clock::time_point s_wall_start;
+u64 s_restore_end{};
+ReturnPacing s_return_pacing;
 // Guest seconds per wall second: 1, or the display's rate over the game's when it is paced to the display
 // (FollowDisplay)
 double s_rate = 1.0;
@@ -190,6 +195,9 @@ void ThrottleRestart()
 {
   const auto now = std::chrono::steady_clock::now();
   s_wall_start = now - GuestToWall(g_cycles);
+  s_return_pacing = {};
+  const char* recovery = std::getenv("SKIES_RESTORE_LIMIT");
+  s_restore_end = recovery && std::strcmp(recovery, "1") == 0 ? g_cycles + 2ULL * CPU_HZ : 0;
   s_last_report_cycles = g_cycles;
   s_last_report_wall = now;
   s_speed_next = 0;
@@ -367,6 +375,7 @@ void Throttle()
 #ifdef SKIES_STANDALONE_AURORA
   DreamcastFieldTick();
 #endif
+  DiObserveField();
   SampleSpeed(now);
   if (PacingOn() && s_last_wake.time_since_epoch().count() != 0)
     PacingAdd(s_busy, std::chrono::duration<double, std::milli>(now - s_last_wake).count(), "host-busy",
@@ -396,7 +405,15 @@ void Throttle()
   if (!s_throttle)
     return;
   FollowDisplay();
-  const auto target = s_wall_start + GuestToWall(g_cycles);
+  // A little audio ahead of the map reload, without moving the guest clock or
+  // its display deadlines. Never combine the two experimental reserve methods.
+  static const bool early = [] {
+    const char* option = std::getenv("SKIES_RETURN_EARLY");
+    const char* reserve = std::getenv("SKIES_RETURN_RESERVE");
+    return option && std::string_view(option) == "1" && (!reserve || std::string_view(reserve) != "1");
+  }();
+  const auto deadline = s_wall_start + GuestToWall(g_cycles);
+  const auto target = early ? deadline - s_return_pacing.Step(DiReturning()) : deadline;
   if (target > now + std::chrono::milliseconds(1))
   {
     if (spin_ms != 0)
@@ -414,8 +431,23 @@ void Throttle()
     s_last_wake = std::chrono::steady_clock::now();
     s_idle += s_last_wake - now;
   }
-  else if (now - target > std::chrono::milliseconds(200))
-    s_wall_start += now - target - std::chrono::milliseconds(200);  // don't race to catch up
+  else
+  {
+    // A video stall can drain the audio queue. Racing through 200 ms of guest
+    // time afterwards overfills it and forces the mixer to discard blocks.
+    // Leave the normal pacing policy alone unless a bounded catch-up was requested.
+    static const int catchup_ms = [] {
+      const char* value = std::getenv("SKIES_CATCHUP_MS");
+      if (!value || !*value)
+        return 200;
+      char* end = nullptr;
+      const long ms = std::strtol(value, &end, 10);
+      return *end == '\0' && ms >= 1 && ms <= 200 ? static_cast<int>(ms) : 200;
+    }();
+    const auto limit = std::chrono::milliseconds(g_cycles < s_restore_end && catchup_ms > 32 ? 32 : catchup_ms);
+    if (now - deadline > limit)
+      s_wall_start += now - deadline - limit;
+  }
 }
 }  // namespace host
 
@@ -671,66 +703,7 @@ void AndroidSetup(int& argc, char**& argv)
 #if !defined(__ANDROID__) && !defined(__APPLE__)
 namespace
 {
-// The renderer's crash safeguard on Windows and Linux (Android: VulkanCrashGuard): a graphics driver that crashes
-// while its API starts kills the process, so Auto's fallback (taken when an API merely fails) never runs and every
-// start dies the same way. A start leaves USER/Cache/renderer-start-pending, with the API in use written in once
-// the first frame is out (GpuStartApi); it goes after 300 frames, when main returns, or at a Fatal (not the
-// driver's doing). One still there at the next start moves the Renderer setting past the API that crashed
-// (Windows: Direct3D 12, Vulkan, Direct3D 11; Linux: Vulkan, OpenGL ES), with a line in the log.
-std::string s_renderer_marker;
-
-// [Skies] Renderer values: 1 Direct3D 12, 2 Vulkan, 3 Direct3D 11, 4 OpenGL ES
-#if defined(_WIN32)
-constexpr int RENDERER_ORDER[] = {1, 2, 3};
-#else
-constexpr int RENDERER_ORDER[] = {2, 4};
-#endif
-
-int RendererValue(const std::string& name)
-{
-  return name == "Direct3D 12" ? 1 : name == "Vulkan" ? 2 : name == "Direct3D 11" ? 3 : name == "OpenGL ES" ? 4 : 0;
-}
-
-void RendererCrashGuard(const std::string& user)
-{
-  if (user.empty())
-    return;
-  const std::filesystem::path cache = std::filesystem::path(user) / "Cache";
-  std::error_code ec;
-  std::filesystem::create_directories(cache, ec);
-  const std::string marker = (cache / "renderer-start-pending").string();
-  if (std::FILE* f = std::fopen(marker.c_str(), "r"))
-  {
-    char name[32] = {};
-    const size_t n = std::fread(name, 1, sizeof(name) - 1, f);
-    std::fclose(f);
-    std::remove(marker.c_str());
-    // The API that crashed: the one written in, or (dead before its first frame) the first one this start tried
-    int crashed = RendererValue(std::string(name, n));
-    const int setting = host::SettingGet(host::SettingFile::Main, "Skies", "Renderer", 0);
-    if (crashed == 0)
-      crashed = setting > 0 ? setting : RENDERER_ORDER[0];
-    const int* const end = std::end(RENDERER_ORDER);
-    const int* const at = std::find(std::begin(RENDERER_ORDER), end, crashed);
-    if (at != end && at + 1 != end)
-    {
-      host::SettingSet(host::SettingFile::Main, "Skies", "Renderer", *(at + 1), false);
-      host::SettingsSave();
-      static const char* const names[] = {"Auto", "Direct3D 12", "Vulkan", "Direct3D 11", "OpenGL ES"};
-      host::Log("[host] renderer: the last start with %s ended before its first frames (a graphics driver crash?), "
-                "so the Renderer setting is now %s (Settings > Graphics > Renderer to change it)\n", names[crashed],
-                names[*(at + 1)]);
-    }
-    else
-      host::Log("[host] renderer: the last start ended before its first frames, with no other graphics API left "
-                "to try\n");
-  }
-  if (std::FILE* f = std::fopen(marker.c_str(), "w"))
-  {
-    std::fclose(f);
-    s_renderer_marker = marker;
-  }
-}
+host::RendererRecovery s_recovery;
 }  // namespace
 #endif
 
@@ -756,17 +729,22 @@ void RotateLogs(const std::string& logs_dir)
   }
 }
 
+bool GpuStartAttempt(const char* name)
+{
+#if !defined(__ANDROID__) && !defined(__APPLE__)
+  const bool allowed = s_recovery.Try(name);
+  Log("[host] renderer: %s %s\n", allowed ? "trying" : "skipping prior attempt", name);
+  return allowed;
+#else
+  return true;
+#endif
+}
+
 void GpuStartApi(const char* name)
 {
 #if !defined(__ANDROID__) && !defined(__APPLE__)
-  if (!s_renderer_marker.empty() && name && *name)
-  {
-    if (std::FILE* f = std::fopen(s_renderer_marker.c_str(), "w"))
-    {
-      std::fputs(name, f);
-      std::fclose(f);
-    }
-  }
+  if (name)
+    s_recovery.Confirm(name);
 #else
   (void)name;
 #endif
@@ -781,11 +759,7 @@ void GpuStartSurvived()
     s_vulkan_marker.clear();
   }
 #elif !defined(__APPLE__)
-  if (!s_renderer_marker.empty())
-  {
-    std::remove(s_renderer_marker.c_str());
-    s_renderer_marker.clear();
-  }
+  s_recovery.Clear();
 #endif
 }
 }  // namespace host
@@ -1119,15 +1093,24 @@ int main(int argc, char** argv)
     return 2;
   }
 
+  // RecompLauncher picks the newest .log in its configured folder. Keep
+  // third-party logs in the parent out of the game's crash report.
+  std::filesystem::path logs;
+  if (!user.empty())
+  {
+    logs = std::filesystem::path(user) / "Logs";
+    if (const char* data = std::getenv("RECOMPLAUNCHER_DATA");
+        data && std::filesystem::path(data).is_absolute())
+      logs /= "Skies";
+    std::error_code ec;
+    std::filesystem::create_directories(logs, ec);
+    RotateLogs(logs.string());
+  }
 #if defined(_WIN32)
   // A GUI program started without redirected output (the launcher, a double click) has no stderr: the log
   // goes to USER/Logs/skies-standalone.log, as the Dolphin build's to User/Logs
   if (_fileno(stderr) < 0 && !user.empty())
   {
-    const std::filesystem::path logs = std::filesystem::path(user) / "Logs";
-    std::error_code ec;
-    std::filesystem::create_directories(logs, ec);
-    RotateLogs(logs.string());
     const std::string log = (logs / "skies-standalone.log").string();
     // Emptied once, then both streams append (each write at the end, so neither overwrites the other)
     if (FILE* f = std::fopen(log.c_str(), "w"))
@@ -1143,13 +1126,9 @@ int main(int argc, char** argv)
   // to USER/Logs/skies-standalone.log, the file the README asks players to attach
   if (!user.empty())
   {
-    const std::filesystem::path logs = std::filesystem::path(user) / "Logs";
-    std::error_code ec;
-    std::filesystem::create_directories(logs, ec);
-    RotateLogs(logs.string());
     LogAlsoToFile((logs / "skies-standalone.log").string());
   }
-  CrashHandlerInstall(user);
+  CrashHandlerInstall(logs.string());
   ExiSetUserDir(user);
   SettingsInit(user);
 #if defined(__ANDROID__)
@@ -1171,8 +1150,21 @@ int main(int argc, char** argv)
   // 2 Vulkan, 3 Direct3D 11, 4 OpenGL ES: tried first, the usual order after it if it can't start. The way
   // out of a graphics driver that misbehaves with the automatic choice. DOL_AURORA_BACKEND still wins.
 #if !defined(__APPLE__)  // macOS has Metal only: nothing to move on to
-  if (!std::getenv("DOL_AURORA_BACKEND") && seconds <= 0)  // not unattended test runs (often cut short on purpose)
-    RendererCrashGuard(user);
+  if (!headless && !std::getenv("DOL_AURORA_BACKEND") && seconds <= 0)
+  {
+#if defined(_WIN32)
+    constexpr auto supported = RendererRecovery::Windows;
+#else
+    constexpr auto supported = RendererRecovery::Linux;
+#endif
+    const auto preference = SettingGet(SettingFile::Main, "Skies", "Renderer", 0);
+    if (!s_recovery.Begin(user, preference, supported))
+    {
+      FrontendError("Renderer recovery", "All graphics APIs failed during startup. Choose another "
+                    "Renderer in the launcher's Graphics settings to retry.");
+      return 1;
+    }
+  }
 #endif
   if (!std::getenv("DOL_AURORA_BACKEND"))
   {

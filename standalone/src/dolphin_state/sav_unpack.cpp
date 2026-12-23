@@ -25,7 +25,7 @@ std::vector<uint8_t> unpack_sav(const std::string& path, SavInfo* info)
   return unpack_sav_data(d, info);
 }
 
-std::vector<uint8_t> unpack_sav_data(const std::vector<uint8_t>& d, SavInfo* info)
+std::vector<uint8_t> unpack_sav_data(const std::vector<uint8_t>& d, SavInfo* info, size_t limit)
 {
   auto need = [&](uint64_t o, uint64_t len, const char* what) {
     if (o + len > d.size()) throw ParseError(std::string("truncated .sav: ") + what);
@@ -40,7 +40,7 @@ std::vector<uint8_t> unpack_sav_data(const std::vector<uint8_t>& d, SavInfo* inf
   std::memcpy(&vlen, &d[28], 4);
   if (lzo_size != 0) throw ParseError("legacy LZO state not supported");
   need(32, vlen, "version string");
-  uint64_t o = 32 + vlen;
+  uint64_t o = 32ull + vlen;
   // StateExtendedBaseHeader: u16 header_version; u16 compression_type; u32 payload_offset; u64 uncompressed_size
   need(o, 16, "extended header");
   uint16_t hv, comp;
@@ -50,7 +50,7 @@ std::vector<uint8_t> unpack_sav_data(const std::vector<uint8_t>& d, SavInfo* inf
   std::memcpy(&comp, &d[o + 2], 2);
   std::memcpy(&payload_off, &d[o + 4], 4);
   std::memcpy(&us, &d[o + 8], 8);
-  o += 16 + payload_off;
+  o += 16ull + payload_off;
   if (info)
   {
     info->game_id.assign(reinterpret_cast<const char*>(&d[0]), strnlen(reinterpret_cast<const char*>(&d[0]), 6));
@@ -65,6 +65,7 @@ std::vector<uint8_t> unpack_sav_data(const std::vector<uint8_t>& d, SavInfo* inf
   if (comp == 0)
   {
     need(o, 0, "payload");
+    if (d.size() - o > limit) throw ParseError("Dolphin state exceeds the state memory budget");
     out.assign(d.begin() + static_cast<long>(o), d.end());
     return out;
   }
@@ -75,6 +76,7 @@ std::vector<uint8_t> unpack_sav_data(const std::vector<uint8_t>& d, SavInfo* inf
   need(o, 0, "payload");
   if (us > (static_cast<uint64_t>(d.size() - o) + 1) * 255)
     throw ParseError("state size " + std::to_string(us) + " larger than its data can hold");
+  if (us > limit) throw ParseError("Dolphin state exceeds the state memory budget");
   out.resize(us);
   uint64_t got = 0;
   while (got < us)

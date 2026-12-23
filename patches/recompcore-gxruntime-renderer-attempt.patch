@@ -1,0 +1,53 @@
+diff --git a/GXRuntime/graphics/aurora/include/aurora/aurora.h b/GXRuntime/graphics/aurora/include/aurora/aurora.h
+index 332f0b2..39e30f5 100644
+--- a/GXRuntime/graphics/aurora/include/aurora/aurora.h
++++ b/GXRuntime/graphics/aurora/include/aurora/aurora.h
+@@ -164,6 +164,8 @@ void aurora_set_msaa(uint32_t samples);
+  * Writes up to `capacity` counts and returns how many there are. */
+ uint32_t aurora_get_msaa_modes(uint32_t* modes, uint32_t capacity);
+ 
++/* Optional startup hook. False skips a backend before window or driver initialization. */
++void aurora_set_backend_filter(bool (*filter)(AuroraBackend));
+ AuroraBackend aurora_get_backend();
+ 
+ /*
+diff --git a/GXRuntime/graphics/aurora/lib/aurora.cpp b/GXRuntime/graphics/aurora/lib/aurora.cpp
+index 2c28b81..998d348 100644
+--- a/GXRuntime/graphics/aurora/lib/aurora.cpp
++++ b/GXRuntime/graphics/aurora/lib/aurora.cpp
+@@ -40,6 +40,7 @@
+ #include "tracy/Tracy.hpp"
+ 
+ namespace aurora {
++static bool (*s_backendFilter)(AuroraBackend) = nullptr;
+ AuroraConfig g_config;
+ uint32_t g_sdlCustomEventsStart;
+ char g_gameName[4];
+@@ -154,7 +155,8 @@ AuroraInfo initialize(int argc, char* argv[], const AuroraConfig& config) noexce
+   /* Attempt to create a window using the calling application's desired backend */
+   AuroraBackend selectedBackend = config.desiredBackend;
+   bool windowCreated = false;
+-  if (selectedBackend != BACKEND_AUTO && window::create_window(selectedBackend)) {
++  if (selectedBackend != BACKEND_AUTO && (!s_backendFilter || s_backendFilter(selectedBackend)) &&
++      window::create_window(selectedBackend)) {
+     if (webgpu::initialize(selectedBackend, config.allowCpuAdapter)) {
+       windowCreated = true;
+     } else {
+@@ -165,7 +167,7 @@ AuroraInfo initialize(int argc, char* argv[], const AuroraConfig& config) noexce
+   if (!windowCreated) {
+     for (const auto backendType : PreferredBackendOrder) {
+       selectedBackend = backendType;
+-      if (!window::create_window(selectedBackend)) {
++      if ((s_backendFilter && !s_backendFilter(selectedBackend)) || !window::create_window(selectedBackend)) {
+         continue;
+       }
+       if (webgpu::initialize(selectedBackend, config.allowCpuAdapter)) {
+@@ -526,6 +528,8 @@ void aurora_shutdown() { aurora::shutdown(); }
+ const AuroraEvent* aurora_update() { return aurora::update(); }
+ bool aurora_begin_frame() { return aurora::begin_frame(); }
+ void aurora_end_frame() { aurora::end_frame(); }
++void aurora_set_backend_filter(bool (*filter)(AuroraBackend)) { aurora::s_backendFilter = filter; }
++
+ AuroraBackend aurora_get_backend() { return aurora::g_config.desiredBackend; }
+ void aurora_set_native_window(void* window, uint32_t width, uint32_t height) {
+   aurora::window::set_native_window(window, width, height);

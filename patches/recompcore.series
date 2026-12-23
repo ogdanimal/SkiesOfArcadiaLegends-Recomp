@@ -75,3 +75,9 @@ gxruntime-padded-base-bilinear
 gxruntime-sorted-decals
 gxruntime-replay-live-copies
 gxruntime-texture-frame-drain-guard
+gxruntime-renderer-attempt
+gxruntime-deck-recovery
+gxruntime-glyph-wrap
+gxruntime-audio-demand
+gxruntime-hd-stage
+gxruntime-return-audio

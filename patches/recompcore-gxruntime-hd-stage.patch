@@ -1,0 +1,168 @@
+diff --git a/GXRuntime/graphics/aurora/lib/gfx/texture_replacement.cpp b/GXRuntime/graphics/aurora/lib/gfx/texture_replacement.cpp
+index 5170d14..bb10cfd 100644
+--- a/GXRuntime/graphics/aurora/lib/gfx/texture_replacement.cpp
++++ b/GXRuntime/graphics/aurora/lib/gfx/texture_replacement.cpp
+@@ -23,10 +23,12 @@
+ #include <chrono>
+ #include <condition_variable>
+ #include <cstdlib>
++#include <cstdio>
+ #include <cstring>
+ #include <deque>
+ #include <filesystem>
+ #include <list>
++#include <memory>
+ #include <mutex>
+ #include <optional>
+ #include <span>
+@@ -127,7 +129,18 @@ std::mutex s_loadMutex;
+ std::condition_variable s_loadWake;
+ std::deque<LoadJob> s_loadQueue;
+ absl::flat_hash_set<uint64_t> s_loadWanted;  // queued or decoding; a clear drops them
+-absl::flat_hash_map<uint64_t, std::optional<aurora::gfx::ConvertedTexture>> s_loadDone;
++// A completed decode may never be requested again. Bound the extra GPU
++// memory waiting for a consumer to one upload across both loader threads.
++std::atomic_flag s_stageBusy = ATOMIC_FLAG_INIT;
++struct StagedImage {
++  wgpu::Buffer buffer;
++  ~StagedImage() { s_stageBusy.clear(std::memory_order_release); }
++};
++struct DecodedFile {
++  std::optional<aurora::gfx::ConvertedTexture> image;
++  std::unique_ptr<StagedImage> staging;
++};
++absl::flat_hash_map<uint64_t, DecodedFile> s_loadDone;
+ std::vector<std::thread> s_loaders;
+ bool s_loadersStop = false;
+ std::atomic<uint32_t> s_loadGeneration{0};
+@@ -135,6 +148,11 @@ double s_loadMsTotal = 0.0;  // the time decodes took, all and the longest (s_lo
+ double s_loadMsMax = 0.0;
+ double s_uploadMsTotal = 0.0;  // and the uploads after them, on the render thread (s_registryMutex)
+ double s_uploadMsMax = 0.0;
++const bool s_stageLarge = [] {
++  const char* env = std::getenv("AURORA_STAGE_LARGE");
++  return env && env[0] == '1' && env[1] == 0;
++}();
++const bool s_traceReplacements = std::getenv("AURORA_TRACE_REPLACEMENTS") != nullptr;
+ const bool s_syncReplacements = [] {
+   const char* env = std::getenv("AURORA_SYNC_REPLACEMENTS");
+   return env != nullptr && env[0] == '1';
+@@ -710,7 +728,8 @@ std::optional<aurora::gfx::ConvertedTexture> load_file_replacement(const Replace
+ 
+ aurora::gfx::TextureHandle create_converted_texture_handle(const aurora::texture::ReplacementKey& key,
+                                                            const ReplacementEntry& entry,
+-                                                           const aurora::gfx::ConvertedTexture& replacement) noexcept {
++                                                           const aurora::gfx::ConvertedTexture& replacement,
++                                                           wgpu::Buffer staging = {}) noexcept {
+   const auto label = entry.label.empty() ? fmt::format("TextureReplacement {}", entry.id) : entry.label;
+   const wgpu::Extent3D size{
+       .width = replacement.width,
+@@ -739,7 +758,12 @@ aurora::gfx::TextureHandle create_converted_texture_handle(const aurora::texture
+                                                           wgpu::TextureView{}, size, replacement.format,
+                                                           replacement.mips, aurora::gfx::InvalidTextureFormat);
+   handle->isReplacement = true;
+-  aurora::gfx::write_texture(*handle, replacement.data);
++  if (staging) {
++    const wgpu::TexelCopyBufferLayout layout{.bytesPerRow = replacement.width * 4, .rowsPerImage = replacement.height};
++    aurora::gfx::queue_texture_upload({layout, {.texture = handle->texture}, size, std::move(staging)});
++  } else {
++    aurora::gfx::write_texture(*handle, replacement.data);
++  }
+   return handle;
+ }
+ 
+@@ -890,6 +914,38 @@ void set_loader_affinity(const cpu_set_t& creator) noexcept {
+ }
+ #endif
+ 
++// Large single-level RGBA8 images already need a dedicated overflow buffer.
++// On native WebGPU prepare it alongside decode, outside the frame recorder.
++// The recording thread still owns texture creation, queueing and submission.
++// Workers join before WebGPU shutdown. Unregistering drops the entire result.
++std::unique_ptr<StagedImage> stage_large_image(aurora::gfx::ConvertedTexture& image) noexcept {
++  if (!s_stageLarge || !aurora::gfx::UseTextureBuffer || image.mips != 1 ||
++      image.format != wgpu::TextureFormat::RGBA8Unorm || image.width % 64 != 0 ||
++      image.data.size() <= aurora::gfx::TextureUploadSize || image.data.size() > 64ull * 1024 * 1024 ||
++      image.data.size() != uint64_t(image.width) * image.height * 4)
++    return {};
++  if (s_stageBusy.test_and_set(std::memory_order_acquire))
++    return {};
++  auto staged = std::make_unique<StagedImage>();
++  const wgpu::BufferDescriptor desc{
++      .label = "HD texture staging",
++      .usage = wgpu::BufferUsage::MapWrite | wgpu::BufferUsage::CopySrc,
++      .size = image.data.size(),
++      .mappedAtCreation = true,
++  };
++  auto buffer = g_device.CreateBuffer(&desc);
++  if (!buffer)
++    return {};
++  auto* dst = buffer.GetMappedRange(0, desc.size);
++  if (!dst)
++    return {};
++  std::memcpy(dst, image.data.data(), desc.size);
++  buffer.Unmap();
++  image.data = {};
++  staged->buffer = std::move(buffer);
++  return staged;
++}
++
+ void loader_thread() noexcept {
+   for (;;) {
+     LoadJob job;
+@@ -903,8 +959,15 @@ void loader_thread() noexcept {
+       s_loadQueue.pop_front();
+     }
+     const auto start = std::chrono::steady_clock::now();
+-    auto result = load_file_replacement(job.entry);
++    DecodedFile result{.image = load_file_replacement(job.entry)};
+     const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
++    if (result.image && s_stageLarge) {
++      const auto stage = std::chrono::steady_clock::now();
++      result.staging = stage_large_image(*result.image);
++      if (s_traceReplacements && result.staging)
++        std::fprintf(stderr, "[hd-stage] id=%llu ms=%.2f\n", static_cast<unsigned long long>(job.id),
++                     std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - stage).count());
++    }
+     {
+       std::lock_guard lk(s_loadMutex);
+       // Dropped by a clear or unregister while decoding: nothing waits for it
+@@ -914,13 +977,15 @@ void loader_thread() noexcept {
+       s_loadMsTotal += ms;
+       s_loadMsMax = std::max(s_loadMsMax, ms);
+     }
++    if (s_traceReplacements)
++      std::fprintf(stderr, "[hd-decode] id=%llu ms=%.2f\n", static_cast<unsigned long long>(job.id), ms);
+     s_loadGeneration.fetch_add(1, std::memory_order_release);
+   }
+ }
+ 
+ // The decoded file of a file entry, or nullopt while it decodes (queued at the first ask). The
+-// outer optional: nullopt = not ready; the inner one: nullopt = the file failed to load.
+-std::optional<std::optional<aurora::gfx::ConvertedTexture>> take_loaded_file(const ReplacementEntry& entry) {
++// outer optional is empty while pending. An empty image means decode failed.
++std::optional<DecodedFile> take_loaded_file(const ReplacementEntry& entry) {
+   std::lock_guard lk(s_loadMutex);
+   if (const auto it = s_loadDone.find(entry.id); it != s_loadDone.end()) {
+     auto result = std::move(it->second);
+@@ -1014,14 +1079,18 @@ find_replacement_for_key_locked(const aurora::texture::ReplacementKey& key, bool
+       }
+       return std::nullopt;
+     }
+-    if (!loaded->has_value()) {
++    if (!loaded->image) {
+       s_failedIds.insert(entry->id);
+       return std::nullopt;
+     }
+     const auto start = std::chrono::steady_clock::now();
+-    handle = create_converted_texture_handle(key, *entry, **loaded);
++    handle = create_converted_texture_handle(
++        key, *entry, *loaded->image, loaded->staging ? std::move(loaded->staging->buffer) : wgpu::Buffer{});
+     ++s_loadedCount;
+     const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
++    if (s_traceReplacements)
++      std::fprintf(stderr, "[hd-upload] id=%llu ms=%.2f size=%ux%u\n", static_cast<unsigned long long>(entry->id),
++                   ms, static_cast<unsigned>(loaded->image->width), static_cast<unsigned>(loaded->image->height));
+     s_uploadMsTotal += ms;
+     s_uploadMsMax = std::max(s_uploadMsMax, ms);
+   } else {

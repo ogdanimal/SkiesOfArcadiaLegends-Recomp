@@ -100,7 +100,7 @@
   ],
   "folders": {
     "game": [{ "path": "{data}/games" }],
-    "logs": [{ "path": "{data}/Logs" }]
+    "logs": [{ "path": "{data}/Logs/Skies" }]
   },
   "actions": [
     { "id": "logs", "label": "Open Logs Folder", "open": "logs" }

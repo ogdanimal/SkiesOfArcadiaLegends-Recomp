@@ -1,0 +1,258 @@
+diff --git a/GXRuntime/backends/aurora/aurora_backend.cpp b/GXRuntime/backends/aurora/aurora_backend.cpp
+index 5757476..0ae10f8 100644
+--- a/GXRuntime/backends/aurora/aurora_backend.cpp
++++ b/GXRuntime/backends/aurora/aurora_backend.cpp
+@@ -476,6 +476,7 @@ void dol_aurora_shutdown(void) {
+         aurora_end_frame();
+         gx_aurora::g_frame_open = false;
+     }
++    aurora_backend_release_pictures();
+     dol_platform_reset();
+ #if GXRUNTIME_HAS_AURORA_RECOMP
+     gx_aurora::trace_close_and_log();
+diff --git a/GXRuntime/backends/aurora/aurora_backend_private.h b/GXRuntime/backends/aurora/aurora_backend_private.h
+index 55b40c1..53464e9 100644
+--- a/GXRuntime/backends/aurora/aurora_backend_private.h
++++ b/GXRuntime/backends/aurora/aurora_backend_private.h
+@@ -193,6 +193,7 @@ bool aurora_backend_drain_if_over(u32 bytes);
+ // 0..7 (the game's real frame, or the replay's in-between one); present_kept presents a kept slot
+ // (-1: the EFB) and opens the next frame, like aurora_backend_present.
+ void aurora_backend_replay_context(int enter);
++void aurora_backend_release_pictures(void);
+ int aurora_backend_keep_picture(int slot);
+ void aurora_backend_present_kept(int slot);
+ void aurora_backend_configure_vi(u32 tv_mode, u16 fb_width, u16 efb_height, u16 xfb_height, u16 vi_width, u16 vi_height);
+diff --git a/GXRuntime/backends/aurora/aurora_graphics.cpp b/GXRuntime/backends/aurora/aurora_graphics.cpp
+index 6af71e8..5775332 100644
+--- a/GXRuntime/backends/aurora/aurora_graphics.cpp
++++ b/GXRuntime/backends/aurora/aurora_graphics.cpp
+@@ -939,6 +939,12 @@ void aurora_backend_replay_texture_frame(unsigned frame) {
+ 
+ static std::array<aurora::webgpu::TextureWithSampler, 8> s_kept_pictures;
+ 
++// Release presentation history while the device and its Vulkan layers are still alive.
++void aurora_backend_release_pictures(void) {
++    aurora::gfx::render_worker::synchronize();
++    s_kept_pictures = {};
++}
++
+ int aurora_backend_keep_picture(int slot) {
+     if (!gx_aurora::g_initialized || !gx_aurora::g_frame_open || slot < 0 ||
+         slot >= static_cast<int>(s_kept_pictures.size()))
+diff --git a/GXRuntime/graphics/aurora/lib/gfx/common.cpp b/GXRuntime/graphics/aurora/lib/gfx/common.cpp
+index 12bbc14..42b8ed4 100644
+--- a/GXRuntime/graphics/aurora/lib/gfx/common.cpp
++++ b/GXRuntime/graphics/aurora/lib/gfx/common.cpp
+@@ -62,8 +62,9 @@ static std::string pass_label(std::string_view kind) {
+ 
+ constexpr uint64_t StagingBufferSize = UniformBufferSize + VertexBufferSize + IndexBufferSize + StorageBufferSize +
+                                        (UseTextureBuffer ? TextureUploadSize : 0);
+-constexpr size_t FrameSlotCount = 2;
+-constexpr size_t StagingBufferCount = FrameSlotCount + 3;
++constexpr size_t FrameSlotCount = 3;
++// Preserve the original staging budget independently of frame packet depth.
++constexpr size_t StagingBufferCount = 5;
+ 
+ struct StagingHighWater {
+   uint32_t verts = 0;
+@@ -1077,11 +1078,6 @@ PipelineRef pipeline_ref(const gxcore::PipelineConfig& config) {
+ }
+ #endif
+ 
+-template <>
+-PipelineRef pipeline_ref(const gx::PipelineConfig& config) {
+-  return find_pipeline(ShaderType::GX, config, [=] { return create_pipeline(config); });
+-}
+-
+ #ifdef AURORA_ENABLE_RMLUI
+ template <>
+ PipelineRef pipeline_ref(const rmlui::PipelineConfig& config) {
+@@ -1237,6 +1233,7 @@ void initialize() {
+ void shutdown() {
+   render_worker::synchronize();
+   render_worker::shutdown();
++  efb_readback::set_frame_source({});
+   g_processEventsQueued.store(false, std::memory_order_release);
+   g_lastPresentNs.store(0, std::memory_order_release);
+   g_presentPeriodNs.store(0, std::memory_order_release);
+diff --git a/GXRuntime/graphics/aurora/lib/gfx/pipeline_cache.cpp b/GXRuntime/graphics/aurora/lib/gfx/pipeline_cache.cpp
+index 180c3d3..907aa55 100644
+--- a/GXRuntime/graphics/aurora/lib/gfx/pipeline_cache.cpp
++++ b/GXRuntime/graphics/aurora/lib/gfx/pipeline_cache.cpp
+@@ -13,6 +13,7 @@
+ #include "../webgpu/gpu.hpp"
+ 
+ #include <algorithm>
++#include <type_traits>
+ #include <atomic>
+ #include <condition_variable>
+ #include <cstdlib>
+@@ -482,8 +483,11 @@ static void notify_pipeline_ready(bool queued) {
+ 
+ static PipelineRef g_lastPipelineRef = std::numeric_limits<PipelineRef>::max();
+ 
+-template <typename PipelineConfig>
+-static PipelineRef find_pipeline_impl(ShaderType type, const PipelineConfig& config, NewPipelineCallback&& cb,
++// A draw with an already cached pipeline needs no owning callback.
++struct DeferredGXDraw {};
++
++template <typename PipelineConfig, typename Callback>
++static PipelineRef find_pipeline_impl(ShaderType type, const PipelineConfig& config, Callback&& cb,
+                                       PipelinePriority priority = PipelinePriority::Normal,
+                                       std::optional<uint32_t> firstFrameUsedOverride = std::nullopt) {
+   ZoneScoped;
+@@ -556,7 +560,11 @@ static PipelineRef find_pipeline_impl(ShaderType type, const PipelineConfig& con
+       }
+     } else if (!g_hasPipelineThread && (blocking || g_pipelinesPerFrame < BuildPipelinesPerFrame)) {
+       g_pipelines.try_emplace(hash, CachedPipeline{
+-                                        .pipeline = cb(),
++                                        .pipeline = [&] {
++                                          if constexpr (std::is_same_v<Callback, DeferredGXDraw>)
++                                            return gx::create_pipeline(config);
++                                          else return cb();
++                                        }(),
+                                         .firstFrameUsed = firstFrameUsed,
+                                     });
+       pipelineReady = true;
+@@ -569,7 +577,12 @@ static PipelineRef find_pipeline_impl(ShaderType type, const PipelineConfig& con
+       PendingPipeline pending{
+           .hash = hash,
+           .firstFrameUsed = firstFrameUsed,
+-          .create = std::move(cb),
++          .create = [&]() -> NewPipelineCallback {
++            if constexpr (std::is_same_v<Callback, DeferredGXDraw>)
++              // Only the queued path outlives the draw. Own its configuration.
++              return [config] { return gx::create_pipeline(config); };
++            else return std::move(cb);
++          }(),
+       };
+       switch (priority) {
+       case PipelinePriority::Background:
+@@ -1215,6 +1228,11 @@ PipelineRef find_pipeline(ShaderType type, const gxcore::PipelineConfig& config,
+ }
+ #endif
+ 
++template <>
++PipelineRef pipeline_ref(const gx::PipelineConfig& config) {
++  return find_pipeline_impl(ShaderType::GX, config, DeferredGXDraw{});
++}
++
+ void initialize_pipeline_cache() {
+   g_pipelineCacheBroken = false;
+   g_pipelineCacheWriterStop = false;
+diff --git a/GXRuntime/graphics/aurora/lib/gx/command_processor.cpp b/GXRuntime/graphics/aurora/lib/gx/command_processor.cpp
+index eb17e32..e3925ae 100644
+--- a/GXRuntime/graphics/aurora/lib/gx/command_processor.cpp
++++ b/GXRuntime/graphics/aurora/lib/gx/command_processor.cpp
+@@ -37,6 +37,8 @@ const bool aurora_deref_indexed = std::getenv("AURORA_NO_DEREF") == nullptr;
+ std::string aurora_debug_vtx_info;
+ 
+ namespace aurora::gx::fifo {
++static std::array<gfx::TextureHandle, 2> s_logicOpDsts;
++void release_logic_op_targets() noexcept { s_logicOpDsts = {}; }
+ static Module Log("aurora::gx::fifo");
+ static u32 s_display_list_depth = 0;
+ static constexpr u32 MaxDisplayListDepth = 16;
+@@ -1920,26 +1922,32 @@ static void dereference_vertices(GXVtxFmt fmt, u16 vtxCount, const u8* in, u32 o
+   s_derefBuf.clear();
+   s_derefBuf.append_zeroes(static_cast<size_t>(vtxCount) * outVtxSize);
+   u8* out = s_derefBuf.data();
++  // Compute the active layout once per draw. Array addresses and data remain live.
++  struct Attribute {
++    int i;
++    u32 type, compSize, pieces, pieceBytes;
++  };
++  Attribute plan[GX_VA_TEX7 + 1];
++  unsigned count = 0;
++  for (int i = GX_VA_PNMTXIDX; i <= GX_VA_TEX7; ++i) {
++    const auto type = g_gxState.vtxDescStream[i];
++    if (type == GX_NONE) continue;
++    const auto attr = static_cast<GXAttr>(i);
++    const auto& attrFmt = vtxFmt.attrs[i];
++    const u32 compSize = comp_type_size(attr, attrFmt.type);
++    const u32 bytes = compSize * comp_cnt_count(attr, attrFmt.cnt);
++    const u32 pieces = type != GX_DIRECT && i == GX_VA_NRM && attrFmt.cnt == GX_NRM_NBT3 ? 3u : 1u;
++    plan[count++] = {i, static_cast<u32>(type), compSize, pieces, bytes / pieces};
++  }
+   for (u16 v = 0; v < vtxCount; ++v) {
+-    for (int i = GX_VA_PNMTXIDX; i <= GX_VA_TEX7; ++i) {
+-      const auto type = g_gxState.vtxDescStream[i];
+-      if (type == GX_NONE) {
+-        continue;
+-      }
+-      const auto attr = static_cast<GXAttr>(i);
+-      const auto& attrFmt = vtxFmt.attrs[i];
+-      const u32 compSize = comp_type_size(attr, attrFmt.type);
+-      const u32 attrBytes = compSize * comp_cnt_count(attr, attrFmt.cnt);
++    for (unsigned j = 0; j < count; ++j) {
++      const auto& [i, type, compSize, pieces, pieceBytes] = plan[j];
+       if (type == GX_DIRECT) {
+-        std::memcpy(out, in, attrBytes);
+-        in += attrBytes;
+-        out += attrBytes;
++        std::memcpy(out, in, pieceBytes);
++        in += pieceBytes;
++        out += pieceBytes;
+         continue;
+       }
+-      // Indexed: NBT3 normals carry three indices, each selecting one 3-component vector
+-      const bool nbt3 = i == GX_VA_NRM && attrFmt.cnt == GX_NRM_NBT3;
+-      const u32 pieces = nbt3 ? 3u : 1u;
+-      const u32 pieceBytes = attrBytes / pieces;
+       const auto& array = g_gxState.arrays[i];
+       for (u32 n = 0; n < pieces; ++n) {
+         u32 index;
+@@ -2094,7 +2102,8 @@ static void draw_prim(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, const u8* da
+   }
+ 
+   std::array<u32, GX_VA_MAX_ATTR> arraySizes;
+-  if (!deref) {
++  const bool indexed = has_indexed_arrays();
++  if (indexed && !deref) {
+     calculate_indexed_array_sizes(fmt, vtxCount, data + pos, bigEndian, arraySizes);
+   } else {
+     arraySizes.fill(0);
+@@ -2125,7 +2134,6 @@ static void draw_prim(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, const u8* da
+   // the previous draw's appends to it (one draw call instead of hundreds of small strips).
+   BindGroupRanges ranges{};
+   bool rangesReused = true;
+-  const bool indexed = has_indexed_arrays();
+   if (indexed) {
+     ranges = array_ranges(arraySizes, &rangesReused);
+   }
+@@ -2881,7 +2889,6 @@ static void push_gx_draw(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, gfx::Rang
+     // One snapshot texture per context: the frame interpolator's replay (the other GX state on the
+     // spare EFB) runs between the live frame's commands, and a shared snapshot gave the live
+     // picture's logic-op draws the replay's EFB (the shadow composite's red channel went black).
+-    static std::array<gfx::TextureHandle, 2> s_logicOpDsts;
+     static std::array<wgpu::Extent3D, 2> s_logicOpDstSizes{};
+     const size_t ctx = in_replay_context() ? 1 : 0;
+     auto& s_logicOpDst = s_logicOpDsts[ctx];
+diff --git a/GXRuntime/graphics/aurora/lib/gx/gx.cpp b/GXRuntime/graphics/aurora/lib/gx/gx.cpp
+index 8135167..664cf6b 100644
+--- a/GXRuntime/graphics/aurora/lib/gx/gx.cpp
++++ b/GXRuntime/graphics/aurora/lib/gx/gx.cpp
+@@ -1582,7 +1582,23 @@ void initialize() noexcept {
+   }
+ }
+ 
++namespace fifo {
++void release_logic_op_targets() noexcept;
++}
++
+ void shutdown() noexcept {
++  // These also own device resources. Global destructors run too late for Vulkan layers.
++  fifo::release_logic_op_targets();
++  s_replayState = GXState{};
++  s_replayContext = s_replayInit = false;
++  s_liveCopyRevisions = {};
++  s_retailTextureCache.clear();
++  s_hashMemo.clear();
++  g_emptyTextureBindGroup = {};
++  sPipelineLayout = {};
++  sEmptyTextureView = {};
++  sEmptyTexture = {};
++  sEmptySampler = {};
+   // TODO we should probably store this all in g_state.gx instead
+   sSamplerBindGroupLayout = {};
+   sTextureBindGroupLayout = {};

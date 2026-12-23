@@ -3,6 +3,9 @@
 // points with no window.
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "dc_blocker.h"
+#if defined(__linux__)
+#include <time.h>
+#endif
 #include "dolphin_state.h"
 #include "host.h"
 #include "state.h"
@@ -774,6 +777,23 @@ void VideoSetTitleFps(double fps)
 #endif
 }
 
+#ifdef SKIES_STANDALONE_AURORA
+static const char* BackendName(AuroraBackend backend)
+{
+  switch (backend)
+  {
+  case BACKEND_D3D12: return "Direct3D 12";
+  case BACKEND_D3D11: return "Direct3D 11";
+  case BACKEND_METAL: return "Metal";
+  case BACKEND_VULKAN: return "Vulkan";
+  case BACKEND_OPENGL: return "OpenGL";
+  case BACKEND_OPENGLES: return "OpenGL ES";
+  case BACKEND_NULL: return "none";
+  default: return "";
+  }
+}
+#endif
+
 bool VideoInit(bool headless)
 {
   if (const char* dir = std::getenv("SKIES_DUMP_DIR"))
@@ -810,7 +830,7 @@ bool VideoInit(bool headless)
   // (left out of its save backups), not the system's per-user app folder
   static std::string s_aurora_cache;
   if (const char* launcher = std::getenv("RECOMPLAUNCHER_DATA");
-      launcher && *launcher && !SettingsUserDir().empty())
+      launcher && std::filesystem::path(launcher).is_absolute() && !SettingsUserDir().empty())
   {
     s_aurora_cache = (std::filesystem::path(SettingsUserDir()) / "cache" / "Aurora").string();
     std::error_code ec;
@@ -843,6 +863,9 @@ bool VideoInit(bool headless)
   };
   char arg0[] = "skies-standalone";
   char* argv[] = {arg0, nullptr};
+#if !defined(__ANDROID__) && !defined(__APPLE__)
+  aurora_set_backend_filter([](AuroraBackend api) { return GpuStartAttempt(BackendName(api)); });
+#endif
   if (!dol_aurora_initialize(1, argv, &config))
   {
     Log("[video] Aurora could not initialize its window or GPU device\n");
@@ -1624,7 +1647,23 @@ void DisplayTickNow()
       Log("[display-trace] picture at %+.2f ms: %s (frame %llu, t %.3f, slot %d)\n",
           std::chrono::duration<double, std::milli>(at - now).count(), real != UINT64_MAX ? "real" : "in-between",
           static_cast<unsigned long long>(real != UINT64_MAX ? real : shown), t, slot);
+    // Display refresh can replay one guest frame several times. Keep each requested
+    // picture separately so a bad intermediate blend cannot be hidden by a later one.
+    const u64 picture = real != UINT64_MAX ? real : shown;
+    const bool dump = !s_dump_dir.empty() && DumpWanted(picture);
+    if (dump)
+    {
+      aurora_backend_synchronize();
+      aurora_request_framebuffer_readback();
+    }
     DisplayPresentAt(at, slot);
+    if (dump)
+    {
+      char suffix[48] = {};
+      if (real == UINT64_MAX)
+        std::snprintf(suffix, sizeof(suffix), "-interp-%llu", static_cast<unsigned long long>(s_disp_count));
+      DumpFrame(picture, suffix);
+    }
     s_disp_real = real;
     s_disp_next = at + period;
   }
@@ -1697,7 +1736,18 @@ void FrameEndVideo(const FrameEnd& end)
 #endif
   // 60 fps: the real picture kept here, the in-between one by the replay after the frame's tokens
   // (ReplayVideo), both presented from the retraces
-  if (!end.interp.display && InterpFrameEndVideo(end.interp, RealSlot(end.frame), end.frame) >= 0)
+
+  // Optional catch-up for fixed 60 Hz only. Keep normal history rotation and present the real picture.
+  static const int late_ms = [] {
+    const char* v = std::getenv("SKIES_LATE_MS");
+    return v ? std::atoi(v) : 0;
+  }();
+  const bool late = late_ms > 0 && end.interp.wanted && !end.interp.display &&
+                    end.wall.time_since_epoch().count() && !DumpWanted(end.frame) &&
+                    std::chrono::steady_clock::now() - end.wall > std::chrono::milliseconds(late_ms);
+  if (late && InterpTrace())
+    Log("[late] real only %llu\n", static_cast<unsigned long long>(end.frame));
+  if (!end.interp.display && InterpFrameEndVideo(end.interp, RealSlot(end.frame), end.frame, late) >= 0)
   {
     s_shown.push_back(Shown{end.xfb, end.frame, false});
     if (InterpTrace())
@@ -2102,17 +2152,7 @@ const char* VideoRendererName()
 #ifdef SKIES_STANDALONE_AURORA
   if (!s_active)
     return "";
-  switch (aurora_get_backend())
-  {
-  case BACKEND_D3D12: return "Direct3D 12";
-  case BACKEND_D3D11: return "Direct3D 11";
-  case BACKEND_METAL: return "Metal";
-  case BACKEND_VULKAN: return "Vulkan";
-  case BACKEND_OPENGL: return "OpenGL";
-  case BACKEND_OPENGLES: return "OpenGL ES";
-  case BACKEND_NULL: return "none";
-  default: return "";
-  }
+  return BackendName(aurora_get_backend());
 #else
   return "";
 #endif
@@ -2126,6 +2166,9 @@ const char* VideoRendererName()
 // unattended run doesn't pick up a connected pad's resting stick (one unit off centre changes the
 // encounter dice: two runs of one route met their battle 37 s apart); SKIES_PRESS_HOST_PADS=1 keeps them.
 static bool s_script_active = false;
+constexpr u32 SCRIPT_STICK_LEFT = 1u << 24, SCRIPT_STICK_RIGHT = 1u << 25;
+constexpr u32 SCRIPT_STICK_DOWN = 1u << 23;
+constexpr u32 SCRIPT_STICK_UP = 1u << 22;
 constexpr u32 SCRIPT_C_UP = 1u << 16, SCRIPT_C_DOWN = 1u << 17, SCRIPT_C_LEFT = 1u << 18,
               SCRIPT_C_RIGHT = 1u << 19, SCRIPT_LT = 1u << 20, SCRIPT_RT = 1u << 21;
 u32 ScriptedButtons()
@@ -2170,7 +2213,9 @@ u32 ScriptedButtons()
                   {"L", 0x40},             {"A", 0x100},        {"B", 0x200},
                   {"X", 0x400},            {"Y", 0x800},        {"START", 0x1000},
                   {"CUP", SCRIPT_C_UP},    {"CDOWN", SCRIPT_C_DOWN}, {"CLEFT", SCRIPT_C_LEFT},
-                  {"CRIGHT", SCRIPT_C_RIGHT}, {"LT", SCRIPT_LT}, {"RT", SCRIPT_RT}};
+                  {"CRIGHT", SCRIPT_C_RIGHT}, {"LT", SCRIPT_LT}, {"RT", SCRIPT_RT},
+                  {"STICKLEFT", SCRIPT_STICK_LEFT}, {"STICKRIGHT", SCRIPT_STICK_RIGHT},
+                  {"STICKUP", SCRIPT_STICK_UP}, {"STICKDOWN", SCRIPT_STICK_DOWN}};
     while (script && *script)
     {
       char* end = nullptr;
@@ -2258,6 +2303,8 @@ void VideoPadRead(u16 buttons[4], s8 sticks[4][4], u8 triggers[4][2], bool conne
   }
   const u32 scripted = ScriptedButtons();
   buttons[0] = static_cast<u16>(scripted);
+  sticks[0][0] = scripted & SCRIPT_STICK_LEFT ? -100 : scripted & SCRIPT_STICK_RIGHT ? 100 : 0;
+  sticks[0][1] = scripted & SCRIPT_STICK_UP ? 100 : scripted & SCRIPT_STICK_DOWN ? -100 : 0;
   sticks[0][2] = scripted & SCRIPT_C_LEFT ? -127 : scripted & SCRIPT_C_RIGHT ? 127 : 0;
   sticks[0][3] = scripted & SCRIPT_C_DOWN ? -127 : scripted & SCRIPT_C_UP ? 127 : 0;
   triggers[0][0] = scripted & SCRIPT_LT ? 255 : 0;
@@ -2420,6 +2467,30 @@ void AudioPushSamples(const s16* samples, u32 frames)
   }
   if (s_audio.size() >= 512 * 2)
   {
+    static const bool reserve = [] {
+      const char* env = std::getenv("SKIES_RETURN_RESERVE");
+      return env && std::string_view(env) == "1";
+    }();
+    static const bool trace = std::getenv("SKIES_RETURN_TRACE") != nullptr;
+    if ((reserve || trace) && DiReturning())
+    {
+      if (reserve)
+        aurora_backend_audio_reserve_next_push();
+      if (trace)
+      {
+        // Values are cumulative. The video wait totals reset at each stats report.
+        const auto ms = [](auto d) { return std::chrono::duration<double, std::milli>(d).count(); };
+        double cpu = -1;
+#if defined(__linux__)
+        timespec ts{};
+        if (clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts) == 0)
+          cpu = ts.tv_sec * 1000.0 + ts.tv_nsec * 1e-6;
+#endif
+        Log("[return-push] guest=%.4f wall=%.3f cpu=%.3f sleep=%.3f fence=%.3f end=%.3f full=%.3f video=%.3f\n",
+            static_cast<double>(Now()) / CPU_HZ, ms(std::chrono::steady_clock::now().time_since_epoch()), cpu,
+            ms(ThrottleIdle()), ms(s_waited[0]), ms(s_waited[1]), ms(s_waited[2]), ms(VideoBusy()));
+      }
+    }
     dol_platform_audio_push(s_audio.data(), static_cast<u32>(s_audio.size() / 2));
     s_audio.clear();
   }

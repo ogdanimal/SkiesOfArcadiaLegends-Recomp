@@ -1,0 +1,59 @@
+diff --git a/GXRuntime/backends/aurora/aurora_audio.cpp b/GXRuntime/backends/aurora/aurora_audio.cpp
+index 38c7a86..a9a6dbb 100644
+--- a/GXRuntime/backends/aurora/aurora_audio.cpp
++++ b/GXRuntime/backends/aurora/aurora_audio.cpp
+@@ -6,6 +6,7 @@
+ extern "C" {
+ void aurora_backend_audio_set_sample_rate(u32 sample_rate) { gx_aurora::g_audio_sample_rate = sample_rate; }
+ void aurora_backend_audio_push(const s16*, u32) {}
++void aurora_backend_audio_reserve_next_push(void) {}
+ }
+ #else
+ #include "aurora_backend_private.h"
+@@ -28,6 +29,7 @@ struct Demand {
+     Uint64 last = 0;
+ };
+ Demand demand;
++thread_local bool reserve_next_push = false;
+ 
+ void SDLCALL observe_demand(void*, SDL_AudioStream*, int additional, int total) {
+     demand.calls.fetch_add(1, std::memory_order_relaxed);
+@@ -86,7 +88,13 @@ void aurora_backend_audio_set_sample_rate(u32 sample_rate) {
+                      gx_aurora::g_audio_sample_rate);
+ }
+ 
++void aurora_backend_audio_reserve_next_push(void) {
++    reserve_next_push = true;
++}
++
+ void aurora_backend_audio_push(const s16* samples, u32 frames) {
++    const bool reserve = reserve_next_push;
++    reserve_next_push = false;
+     if (gx_aurora::g_audio_stream == nullptr || samples == nullptr || frames == 0)
+         return;
+     const int bytes_per_second =
+@@ -167,7 +175,10 @@ void aurora_backend_audio_push(const s16* samples, u32 frames) {
+     gx_aurora::RecoveryBlock expanded;
+     if (recovery && gx_aurora::g_audio_playing && gx_aurora::g_audio_sample_rate == 32000 &&
+         frames == 512 && queued >= 0) {
+-        const int extra = gx_aurora::recover_audio(samples, expanded, queued / 4, gx_aurora::g_audio_target_ms);
++        // Change only the low-water trigger. Keep the device prebuffer,
++        // drift correction and high-water trim at their configured levels.
++        const int target = gx_aurora::g_audio_target_ms;
++        const int extra = gx_aurora::recover_audio(samples, expanded, queued / 4, reserve ? target + 16 : target);
+         if (extra) {
+             samples = expanded.data();
+             submitted += 4 * extra;
+diff --git a/GXRuntime/include/gxruntime/aurora_backend.h b/GXRuntime/include/gxruntime/aurora_backend.h
+index 0778b13..fc8348a 100644
+--- a/GXRuntime/include/gxruntime/aurora_backend.h
++++ b/GXRuntime/include/gxruntime/aurora_backend.h
+@@ -38,6 +38,8 @@ typedef struct AuroraBackendConfig {
+ bool dol_aurora_initialize(int argc, char** argv,
+                            const AuroraBackendConfig* config);
+ void dol_aurora_shutdown(void);
++/* Ask the next low-queue recovery on this thread to leave room for a known stall. */
++void aurora_backend_audio_reserve_next_push(void);
+ /* Builds without SDL: replace the native window (NULL = none; presentation stops until the next
+  * one). Call between frames on the thread that presents. */
+ void dol_aurora_set_native_window(void* window, unsigned width, unsigned height);

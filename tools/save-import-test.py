@@ -16,6 +16,12 @@ Prints PASS / FAIL per case and FAILURES: N (0 expected)."""
 import os, shutil, struct, subprocess, sys, time
 
 launcher, saves, state, work = sys.argv[1:5]
+# Relative XDG paths are ignored. A fallback to an existing profile can select
+# another region, or even import the fixtures over the player's own saves.
+work = os.path.abspath(work)
+for marker in ("portable.txt", "portable.txt.txt", "data-folder.txt"):
+    if os.path.exists(os.path.join(os.path.dirname(os.path.realpath(launcher)), marker)):
+        sys.exit("Use a launcher copy without a portable or moved profile marker")
 sa_state = sys.argv[5] if len(sys.argv) > 5 else None
 fx = os.path.join(work, "fixtures"); xdg = os.path.join(work, "xdg")
 # WORKDIR is emptied: only one this script made (its marker file) or an empty / new folder
@@ -135,7 +141,8 @@ if sa_state:
     p_sa_cut = put("standalone-cut-state.sav", sa[:-1000])
     p_sa_tail = put("standalone-tail-state.sav", sa + b"\0" * 16)
 
-env = dict(os.environ, XDG_DATA_HOME=xdg)
+env = dict(os.environ, XDG_DATA_HOME=xdg, HOME=os.path.join(work, "home"))
+env.pop("RECOMPLAUNCHER_DATA", None)
 fails = 0
 def run(label, path, ok, expect):
     global fails

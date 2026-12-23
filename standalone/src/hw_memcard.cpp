@@ -477,12 +477,16 @@ void CardDoState(StateIO& p)
   }
   if (!present)
     return;
-  p.Do(s_card);
-  if (p.Reading() && s_card.size() != CARD_BYTES)
+  // Keep the vector's original on-disk length prefix, but never resize
+  // the live card under the native load's rollback journal.
+  u64 card_size = s_card.size();
+  p.Do(card_size);
+  if (card_size != CARD_BYTES || s_card.size() != CARD_BYTES)
   {
     p.Fail("the state's memory card has another size");
-    s_card.assign(CARD_BYTES, 0xFF);
+    return;
   }
+  p.DoMemory(s_card.data(), s_card.size());
   p.Do(s_command);
   p.Do(s_status);
   p.Do(s_position);
