@@ -20,6 +20,7 @@ A stability round on top of 0.94: steadier sound on a Steam Deck, menu text that
 - **Shortcuts:** the Invincible button can be cleared in the button mapping, and **Speed shortcuts** (Controls) turns the battle and field speed buttons off ([#40](https://github.com/ogdanimal/SkiesOfArcadiaLegends-Recomp/issues/40)).
 - **Battle light** (Controls): pick the colour a DualSense or DualShock 4 shows in battle ([#39](https://github.com/ogdanimal/SkiesOfArcadiaLegends-Recomp/issues/39)).
 - **Starting up:** if a graphics API crashes while it starts, the next start tries another one and leaves your Renderer setting alone ([#41](https://github.com/ogdanimal/SkiesOfArcadiaLegends-Recomp/issues/41)).
+- **60 fps:** one slow moment, like the start of a battle, no longer leaves the game at 30 fps until you restart it. It's back after a second or two.
 - **Full screen:** Alt+Enter or F11 switches it while you play, and the in-game menu has it too (**Graphics → Screen**). The game remembers it.
 - **Windows:** the game's window opens in the middle of the screen. Its title bar was above the top edge, so it couldn't be moved.
 - **Invincible:** a battle no longer freezes when a hit would have knocked someone out.

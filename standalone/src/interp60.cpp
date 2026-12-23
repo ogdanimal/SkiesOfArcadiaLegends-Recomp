@@ -63,6 +63,7 @@
 #include <unordered_map>
 #include <mutex>
 #include <tuple>
+#include <thread>
 #include <vector>
 
 #ifdef SKIES_STANDALONE_AURORA
@@ -3291,8 +3292,11 @@ void NoteDraw(const u8* p, u32 len)
 // (the single-core budget). Each frame measures that work (without the replay) and the replay's
 // cost; replays stop while the two together don't fit (95% of the budget, averaged over about ten
 // frames) and come back after a second that would have fit with room (88%). The frames in between
-// show at the game's own rate, at full speed.
+// show at the game's own rate, at full speed. The replay's cost is only known from replays, so while
+// they're off one is made now and then to measure it again: after a second, then after twice as long each
+// time, up to 30 s. Without it one slow moment (a battle's start) kept 60 fps off for the rest of the game.
 // SKIES_INTERP_ADAPTIVE=0: always (to measure the full cost).
+constexpr u32 TRIAL_FIRST = 30, TRIAL_LAST = 900;  // frames
 struct Budget
 {
   bool have_last = false;
@@ -3304,6 +3308,11 @@ struct Budget
   double work = 0.0;         // recent game work per frame
   bool on = true;
   u32 fitting = 0;  // frames in a row that would have fit while off
+  u32 frames = 0;  // since replays went on or off
+  u32 trial_at = 0;  // while off: the frame of the next single replay
+  u32 trial_wait = TRIAL_FIRST;
+  bool trial = false;  // that replay is due, its cost not counted yet
+  u32 trial_tries = 0;  // frames it found nothing to blend in (the one before wasn't recorded)
   double frame = 0.0;  // the last frame's real-time budget, seconds
   bool display = false;  // FrameMode 2: video.cpp makes fewer pictures instead (InterpDisplayAllowed)
 };
@@ -3341,10 +3350,16 @@ bool ReplayFits(u64 cycles)
   b.work = b.work == 0.0 ? work : b.work * 0.9 + work * 0.1;
   // FrameMode 2: the in-betweens adapt (every few refreshes), so only the frame's own work counts here
   const double need = b.work + (b.display ? 0.0 : b.replay);
+  ++b.frames;
+  if (b.on && b.frames == 300)
+    b.trial_wait = TRIAL_FIRST;  // on for ten seconds: the next time off starts over
   if (b.on && need > 0.95 * budget)
   {
     b.on = false;
     b.fitting = 0;
+    b.frames = 0;
+    b.trial = false;
+    b.trial_at = b.trial_wait;
     Log("[interp] replays off: %.1f ms of work and %.1f of replay in a %.1f ms frame\n", b.work * 1e3,
         b.replay * 1e3, budget * 1e3);
   }
@@ -3354,16 +3369,40 @@ bool ReplayFits(u64 cycles)
     if (b.fitting >= 30)
     {
       b.on = true;
+      b.frames = 0;
+      b.trial = false;
       Log("[interp] replays on again\n");
     }
+    else if (b.fitting == 0 && b.frames >= b.trial_at)
+    {
+      b.trial_wait = std::min(b.trial_wait * 2, TRIAL_LAST);
+      b.trial_at = b.frames + b.trial_wait;
+      b.trial = !b.display && b.work < 0.88 * budget;  // else the work alone doesn't fit
+      b.trial_tries = 0;
+    }
   }
-  return b.on;
+  return b.on || b.trial;
 }
 
-void CountReplay(double seconds)
+// blended: false when there was nothing to blend, which says nothing about a replay's cost to a trial
+void CountReplay(double seconds, bool blended = true)
 {
-  s_budget.last_replay = seconds;
-  s_budget.replay = s_budget.replay == 0.0 ? seconds : s_budget.replay * 0.8 + seconds * 0.2;
+  Budget& b = s_budget;
+  b.last_replay = seconds;
+  if (b.trial && !blended)
+  {
+    b.trial = ++b.trial_tries < 6;
+    return;
+  }
+  b.replay = b.replay == 0.0 || b.trial ? seconds : b.replay * 0.8 + seconds * 0.2;
+  b.trial = false;
+}
+
+// Frames are recorded for the replays: from two before one (the previous frame is needed too)
+bool RecordWanted()
+{
+  const Budget& b = s_budget;
+  return b.on || b.trial || b.fitting >= 28 || b.frames + 2 >= b.trial_at;
 }
 
 int Mode()
@@ -3736,7 +3775,7 @@ void Rotate(Frame* frame, bool complete)
     s_previous = frame;
   else
     GiveBack(frame);
-  s_record_wanted.store(s_budget.on || s_budget.fitting >= 28, std::memory_order_relaxed);
+  s_record_wanted.store(RecordWanted(), std::memory_order_relaxed);
 }
 
 void LogStats()
@@ -3831,7 +3870,7 @@ int InterpFrameEndVideo(const InterpHandoff& handoff, int real_slot, u64 id, boo
       GiveBack(s_display.front().frame);
       s_display.pop_front();
     }
-    s_record_wanted.store(s_budget.on || s_budget.fitting >= 28, std::memory_order_relaxed);
+    s_record_wanted.store(RecordWanted(), std::memory_order_relaxed);
     LogStats();
     s_pending = {};
     return 0;
@@ -3840,7 +3879,7 @@ int InterpFrameEndVideo(const InterpHandoff& handoff, int real_slot, u64 id, boo
   {
     // Nothing to replay: the frame is only the next one's previous
     if (fits)
-      CountReplay(s_pending.keep_seconds);
+      CountReplay(s_pending.keep_seconds, false);
     LogStats();
     Rotate(frame, handoff.complete);
     s_pending = {};
@@ -3860,6 +3899,15 @@ int InterpReplayVideo()
   const auto start = Clock::now();
   if (pending.complete && s_previous)
   {
+    // SKIES_INTERP_STALL=FROM-TO:MS: the replays of those frames take that much longer (tests: ReplayFits)
+    static const auto stall = [] {
+      struct { unsigned long long from = 1, to = 0; int ms = 0; } s;
+      if (const char* v = std::getenv("SKIES_INTERP_STALL"))
+        std::sscanf(v, "%llu-%llu:%d", &s.from, &s.to, &s.ms);
+      return s;
+    }();
+    if (s_frames >= stall.from && s_frames <= stall.to)
+      std::this_thread::sleep_for(std::chrono::milliseconds(stall.ms));
     // SKIES_LATE_TRACE=1 (video.cpp): what each in-between cost, ms
     static const bool trace = std::getenv("SKIES_LATE_TRACE") != nullptr;
     double before[6];
@@ -3902,7 +3950,7 @@ int InterpReplayVideo()
           pending.frame->stream.size(), pending.frame->array_data.size(), static_cast<unsigned long long>(digest));
     }
   }
-  CountReplay(pending.keep_seconds + std::chrono::duration<double>(Clock::now() - start).count());
+  CountReplay(pending.keep_seconds + std::chrono::duration<double>(Clock::now() - start).count(), result == 1);
 #endif
   LogStats();
   Rotate(pending.frame, pending.complete);
