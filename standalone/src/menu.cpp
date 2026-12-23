@@ -2259,6 +2259,56 @@ void Poll()
 }
 }  // namespace autoload
 
+// A, B or Start skips the SEGA and Overworks logos (the intro after them has its own Start). The game leaves
+// each logo when its fade is over and what loads behind it is there (the font, then the files every battle
+// needs: autoload.c), so only the fade is cut short: the loading still ends first, on a black screen.
+namespace logos
+{
+constexpr u32 SEGA = 3, OVERWORKS = 4;  // title states
+// fn_8022A728's step (0 start, 1 fading in, 2 held, 3 faded out or on the way), then its frames held
+const RegionAddress STEP{0x80347820, 0x8034AF48, 0x803472A0};
+constexpr u32 STEP_START = 0, STEP_HELD = 2, STEP_OUT = 3, HOLD_FRAMES = 150;
+bool s_skip = false;
+u16 s_buttons = 0;
+
+bool Showing()
+{
+  if (Read32(autoload::GAME_MODE) != 3)
+    return false;
+  const u32 state = Read32(autoload::TITLE_STATE);
+  return state == SEGA || state == OVERWORKS;
+}
+
+// Each controller read while the menu is closed
+void Press(u16 buttons)
+{
+  const u16 pressed = buttons & ~s_buttons;
+  s_buttons = buttons;
+  if ((pressed & (PAD_BUTTON_A | PAD_BUTTON_B | PAD_BUTTON_START)) != 0 && !s_skip && Showing())
+  {
+    s_skip = true;
+    Log("[menu] logos skipped at %.2f s guest\n", static_cast<double>(Now()) / CPU_HZ);
+  }
+}
+
+// Each frame
+void Poll()
+{
+  if (!s_skip)
+    return;
+  if (!Showing())
+  {
+    s_skip = false;
+    return;
+  }
+  const u32 step = Read32(STEP);
+  if (step == STEP_HELD)
+    Write32(STEP + 4, HOLD_FRAMES);
+  else if (step == STEP_START && Read32(autoload::TITLE_STATE) == OVERWORKS)
+    Write32(STEP, STEP_OUT);  // still black from the first logo's fade: the second doesn't start
+}
+}  // namespace logos
+
 // Controller 1's sticks with the dead zone: inside it centred, outside it scaled to the full range.
 void ApplyDeadZone(u8& x, u8& y, int percent)
 {
@@ -2406,6 +2456,7 @@ void MenuRequestBack()
 void MenuVideoFrame()
 {
   autoload::Poll();
+  logos::Poll();
 }
 
 void MenuMessage(const std::string& text, int milliseconds)
@@ -2605,6 +2656,7 @@ void MenuFilterPad(PadStatus& pad)
       StateRequestSave(SlotPath(s_save_slot), "Saved to slot " + std::to_string(s_save_slot));
 #endif
     pad = FilterClosed(pad);
+    logos::Press(pad.buttons);
     break;
   case Mode::Open:
     // Esc / Back during a capture cancel it (input.cpp), not the menu

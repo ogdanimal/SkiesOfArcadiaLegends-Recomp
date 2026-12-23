@@ -21,6 +21,7 @@ A stability round on top of 0.94: steadier sound on a Steam Deck, menu text that
 - **Battle light** (Controls): pick the colour a DualSense or DualShock 4 shows in battle ([#39](https://github.com/ogdanimal/SkiesOfArcadiaLegends-Recomp/issues/39)).
 - **Starting up:** if a graphics API crashes while it starts, the next start tries another one and leaves your Renderer setting alone ([#41](https://github.com/ogdanimal/SkiesOfArcadiaLegends-Recomp/issues/41)).
 - **60 fps:** one slow moment, like the start of a battle, no longer leaves the game at 30 fps until you restart it. It's back after a second or two.
+- **Starting up:** A, B or Start skips the SEGA and Overworks logos. The screen stays black for a few seconds while the game loads. Start skips the intro after them, as before.
 - **Full screen:** Alt+Enter or F11 switches it while you play, and the in-game menu has it too (**Graphics → Screen**). The game remembers it.
 - **Windows:** the game's window opens in the middle of the screen. Its title bar was above the top edge, so it couldn't be moved.
 - **Invincible:** a battle no longer freezes when a hit would have knocked someone out.

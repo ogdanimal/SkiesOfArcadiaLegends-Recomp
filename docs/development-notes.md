@@ -679,6 +679,13 @@ into a random battle; the ws22-made `eu-10-worldmap.sav`, repaired in ~1 s, then
 file 9 falls back to the intro with the loader done; a normal boot loads it once at the logo and the
 repair never runs.
 
+**Skipping the logos (2026-12-23).** A, B or Start during title states 3 and 4 (`menu.cpp` namespace
+`logos`, no game patch): the runtime ends the logo's hold (`fn_8022A728`'s frame count, `0x80347824`) and
+starts the second logo already faded out (its step, `0x80347820`). The game still leaves each state only when
+the font and the resident files are loaded, so the table above is complete: compared at the title with a
+normal start, no word differs on the three discs. About 6 s to the intro instead of 14. The Japanese health
+warning stays.
+
 Before ws20 (2026-10-11 to 10-12) the runtime pressed the buttons: Start through the logos, Continue,
 slot A, the file, Yes, telling the screens apart by the game's task objects in the heap (task function
 `0x801D8DBC` New Game / Continue, `SaveLoadTask` `0x8019E248` steps 4 / 9 / 15 / 19). That took 30-40 s
