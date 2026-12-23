@@ -1611,9 +1611,21 @@ int EffectiveQuarters(Place place, int quarters)
 // and its end are each too much for less than that. SKIES_BATTLE_GIVE=0: not.
 constexpr double GIVE_FROM_MS = 8, GIVE_ALL_MS = 24;
 Clock::time_point s_battle_since{};
-// On a device that fell behind lately, a battle (and each round of it) works up to its speed instead of jumping there
-Clock::time_point s_ramp_since{}, s_behind_at{};
+// On a device that fell behind lately, a battle works up to its speed instead of jumping there: at its start, after
+// the commands, and after a spell or special attack (normal speed), whose end also loads
+Clock::time_point s_ramp_since{};
 bool s_struggles = true;
+// How long it has kept up since, counted while it really runs at speed (not over commands or special attacks)
+std::chrono::duration<double> s_kept_up{};
+Clock::time_point s_give_poll{};
+constexpr u32 NORMAL_SPEED = 0x80002BDC;  // 1: a spell or special attack in a battle at speed (qol.c)
+// The most a battle went without falling behind, in quarters: each time it does above 2x (at most every 2 s), a
+// quarter less for the rest of it, instead of climbing back to the same speed for every attack. Not below 2x, and
+// not before the first command: it still loads until then; nor for a busy moment on the way up, below 3x.
+// SKIES_BATTLE_MOST=0: not.
+int s_most = 16, s_most_wanted = 0, s_tried = 4;
+bool s_commanded = false;
+Clock::time_point s_most_at{};
 
 int GiveWay(Place place, int quarters)
 {
@@ -1623,7 +1635,12 @@ int GiveWay(Place place, int quarters)
   }();
   const Clock::time_point now = Clock::now();
   if (place != Place::Battle)
-    s_battle_since = s_behind_at = now;
+  {
+    s_battle_since = now;
+    s_most = 16;
+    s_tried = 4;
+    s_commanded = false;
+  }
   if (!enabled || place != Place::Battle)
     return quarters;
   // It starts by loading behind a black screen, about half a second of it
@@ -1632,15 +1649,45 @@ int GiveWay(Place place, int quarters)
     s_ramp_since = now;
     return std::min(quarters, 4);
   }
+  static const bool remember = [] {
+    const char* option = std::getenv("SKIES_BATTLE_MOST");
+    return !option || std::string_view(option) != "0";
+  }();
+  const std::chrono::duration<double> step = std::min<Clock::duration>(now - s_give_poll, std::chrono::milliseconds(50));
+  s_give_poll = now;
+  if (Read32(NORMAL_SPEED) == 1)
+  {
+    s_ramp_since = now;
+    s_tried = 4;
+  }
+  else if (quarters > 4)
+    s_kept_up += step;
+  const int wanted = Get(BATTLE_SPEED);
+  if (wanted != s_most_wanted)  // the player chose again
+  {
+    s_most_wanted = wanted;
+    s_most = 16;
+  }
   if (ThrottleLate() > GIVE_FROM_MS)
   {
-    s_behind_at = now;
+    s_kept_up = {};
     s_struggles = true;
+    if (remember && s_commanded && s_tried > 8 && s_tried >= std::min(12, s_most) &&
+        now - s_most_at > std::chrono::seconds(2))
+    {
+      s_most = std::max(8, s_tried - 1);
+      s_most_at = now;
+      static const bool trace = std::getenv("SKIES_SOUND_TRACE") != nullptr;
+      if (trace)
+        Log("[sound] the battle fell behind, at most %.2fx from here\n", s_most / 4.0);
+    }
   }
-  else if (now - s_behind_at > std::chrono::seconds(10))
+  else if (s_kept_up > std::chrono::seconds(10))
     s_struggles = false;
-  if (s_struggles && quarters > 8)
-    quarters = std::min<int>(quarters, 8 + (now - s_ramp_since) / std::chrono::milliseconds(100));
+  if (s_struggles && quarters > 4)
+    // (before the first command, its loading and its opening shots: 2x)
+    quarters = std::min<int>(quarters, s_commanded ? 4 + (now - s_ramp_since) / std::chrono::milliseconds(75) : 8);
+  quarters = s_tried = std::min(quarters, s_most);
   const double behind = std::clamp((ThrottleLate() - GIVE_FROM_MS) / (GIVE_ALL_MS - GIVE_FROM_MS), 0.0, 1.0);
   return std::min(quarters, 16 - static_cast<int>(behind * 12 + 0.5));
 }
@@ -1681,7 +1728,11 @@ void Write()
   const bool choosing = place == Place::Battle && wanted > 4 && ChoosingCommands();
   const int allowed = choosing ? 4 : EffectiveQuarters(place, wanted);
   if (choosing)
+  {
     s_ramp_since = Clock::now();
+    s_tried = 4;
+    s_commanded = true;
+  }
   const int quarters = choosing ? 4 : GiveWay(place, allowed);
   Write32(INPUT, INPUT_MAGIC);
   // Percentages, held to the menus' range: a hand-edited Dolphin.ini can say anything.
@@ -1709,7 +1760,6 @@ void Write()
   // 60 fps is held off while the game runs fast, as in the Dolphin build: its frames come quicker
   // than in-between ones could add to. A spell or special attack in a battle at speed plays at normal
   // speed (the game patch's qol_normal_speed, ws28), so interpolation comes back for it.
-  constexpr u32 NORMAL_SPEED = 0x80002BDC;
   // Nor for the moments a battle gives way in, which have no time for more pictures.
   s_interp_held = place != Place::Other && allowed > 4 && !(place == Place::Battle && Read32(NORMAL_SPEED) == 1);
 }

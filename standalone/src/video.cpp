@@ -588,8 +588,10 @@ s64 SnapToRefresh(s64 steady_ns)
 // + 1.5 ms (at most 30), or the last late one's + 1.5 ms until that is counted again, N fixes it, off presents at once. Hitches over 50 ms (state loads) are left out;
 // unthrottled runs present at once. `wall` is the copy's (or the retrace's) guest time on the throttle's
 // clock (WallForGuest, from the game's thread); how late it is, is how late the video thread got here.
+constexpr double FAST_DELAY_MS = 8.0;  // the longest at speed
+
 // The delay for a copy at `wall` (as SchedulePresent's), ms; -1: present at once
-double PresentDelay(std::chrono::steady_clock::time_point wall)
+double PresentDelay(std::chrono::steady_clock::time_point wall, bool fast = false)
 {
   static const double s_mode = [] {  // -2 auto, -1 off, else fixed ms
     const char* v = std::getenv("SKIES_PRESENT_DELAY_MS");
@@ -605,12 +607,17 @@ double PresentDelay(std::chrono::steady_clock::time_point wall)
   if (s_mode == -1.0 || late > 50.0)
     return -1.0;
   double delay = s_mode;
+  static double s_delay = 20.0;  // from above: a delay that grows makes late presents, one that shrinks doesn't
+  // A battle at speed makes a picture every 8 to 16 ms, and one held for its time holds the render worker and so the
+  // game two pictures on: a long delay there made the game late, and that the delay longer. Its lateness isn't the
+  // rest of the game's either.
+  if (fast)
+    return std::min(delay == -2.0 ? s_delay : delay, FAST_DELAY_MS);
   if (s_mode == -2.0)
   {
     constexpr unsigned HISTORY = 300;
     static double s_late[HISTORY];
     static unsigned s_count = 0;
-    static double s_delay = 20.0;  // from above: a delay that grows makes late presents, one that shrinks doesn't
     s_late[s_count++ % HISTORY] = late;
     if (s_count >= 60 && s_count % 30 == 0)
     {
@@ -656,11 +663,11 @@ void LateTraceLine(const char* what, std::chrono::steady_clock::time_point wall,
       ms(posted), ms(begun), ms(std::chrono::steady_clock::now()), delay);
 }
 
-double SchedulePresent(std::chrono::steady_clock::time_point wall)
+double SchedulePresent(std::chrono::steady_clock::time_point wall, bool fast = false)
 {
   if (wall.time_since_epoch().count() == 0)
     return -1.0;
-  const double delay = PresentDelay(wall);
+  const double delay = PresentDelay(wall, fast);
   if (delay < 0.0)
     return -1.0;
   s64 at = std::chrono::duration_cast<std::chrono::nanoseconds>(
@@ -1499,7 +1506,22 @@ struct FrameEnd
   std::chrono::steady_clock::time_point wall;  // the copy's guest time on the throttle's clock
   InterpHandoff interp;
   u32 xfb, vi_xfb;  // for SKIES_INTERP_TRACE
+  bool fast;        // the game at speed (menu.cpp), and
+  bool unseen;      // another of its pictures shows in this field already
 };
+// A battle at 3x or 4x draws up to 120 frames a second. The display takes one a field: the first to end in it is
+// presented, the others end without a present (which waits for the display at more than its rate, and the game for it).
+// SKIES_FAST_PRESENTS=1: every one, held as at normal speed (before).
+bool FastPresentsAll()
+{
+  static const bool all = [] {
+    const char* v = std::getenv("SKIES_FAST_PRESENTS");
+    return v && v[0] == '1';
+  }();
+  return all;
+}
+u64 s_fields = 0;                  // VI fields (the game's thread)
+u64 s_shown_field = UINT64_MAX;    // the one the last picture shown at speed ended in
 
 // ---- FrameMode 2: pictures at the display's refresh rate ----------------------------------------
 // Dusklight's way (src/dusk/game_clock.cpp, TwilitRealm/dusklight): the game runs at its own rate and
@@ -1924,7 +1946,19 @@ void FrameEndVideo(const FrameEnd& end)
     aurora_backend_synchronize();
     aurora_request_framebuffer_readback();
   }
-  SchedulePresent(end.wall);
+  // Behind the clock the fields come closer together than the display's
+  static std::chrono::steady_clock::time_point s_last_shown{};
+  const auto ended = std::chrono::steady_clock::now();
+  const bool behind = end.fast && ended - end.wall > std::chrono::milliseconds(8) &&
+                      ended - s_last_shown < std::chrono::milliseconds(12);
+  if (!dump && (end.unseen || behind))
+  {
+    aurora_backend_set_present_time(-1);  // (recompcore-gxruntime-unseen-frames.patch)
+    Present(-1);
+    return;
+  }
+  s_last_shown = ended;
+  SchedulePresent(end.wall, end.fast);
   if (PacingOn())
   {
     const auto now = std::chrono::steady_clock::now();
@@ -2039,7 +2073,11 @@ void VideoFrameEnd()
   // The previous frame's replay first, if no token or retrace came since
   PostDeferred();
   FrameEnd end{s_frames, WallForGuest(Now()), InterpFrameEndGame(), GpuXfbCopyAddress(),
-               ViXfbAddress() & 0x01FFFFFF};
+               ViXfbAddress() & 0x01FFFFFF, false, false};
+  end.fast = MenuInterpHeld() && Throttled() && !FastPresentsAll();
+  end.unseen = end.fast && s_shown_field == s_fields;
+  if (!end.unseen)
+    s_shown_field = s_fields;
   s_retrace_presents_wanted = end.interp.wanted && !end.interp.display;
   s_disp_cap.store(SettingGet(SettingFile::Main, "Skies", "MaxFrameRate", 0), std::memory_order_relaxed);
   if (LateTrace())
@@ -2317,6 +2355,7 @@ void RetraceVideo(std::chrono::steady_clock::time_point wall)
 void VideoRetrace()
 {
 #ifdef SKIES_STANDALONE_AURORA
+  ++s_fields;
   // Only while the last frame end had 60 fps on (the video thread knows whether it presents)
   if (!s_active || !s_retrace_presents_wanted)
     return;

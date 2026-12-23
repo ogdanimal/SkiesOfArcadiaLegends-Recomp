@@ -84,3 +84,4 @@ gxruntime-return-audio
 gxruntime-deck-audio-render
 gxruntime-single-fast-path
 gxruntime-apple-render-qos
+gxruntime-unseen-frames

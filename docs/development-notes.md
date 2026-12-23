@@ -4410,7 +4410,7 @@ battle in the Valuan ship from walking to walking again, sound missing before ->
   only came after 1.5 s under 95%. `GiveWay` (menu.cpp, every platform): the further the game is behind the clock (8 to
   24 ms, the better of the last two fields, `ThrottleLate`), the slower the battle, down to normal speed; it settles
   where the device just keeps up. A battle's first 0.6 s, black, run at normal speed,
-  and on a device that fell behind in the last ten seconds of battle each round works up from 2x, a quarter every 0.1 s. World map battle at 3x on the
+  and on a device that fell behind in the last ten seconds at speed each round works up from 1x to 4x in 0.9 s. World map battle at 3x on the
   Deck: 648 -> 9 ms missing, 2.75x on average. `SKIES_BATTLE_GIVE=0`: as before. A device that keeps up never slows.
 - **The picture stood still before the transition**, 0.1 s once or twice: the descriptions of the battle music and the
   voices (`m0458`-`m0465.info`, `stv##.info`), waited for with a jump back of the drive each. `SKIES_ENTRY_INFO=1` (in the
@@ -4421,6 +4421,17 @@ battle in the Valuan ship from walking to walking again, sound missing before ->
 - **A skip a second after a tap on the screen** (Gaming Mode): SDL_HideCursor, a second after the pointer stopped, held the
   render worker up for 47-61 ms in `drm_syncobj_array_wait_timeout` (three taps of four, 0.98-1.03 s after the last pointer
   move; nothing else over 26 ms in three minutes). Under Gamescope the cursor now stays hidden but with the menu open.
+- **Attacks at 3x and 4x** (video.cpp, every platform): the game waited for its own pictures. At speed a battle draws up to
+  120 frames a second; each was presented, held for its time as at normal speed (up to 30 ms), and with three frame slots
+  the game stood behind them: sound gaps with the game's thread 70% busy, one of 36 ms with 3 ms of work. Now one picture
+  a field is presented, held 8 ms at most, and the others end without a present
+  (`recompcore-gxruntime-unseen-frames.patch`). `SKIES_FAST_PRESENTS=1`: as before. Deck at its slow 2.0 GHz, 4x, sound
+  missing before -> now with the next item: two scripted boss fights 118 -> 33-36 ms and 92 -> 23 ms, the ship's random
+  battle 39-47 -> 0. Left: once a fight, as the first special attack ends and the next files are unpacked.
+- **A battle remembers what the device held** (`GiveWay`): each time it falls behind above 2x, its most is a quarter less (one step in 2 s)
+  until it ends or the player picks another speed; not below 2x, and not counted before the first command or on the way
+  up below 3x. A device that fell behind lately plays the opening shots at 2x, and works up again after a spell or
+  special attack too (those play at normal speed; the jump back to 4x met the next load: 41 ms missing each time). `SKIES_BATTLE_MOST=0`: it climbs back to the full speed each round.
 - **Left:** 0.5 s of black while a battle off the world map loads its place, and up to 0.3 s without a new picture on
   the way out. The European and Japanese discs have none of the Deck tuning.
 
