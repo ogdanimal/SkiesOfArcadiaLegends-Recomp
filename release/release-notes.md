@@ -89,10 +89,12 @@ A stability round on top of 0.94: steadier sound on a Steam Deck, menu text that
 
 ## Installing and updating
 
-Your data folder (moved or portable too), settings, memory card saves and save states carry over, from 0.92, 0.91, 0.83 and the test builds; 0.83's save states are converted when they load. Your disc is patched again the first time you start, coming from 0.92, 0.91, 0.83 or a test build.
+Your data folder (moved or portable too), settings, memory card saves and save states carry over from every earlier version; 0.83's save states are converted when they load.
+
+The game's patch changed, so your disc is needed once more: choose **Select Disc** in the launcher and pick the same disc image (it takes a few seconds). On Android the app does this by itself.
 
 - **Windows / Linux / macOS:** unpack the new version and run it. macOS: allow it in System Settings → Privacy & Security the first time (not notarized).
-- **Android:** install the APK over 0.92, 0.91, 0.83 or a test build as an update.
+- **Android:** install the APK over the version you have, as an update.
 - **Going back to 0.83:** load a memory card save (0.83's Continue may pick the new engine's newest save state and refuse it). On Android, going back means uninstalling first, which deletes the app's data unless you moved the data folder: back up your saves.
 
 ## Thanks
