@@ -11,11 +11,13 @@ A stability round on top of 0.94: steadier sound on a Steam Deck, menu text that
 
 - **Steam Deck** ([#43](https://github.com/ogdanimal/SkiesOfArcadiaLegends-Recomp/issues/43))
   - Shorter waits and far fewer sound gaps going into and out of battles, with the USA disc. It's on by itself on a Steam Deck.
+  - The crackles going into a battle and out of it are almost gone, and so is the short pause just before the transition.
   - When the Deck can't keep up, 60 fps drops to 30 for a while to keep the sound going. To turn this off: in-game menu, **Sound → Steam Deck tuning**, then start the game again.
   - Smoother fights: the game needs about a sixth less of the processor, and far fewer of the 60 fps pictures come late (measured in a boss fight).
   - Some short stutters and crackles are still there. We're still working on them.
   - In Gaming Mode, **Match screen** now fills the Deck's 16:10 screen. It stayed 16:9 before.
 - **Linux, USA disc:** on processors with AVX2 (Intel since about 2013, AMD since about 2015, the Steam Deck) the game uses a faster version of its code by itself. Older processors get the usual one.
+- **Battle speed:** at 2x to 4x, a device that can't keep up now slows down for a moment instead of letting the sound break up.
 - **Menu text:** the first item's description, HP and MP no longer flicker or show wrong letters ([#44](https://github.com/ogdanimal/SkiesOfArcadiaLegends-Recomp/issues/44), [#49](https://github.com/ogdanimal/SkiesOfArcadiaLegends-Recomp/issues/49)).
 - **Shortcuts:** the Invincible button can be cleared in the button mapping, and **Speed shortcuts** (Controls) turns the battle and field speed buttons off ([#40](https://github.com/ogdanimal/SkiesOfArcadiaLegends-Recomp/issues/40)).
 - **Battle light** (Controls): pick the colour a DualSense or DualShock 4 shows in battle ([#39](https://github.com/ogdanimal/SkiesOfArcadiaLegends-Recomp/issues/39)).

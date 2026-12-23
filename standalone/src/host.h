@@ -538,6 +538,8 @@ int MenuVolume();  // percent
 extern float g_overclock;
 // Guest time over wall time for the last half second (1 = full speed; main.cpp)
 double EmulationSpeed();
+// How far the game was behind the wall clock at its last field, in ms (0 when it had time to spare)
+double ThrottleLate();
 // After a state load moved the guest clock: wall-clock pacing restarts from now (main.cpp)
 void ThrottleRestart();
 void ThrottleRestoreLead(std::chrono::steady_clock::time_point start);

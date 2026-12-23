@@ -952,6 +952,46 @@ void SkipTo(CPUState& c, u64 when)
 // At the frame-end wait with nothing to do: the loop's head, the loader entered from the loop, or
 // the return from it, while the retrace count is the last handled one and the loader's queue is
 // empty. With interrupts off the count can't move, so the loop runs as it is.
+// SKIES_LOAD_WAIT=1 (USA; the Steam Deck tuning): the loops that ask the drive for a file until it is there: its next
+// part (0x801C6578 and 0x801C6EA0; a battle's models and a place's after it), and music and sound banks (music_wait.h
+// has the three calls; it knows a few files and jumps to the event itself, this takes the rest). They only look: a trip that leaves every
+// register as it was and takes as long as the one before is the same again until the next event, so whole trips are
+// skipped up to just before it. Not while Start + B + X are held: 0x801DBF94 times those for the reset.
+struct LoadWait
+{
+  CPUState state;
+  u64 tick = 0, end = 0, runs = 0, step = 0, trips = 0;
+  u32 site = 0;
+
+  bool Skip(CPUState& c, u32 pc, u64 dispatches)
+  {
+    CPUState now;
+    std::memcpy(&now, &c, sizeof(now));
+    now.timebase = 0;
+    const u64 took = g_cycles - tick, ran = dispatches - runs;
+    const bool same = site == pc && end == g_next_event && std::memcmp(&now, &state, sizeof(now)) == 0;
+    const bool again = same && took == step >> 16 && ran == (step & 0xffff);
+    step = same && ran < 0x10000 ? took << 16 | ran : 0;
+    std::memcpy(&state, &now, sizeof(now));
+    site = pc;
+    end = g_next_event;
+    tick = g_cycles;
+    runs = dispatches;
+    const u64 turns = again && took ? (g_next_event - g_cycles - 1) / took : 0;
+    if (!turns)
+      return false;
+    SkipTo(c, g_cycles + turns * took);
+    tick = g_cycles;
+    trips += turns;
+    return true;
+  }
+};
+constexpr bool IsLoadWait(u32 pc)
+{
+  return pc == 0x801c659c || pc == 0x801c6ec4 || pc == 0x80218d9c || pc == 0x80219394 || pc == 0x80219538;
+}
+constexpr u32 PAD_NOW = 0x80311A60, RESET_BUTTONS = 0x1600;
+
 bool InFrameWait(const CPUState& c, u32 pc)
 {
   if (s_wait.head == 0 || !(c.msr & PPC_MSR_EE))
@@ -970,6 +1010,9 @@ void RunCpu()
   u32 pollKey=0;
   const char* flag=std::getenv("SKIES_MAP_DECODE");
   mapdecode::mode=flag && !std::strcmp(flag,"verify") ? 2 : flag && !std::strcmp(flag,"1");
+  static LoadWait s_load_wait;
+  const char* load_option = std::getenv("SKIES_LOAD_WAIT");
+  const bool load_wait = load_option && !std::strcmp(load_option, "1") && std::string_view(ModuleGameId()) == "GEAE8P";
   const bool foldModel=std::getenv("SKIES_MODEL_FOLD") && !std::strcmp(std::getenv("SKIES_MODEL_FOLD"),"1");
   u64 dispatches = 0;
   while (!s_quit)
@@ -1024,6 +1067,11 @@ void RunCpu()
       SkipTo(c, musicwait::target(g_cycles, g_next_event));
       continue;
     }
+
+    if (load_wait && IsLoadWait(pc) && c.lr == pc && c.gpr[3] != 0 && g_overclock == 1.0f &&
+        !s_watch_address && (c.msr & PPC_MSR_EE) && g_next_event > g_cycles && g_next_event != ~0ull &&
+        Read32(Read32(PAD_NOW)) != RESET_BUTTONS)
+      s_load_wait.Skip(c, pc, dispatches);
 
     // US test only. Fold whole repeat trips and stop strictly before the next event.
     if (pc == 0x801dc498 && s_wait.after_loader == pc && c.lr == pc &&
@@ -1118,6 +1166,7 @@ void RunCpu()
   }
   for(const auto& a:mapdecode::assets)Log("[mapdecode] %s mode=%d refills=%u attempts=%u accepted=%u verified=%u errors=%u bytes=%u bulk=%u\n",a.name,mapdecode::mode,a.refills,a.attempts,a.accepted,a.verified,a.errors,a.bytes,a.bulk);
   Log("[mapfold] %llu trips\n", static_cast<unsigned long long>(folded));
+  Log("[loadwait] %llu trips\n", static_cast<unsigned long long>(s_load_wait.trips));
   Log("[entrywait] %llu skips\n", static_cast<unsigned long long>(musicwait::entry_skips));
   Log("[cpu] stopped after %llu dispatches (%llu fallback instructions, %llu wait skips), %llu cycles (%.2f s guest)\n",
       static_cast<unsigned long long>(dispatches), static_cast<unsigned long long>(s_fallback_instructions),

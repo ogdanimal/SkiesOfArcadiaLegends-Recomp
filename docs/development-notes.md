@@ -4391,6 +4391,32 @@ thread 52-53% against 62-63%.
 on an object that a parallel part removes after a 20-frame sleep; only a slow load of `a299a29.mld` between them keeps
 the order. The script engine runs only in the field, so a battle can't hang this way. Keep the drive's own speed there.
 
+## Crackles going into a battle and out of it (issue #43, 2026-12-23)
+
+Heard on the Deck by the owner; the earlier tests missed them, as they ran at normal battle speed and mostly on the
+world map. `SKIES_SOUND_TRACE=1` (USA) logs each time the sound ran out, for how long, how much of that the game's
+thread worked, the battle's phases, and stretches without a new picture (`[still]`). Deck, through Steam, a random
+battle in the Valuan ship from walking to walking again, sound missing before -> now: normal speed 585 -> 0 ms, 3x
+978 -> 14 ms.
+
+- **Waiting for the disc was the work.** While a file loads the game asks the drive for its state in a loop, some
+  200 cycles a turn, and the Deck needed 22-39 ms for 16 ms of that. `SKIES_LOAD_WAIT=1` (`LoadWait`, cpu.cpp; in the
+  Deck tuning): at the loops' heads (`0x801C659C`, `0x801C6EC4`: models; `0x80218D9C`, `0x80219394`, `0x80219538`:
+  music and sound banks), a turn that left every register as it was and took as long as the one before is the same
+  again until the next event, so whole turns are skipped up to just before it. Not while Start + B + X are held
+  (`0x801DBF94` times them). With it on and off: the same cycles, reads, sound and all 24 MB of memory, on the world
+  map and in the ship. Not at 3x or 4x while the emulated processor is clocked up.
+- **3x and 4x more than the Deck holds.** They clock the emulated processor up (1.5 and 2), and the step down
+  only came after 1.5 s under 95%. `GiveWay` (menu.cpp, every platform): the further the game is behind the clock (8 to
+  24 ms, the better of the last two fields, `ThrottleLate`), the slower the battle, down to normal speed; it settles
+  where the device just keeps up. A battle's first 0.6 s, black, run at normal speed. World map battle at 3x on the
+  Deck: 648 -> 9 ms missing, 2.75x on average. `SKIES_BATTLE_GIVE=0`: as before. A device that keeps up never slows.
+- **The picture stood still before the transition**, 0.1 s once or twice: the descriptions of the battle music and the
+  voices (`m0458`-`m0465.info`, `stv##.info`), waited for with a jump back of the drive each. `SKIES_ENTRY_INFO=1` (in the
+  Deck tuning) reads them without the seek. The battle starts 0.05-0.1 s sooner, so cycles differ from before.
+- **Left:** 0.5 s of black while a battle off the world map loads its place, and up to 0.3 s without a new picture on
+  the way out. The European and Japanese discs have none of the Deck tuning.
+
 ## Invincible froze a battle at a knock-out hit (2026-12-22, ws44)
 
 With Invincible on, any hit that would have knocked a party member out stopped the battle for good: the picture kept

@@ -1600,6 +1600,31 @@ int EffectiveQuarters(Place place, int quarters)
   return std::min(quarters, s_speed_cap);
 }
 
+// A battle at speed gives way as the game falls behind the clock, before the sound (40 ms of it on a Steam Deck) runs
+// out: the further behind, the slower, down to normal speed. It settles where the device just keeps up, and one that
+// keeps up never gets here. The step down above only judges 1.5 s of it; a battle's start, its rounds' first moments
+// and its end are each too much for less than that. SKIES_BATTLE_GIVE=0: not.
+constexpr double GIVE_FROM_MS = 8, GIVE_ALL_MS = 24;
+Clock::time_point s_battle_since{};
+
+int GiveWay(Place place, int quarters)
+{
+  static const bool enabled = [] {
+    const char* option = std::getenv("SKIES_BATTLE_GIVE");
+    return !option || std::string_view(option) != "0";
+  }();
+  const Clock::time_point now = Clock::now();
+  if (place != Place::Battle)
+    s_battle_since = now;
+  if (!enabled || place != Place::Battle)
+    return quarters;
+  // It starts by loading behind a black screen, about half a second of it
+  if (now - s_battle_since < std::chrono::milliseconds(600))
+    return std::min(quarters, 4);
+  const double behind = std::clamp((ThrottleLate() - GIVE_FROM_MS) / (GIVE_ALL_MS - GIVE_FROM_MS), 0.0, 1.0);
+  return std::min(quarters, 16 - static_cast<int>(behind * 12 + 0.5));
+}
+
 // The player choosing commands in a battle, which plays at normal speed (at speed the command wheel
 // turns too fast to pick from): a ground battle's command input task (fn_8007CAB0) in the game's task
 // list (lbl_803475A8 -> the root task, linked through +4; the wheel's and the party panels' tasks
@@ -1633,9 +1658,9 @@ void Write()
   const Place place = WhereNow();
   const int wanted = place == Place::Field ? (FieldSpeed() * 4 + 50) / 100 :
                                              std::clamp(Get(BATTLE_SPEED), 1, 4) * 4;
-  const int quarters = place == Place::Battle && wanted > 4 && ChoosingCommands() ?
-                           4 :
-                           EffectiveQuarters(place, wanted);
+  const bool choosing = place == Place::Battle && wanted > 4 && ChoosingCommands();
+  const int allowed = choosing ? 4 : EffectiveQuarters(place, wanted);
+  const int quarters = choosing ? 4 : GiveWay(place, allowed);
   Write32(INPUT, INPUT_MAGIC);
   // Percentages, held to the menus' range: a hand-edited Dolphin.ini can say anything.
   const auto percent = [](const Key& key, int most) {
@@ -1645,8 +1670,8 @@ void Write()
   Write32(INPUT + 8, percent(EXP, REWARD_RATES.back()));
   Write32(INPUT + 12, percent(GOLD, REWARD_RATES.back()));
   Write32(INPUT + 16, percent(MAGIC_EXP, REWARD_RATES.back()));
-  // The field's in quarters, the battle's in whole steps (all an earlier game patch knows)
-  Write32(INPUT + 20, place == Place::Field ? SPEED_FIELD | static_cast<u32>(quarters) :
+  // The field's in quarters, the battle's in whole steps unless it gives way (GiveWay)
+  Write32(INPUT + 20, place == Place::Field || quarters % 4 != 0 ? SPEED_FIELD | static_cast<u32>(quarters) :
                                               static_cast<u32>(quarters / 4));
   Write32(INPUT + 24, Get(INVINCIBLE) ? 1 : 0);
   Write32(INPUT + 28, Get(HOLD_B) != 0 ? 1 : 0);
@@ -1658,13 +1683,13 @@ void Write()
   const float speed = quarters / 4.0f;
   g_overclock = !fast                  ? 1.0f :
                 place == Place::Field ? (quarters <= 5 ? 1.0f : std::max(1.25f, speed - 1.0f)) :
-                speed >= 3            ? speed / 2.0f :
-                                        1.0f;
+                                        std::max(1.0f, speed / 2.0f);
   // 60 fps is held off while the game runs fast, as in the Dolphin build: its frames come quicker
   // than in-between ones could add to. A spell or special attack in a battle at speed plays at normal
   // speed (the game patch's qol_normal_speed, ws28), so interpolation comes back for it.
   constexpr u32 NORMAL_SPEED = 0x80002BDC;
-  s_interp_held = fast && !(place == Place::Battle && Read32(NORMAL_SPEED) == 1);
+  // Nor for the moments a battle gives way in, which have no time for more pictures.
+  s_interp_held = place != Place::Other && allowed > 4 && !(place == Place::Battle && Read32(NORMAL_SPEED) == 1);
 }
 
 // Z tapped in battle: next battle speed; Z+X in the field: next field speed.

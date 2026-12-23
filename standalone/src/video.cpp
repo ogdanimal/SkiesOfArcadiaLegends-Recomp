@@ -2002,6 +2002,15 @@ void VideoFrameEnd()
   ApplyPokes();
   CheatsApply();
   MenuVideoFrame();
+  // SKIES_SOUND_TRACE: the game drew nothing for a while (it waits for the disc)
+  static const bool s_trace = std::getenv("SKIES_SOUND_TRACE") != nullptr;
+  if (s_trace)
+  {
+    static u64 s_last_frame = Now();
+    if (Now() - s_last_frame > CPU_HZ / 19)
+      Log("[still] %.0f ms to %.3f s\n", static_cast<double>(Now() - s_last_frame) * 1000 / CPU_HZ, static_cast<double>(Now()) / CPU_HZ);
+    s_last_frame = Now();
+  }
   if ((s_frames % 600) == 1)
     Log("[video] frame %llu at %.2f s guest\n", static_cast<unsigned long long>(s_frames),
         static_cast<double>(Now()) / CPU_HZ);
@@ -2647,6 +2656,41 @@ void RestoreGraphicsAndDisc(bool overlap)
   RestoreFrame(overlap);
 }
 
+// SKIES_SOUND_TRACE=1 (tests): each time the sound ran out before the next packet came, for how long, how much
+// of the time since the last packet this thread worked (the rest it slept or waited), and where the game was.
+void SoundTrace(int queue_ms)
+{
+  static const bool on = std::getenv("SKIES_SOUND_TRACE") != nullptr;
+  if (!on || queue_ms < 0)
+    return;
+  static std::chrono::steady_clock::time_point s_last{};
+  static double s_left = 0, s_last_cpu = 0;
+  static u32 s_mode = ~0u;
+  const auto now = std::chrono::steady_clock::now();
+  double cpu = 0;
+#if defined(__linux__)
+  timespec ts{};
+  if (clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts) == 0)
+    cpu = ts.tv_sec * 1000.0 + ts.tv_nsec * 1e-6;
+#endif
+  const double guest = static_cast<double>(Now()) / CPU_HZ;
+  const double wall = std::chrono::duration<double, std::milli>(now - s_last).count();
+  const u32 mode = Read32(0x803475CC);  // the USA disc's
+  static u32 s_phase = 0;
+  const u32 phase = mode == 7 ? Read32(0x8034733C) : 0;
+  if (phase != s_phase)
+    Log("[sound] battle phase %u at %.3f s\n", s_phase = phase, guest);
+  if (mode != s_mode)
+    Log("[sound] game mode %u at %.3f s, %.0f ms after the last packet\n", mode, guest, wall);
+  if (s_mode != ~0u && wall > s_left + 1)
+    Log("[sound] ran out for %.0f ms at %.3f s: %.0f ms since the last packet, %.0f of work, mode %u, clock %.2f\n",
+        wall - s_left, guest, wall, cpu - s_last_cpu, mode, g_overclock);
+  s_mode = mode;
+  s_last = now;
+  s_last_cpu = cpu;
+  s_left = queue_ms + 512 * 1000.0 / 32000;
+}
+
 void AudioPushSamples(const s16* samples, u32 frames)
 {
   static DcBlocker s_dc_blocker(DcBlocker::POLE_32K);
@@ -2720,6 +2764,7 @@ void AudioPushSamples(const s16* samples, u32 frames)
     else
       dol_platform_audio_push(block, count);
     InterpAudioPush(aurora_backend_audio_last_queue_ms());
+    SoundTrace(aurora_backend_audio_last_queue_ms());
   };
   static const bool early = [] {
     const char* option = std::getenv("SKIES_AUDIO_EARLY");

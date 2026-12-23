@@ -26,6 +26,7 @@ constexpr Switch SWITCHES[] = {
     {"SKIES_ANTONIO_ENTRY", "1"}, {"SKIES_AFFINE", "1"},
     // Waits for the music and the voices jump to the drive's next event
     {"SKIES_MUSIC_WAIT", "1"}, {"SKIES_ENTRY_MUSIC_WAIT", "1"}, {"SKIES_VOICE_WAIT", "1"}, {"SKIES_DSP_WAIT", "1"},
+    {"SKIES_LOAD_WAIT", "1"}, {"SKIES_ENTRY_INFO", "1"},
     {"SKIES_VI_CARRY", "1"},
     // After a state load
     {"SKIES_RESTORE_LIMIT", "1"}, {"SKIES_RESTORE_LEAD", "1"}, {"SKIES_RESTORE_RETURN", "1"},

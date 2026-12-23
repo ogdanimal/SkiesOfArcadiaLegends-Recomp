@@ -246,6 +246,23 @@ bool BattleRead(u64 offset)
   return std::find(std::begin(assets), std::end(assets), name) != std::end(assets);
 }
 
+// SKIES_ENTRY_INFO=1 (USA; the Steam Deck tuning): just before a battle's transition the game stands still for the
+// descriptions of the battle music (m0458 to m0465) and the voices (stv##), 20 to 37 KB each, about 0.1 s
+// apiece for the drive's jump back to them. It does nothing else meanwhile, so nothing can overtake them. Without the seek.
+bool EntryInfoRead(u64 offset, u32 length)
+{
+  static const bool enabled = [] {
+    const char* value = std::getenv("SKIES_ENTRY_INFO");
+    return value && std::string_view(value) == "1";
+  }();
+  if (!enabled || length > 0x20000 || Read32(0x803475cc) != 6)
+    return false;
+  const std::string name = DiscPathAt(offset);
+  const auto digit = [&name](size_t at) { return name[at] >= '0' && name[at] <= '9'; };
+  return name.size() == 10 && name.ends_with(".info") &&
+         ((name.starts_with("stv") && digit(3) && digit(4)) || (name >= "m0458.info" && name <= "m0465.info"));
+}
+
 // SKIES_BATTLE_FILES=1 (USA): in a battle on any map, what the game stops drawing for while an attack starts is read
 // without the drive's seeks: spell and attack effects (f0500080.mlk, pcp00.mlk), voices (stv01.samp, .info) and the
 // 96-byte headers of the streamed effects. World map battles read everything like that already. Scripts, models
@@ -272,7 +289,8 @@ bool BattleEffectRead(u64 offset, u32 length)
 // (ScheduleReads; Dolphin completes each ECC block apart, but the game sees only the last one's interrupt)
 u64 ReadLatency(u64 offset, u32 length)
 {
-  if (Fast() || (s_battle_enabled && (BattleRead(offset) || AntonioEntryRead(offset, length) || BattleEffectRead(offset, length))))
+  if (Fast() || (s_battle_enabled && (BattleRead(offset) || AntonioEntryRead(offset, length) || EntryInfoRead(offset, length) ||
+                                         BattleEffectRead(offset, length))))
     return CPU_HZ / 10000 + static_cast<u64>(length) * (CPU_HZ / 1000000) / 16;
   const u64 now = Now();
   bool seek = false;

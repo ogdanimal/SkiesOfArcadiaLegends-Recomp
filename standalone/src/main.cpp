@@ -157,6 +157,8 @@ SpeedSample s_speed_samples[32];
 u32 s_speed_next = 0;
 double s_speed = 1.0;
 
+double s_late = 0;
+
 void SampleSpeed(std::chrono::steady_clock::time_point now)
 {
   const SpeedSample& oldest = s_speed_samples[s_speed_next % 32];
@@ -182,6 +184,11 @@ std::chrono::steady_clock::time_point WallForGuest(u64 cycles)
 double EmulationSpeed()
 {
   return s_speed;
+}
+
+double ThrottleLate()
+{
+  return s_late;
 }
 
 std::chrono::steady_clock::duration ThrottleIdle()
@@ -426,6 +433,11 @@ void Throttle()
     return option && std::string_view(option) == "1" && (!reserve || std::string_view(reserve) != "1");
   }();
   const auto deadline = s_wall_start + GuestToWall(g_cycles);
+  // Of the last two fields the better one: at 30 frames a second a frame's work is in one, its rest in the other
+  static double s_last_late = 0;
+  const double late = std::max(0.0, std::chrono::duration<double, std::milli>(now - deadline).count());
+  s_late = std::min(late, s_last_late);
+  s_last_late = late;
   auto target = early ? deadline - s_return_pacing.Step(DiReturning()) : deadline;
 #ifdef SKIES_STANDALONE_AURORA
   // Only reduce voluntary sleep while preparing an interactive restore.
