@@ -11,6 +11,15 @@ OUT=$(realpath -m "${2:?usage: tools/module-linux.sh GENERATED_DIR BUILD_DIR}")
 D=$PWD/lib/ModernGekko/vendor/dolphin
 TABLES=()
 [ -n "${MODULE_TABLES_INC:-}" ] && TABLES=("-DMODULE_TABLES_INC=$(realpath "$MODULE_TABLES_INC")")
+# The USA module's matrix routine has a faster path beside it (standalone/module/affine-us.cpp), off without
+# SKIES_AFFINE=1. The link needs the routine's symbol, so a changed code generator fails here, not in the game.
+if [ "${GAME_ID:-GEAE8P}" = GEAE8P ] && [ "$(uname -m)" = x86_64 ]; then
+  mkdir -p "$OUT/affine"
+  "${CXX:-c++}" -std=c++20 -O3 -Wall -Wextra -Werror -fPIC -fvisibility=hidden -fno-exceptions -fno-rtti \
+    -fno-threadsafe-statics -I"$PWD/lib/ModernGekko/include" -c standalone/module/affine-us.cpp -o "$OUT/affine/affine.o"
+  "${CC:-cc}" -c standalone/module/affine-us.S -o "$OUT/affine/entry.o"
+  TABLES+=("-DCMAKE_SHARED_LINKER_FLAGS=-Wl,--wrap=func_80238A00_budget -Wl,-z,defs $OUT/affine/entry.o $OUT/affine/affine.o")
+fi
 # thousands of chunk objects: the link line doesn't fit in ARG_MAX without a response file
 export CMAKE_NINJA_FORCE_RESPONSE_FILE=1
 cmake -S "$D/module-template" -B "$OUT" -G Ninja -DCMAKE_BUILD_TYPE=Release -DGAME_ID=${GAME_ID:-GEAE8P} \
