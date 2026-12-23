@@ -104,7 +104,6 @@ struct Load
   u16 address;
   u8 count;         // words
   u64 key;          // the next draw's vertex format, count and texture, to tell objects apart
-  u32 occurrence;   // how many earlier loads in the frame had the same address, count and key
   u32 task = 0;     // [Skies] the game object (task) of the draw that uses it, 0 if not known (as Prim::task)
   u32 func = 0;     // the task's function
   u32 texture = 0;  // the next draw's texture (in key): its shape without it is key ^ (texture << 20)
@@ -125,6 +124,7 @@ struct Prim
   u32 task = 0;     // the game object (task) that drew it, 0 if not known (DrawTask)
   u32 func = 0;     // the task's function (its class), against a task freed and another made at its address
   u32 ordinal = 0;  // the object's draws numbered in the order it made them (recorded blocks by recording order)
+  u32 draw = 0;     // its command in Frame::draws
   // [Skies] The colours the draw sends direct (CP colour 0 and 1: offset within a vertex, 0xFF if not direct, and
   // their ComponentFormat), blended with the positions (ApplyPlan)
   u8 col_off[2] = {0xFF, 0xFF};
@@ -168,10 +168,18 @@ struct Frame
   std::vector<Draw> draws;
   std::vector<u8> array_data;
   std::vector<ArrayCopy> array_copies;
+  // An indexed array a draw reads from the game's memory (no copy was made): the replay sets its base before the draw
+  struct RamArray
+  {
+    u32 draw;
+    u8 array;
+    u32 guest_base;
+  };
+  std::vector<RamArray> ram_arrays;
   // [Skies] The EFB copies to textures made in the frame: the destination (BP 0x4B, as a draw's texture address reads
   // it) and the number of draws recorded before it
   std::vector<std::pair<u32, u32>> copies;
-  // Loads by address, count, key and occurrence, and draws by key (then draw order), as indices:
+  // Loads by address, count and key (then their order in the frame), and draws by key (then draw order), as indices:
   // sorted once, the current frame's order serves again when it becomes the previous frame.
   std::vector<u32> load_order, prim_order;
   bool sorted = false;
@@ -191,6 +199,7 @@ struct Frame
     draws.clear();
     array_data.clear();
     array_copies.clear();
+    ram_arrays.clear();
     copies.clear();
     load_order.clear();
     prim_order.clear();
@@ -429,28 +438,40 @@ std::atomic<bool> s_record_wanted{true};
 // A frame's recording beyond this (no XFB copy ending it: a long load) is dropped.
 constexpr size_t MAX_RECORDED_BYTES = 64u << 20;
 
-auto LoadTuple(const Load& load)
-{
-  return std::make_tuple(load.address, load.count, load.key, load.occurrence);
-}
-
 void Sort(Frame& frame)
 {
   if (frame.sorted)
     return;
-  frame.load_order.resize(frame.loads.size());
-  for (u32 i = 0; i < frame.load_order.size(); ++i)
-    frame.load_order[i] = i;
-  std::sort(frame.load_order.begin(), frame.load_order.end(), [&](u32 a, u32 b) {
-    return LoadTuple(frame.loads[a]) < LoadTuple(frame.loads[b]);
+  // (the keys beside the indices: through the frame's loads and draws every comparison was two cache misses)
+  struct LoadKey
+  {
+    u64 key;
+    u32 address_count;
+    u32 index;
+  };
+  static std::vector<LoadKey> loads;
+  loads.resize(frame.loads.size());
+  for (u32 i = 0; i < loads.size(); ++i)
+  {
+    const Load& load = frame.loads[i];
+    loads[i] = {load.key, (u32{load.address} << 8) | load.count, i};
+  }
+  std::sort(loads.begin(), loads.end(), [](const LoadKey& a, const LoadKey& b) {
+    return a.address_count != b.address_count ? a.address_count < b.address_count
+           : a.key != b.key                   ? a.key < b.key
+                                              : a.index < b.index;
   });
-  frame.prim_order.resize(frame.prims.size());
-  for (u32 i = 0; i < frame.prim_order.size(); ++i)
-    frame.prim_order[i] = i;
-  std::sort(frame.prim_order.begin(), frame.prim_order.end(), [&](u32 a, u32 b) {
-    const u64 ka = frame.prims[a].key, kb = frame.prims[b].key;
-    return ka != kb ? ka < kb : a < b;
-  });
+  frame.load_order.resize(loads.size());
+  for (size_t i = 0; i < loads.size(); ++i)
+    frame.load_order[i] = loads[i].index;
+  static std::vector<std::pair<u64, u32>> prims;
+  prims.resize(frame.prims.size());
+  for (u32 i = 0; i < prims.size(); ++i)
+    prims[i] = {frame.prims[i].key, i};
+  std::sort(prims.begin(), prims.end());
+  frame.prim_order.resize(prims.size());
+  for (size_t i = 0; i < prims.size(); ++i)
+    frame.prim_order[i] = prims[i].second;
   frame.sorted = true;
 }
 
@@ -693,19 +714,28 @@ void KeepMatrixScale(const Load& load, const u8* cur, const u8* prev, float t, u
 // positions are in view space: turning the camera moves a far-off vertex's coordinate a lot).
 bool VertexJumps(const u8* cur, const u8* prev, u32 count)
 {
+  // [Skies] Unmoved (most of a still scene's vertices): a move of 0 is never past the slack, which is at least 50
+  if (SameBytes(cur, prev, count * 4))
+  {
+    for (u32 k = 0; k < count; ++k)
+      if ((BE32(cur + k * 4) & 0x7F800000u) == 0x7F800000u)
+        return true;
+    return false;
+  }
   float c[3] = {}, p[3] = {};
-  bool same = true;
+  bool near = true;
   for (u32 k = 0; k < count; ++k)
   {
     c[k] = ReadFloat(cur + k * 4);
     p[k] = ReadFloat(prev + k * 4);
+    near = near && std::fabs(c[k] - p[k]) <= 50.0f;
+  }
+  // [Skies] Every move within the least slack (false for an infinite one or not a number): most of the rest
+  if (near)
+    return false;
+  for (u32 k = 0; k < count; ++k)
     if (!std::isfinite(c[k]) || !std::isfinite(p[k]))
       return true;
-    same = same && BE32(cur + k * 4) == BE32(prev + k * 4);
-  }
-  // [Skies] Unmoved (most of a still scene's vertices): a move of 0 is never past the slack, which is at least 50
-  if (same)
-    return false;
   const float length = std::sqrt(std::max(c[0] * c[0] + c[1] * c[1] + c[2] * c[2],
                                           p[0] * p[0] + p[1] * p[1] + p[2] * p[2]));
   const float slack = std::max(50.0f, 0.1f * length);
@@ -1143,17 +1173,17 @@ const FrameLists& ListsFor(const Frame& frame)
   FrameLists& lists = s_lists[0].used <= s_lists[1].used ? s_lists[0] : s_lists[1];
   lists.serial = frame.serial;
   lists.used = s_use;
-  lists.by_object.clear();
+  static std::vector<std::pair<u64, u32>> objects;  // (task << 32 | ordinal, index)
+  objects.clear();
   for (u32 i = 0; i < frame.prims.size(); ++i)
   {
     if (frame.prims[i].task != 0)
-      lists.by_object.push_back(i);
+      objects.emplace_back((u64{frame.prims[i].task} << 32) | frame.prims[i].ordinal, i);
   }
-  std::sort(lists.by_object.begin(), lists.by_object.end(), [&](u32 x, u32 y) {
-    const Prim& p = frame.prims[x];
-    const Prim& q = frame.prims[y];
-    return std::tie(p.task, p.ordinal, x) < std::tie(q.task, q.ordinal, y);
-  });
+  std::sort(objects.begin(), objects.end());
+  lists.by_object.resize(objects.size());
+  for (size_t i = 0; i < objects.size(); ++i)
+    lists.by_object[i] = objects[i].second;
   lists.tasks.clear();
   for (size_t index = 0; index < frame.prims.size(); ++index)
     if (frame.prims[index].task != 0 && frame.prims[index].pos_format == FORMAT_FLOAT)
@@ -2534,16 +2564,8 @@ u32 ArrayWhere(const u8* stream, u32 vertex_size, const ArrayCopy& copy, u32 spa
 void DecideArrays(const Frame& cur_frame, const Frame& prev_frame, const Prim& prim, const Prim& old,
                   std::vector<ApplyDecisions::ArrayEntry>* out)
 {
-  const auto find_draw = [](const Frame& frame, const Prim& p) -> const Draw* {
-    const u32 offset = p.data_offset - 3;
-    const auto it = std::lower_bound(frame.draws.begin(), frame.draws.end(), offset,
-                                     [](const Draw& d, u32 value) { return d.offset < value; });
-    return it != frame.draws.end() && it->offset == offset ? &*it : nullptr;
-  };
-  const Draw* cd = find_draw(cur_frame, prim);
-  const Draw* pd = find_draw(prev_frame, old);
-  if (!cd || !pd)
-    return;
+  const Draw* cd = &cur_frame.draws[prim.draw];
+  const Draw* pd = &prev_frame.draws[old.draw];
   for (u32 i = cd->arrays_begin; i < cd->arrays_end; ++i)
   {
     const ArrayCopy& ac = cur_frame.array_copies[i];
@@ -2802,12 +2824,8 @@ bool ApplyPlan(const Frame& cur_frame, const Frame& prev_frame, const BlendPlan&
     if (ColourMask() & 12)
     {
       const auto indexed_colours = [&](const Prim& prim) {
-        const u32 offset = prim.data_offset - 3;
-        const auto it = std::lower_bound(cur_frame.draws.begin(), cur_frame.draws.end(), offset,
-                                         [](const Draw& dr, u32 value) { return dr.offset < value; });
-        if (it == cur_frame.draws.end() || it->offset != offset)
-          return false;
-        for (u32 k = it->arrays_begin; k < it->arrays_end; ++k)
+        const Draw& draw = cur_frame.draws[prim.draw];
+        for (u32 k = draw.arrays_begin; k < draw.arrays_end; ++k)
           if (cur_frame.array_copies[k].kind == 1)
             return true;
         return false;
@@ -3045,12 +3063,17 @@ bool ApplyPlan(const Frame& cur_frame, const Frame& prev_frame, const BlendPlan&
 
 u64 s_serial = 0;  // the game's thread: each finished recording's (BlendPlan's key)
 
+double s_plan_ms = 0.0;  // the last blend's BuildPlan (SKIES_LATE_TRACE)
+
 bool BuildBlendedStream(const Frame& cur_frame, const Frame& prev_frame, std::vector<u8>* out, float t)
 {
   static BlendPlan plan;
+  s_plan_ms = 0.0;
   if (plan.cur_serial != cur_frame.serial || plan.prev_serial != prev_frame.serial || cur_frame.serial == 0)
   {
+    const auto t0 = Clock::now();
     BuildPlan(cur_frame, prev_frame, &plan);
+    s_plan_ms = Ms(t0);
     plan.cur_serial = cur_frame.serial;
     plan.prev_serial = prev_frame.serial;
   }
@@ -3077,7 +3100,7 @@ void NoteXF(u16 address, u8 count)
   if (!relevant)
     return;
   s_unkeyed.push_back(s_current->loads.size());
-  s_current->loads.push_back(Load{static_cast<u32>(s_current->stream.size() + 5), address, count, 0, 0});
+  s_current->loads.push_back(Load{static_cast<u32>(s_current->stream.size() + 5), address, count, 0});
 }
 
 // A draw: its key, its direct positions, and the arrays it reads by index (copied: the replay
@@ -3149,6 +3172,8 @@ void NoteDraw(const u8* p, u32 len)
   }
 
   Draw draw{static_cast<u32>(frame.stream.size()), len, static_cast<u32>(frame.array_copies.size()), 0};
+  const u32 draw_index = static_cast<u32>(frame.draws.size());
+  const auto from_ram = [&](u8 array) { frame.ram_arrays.push_back({draw_index, array, cp[0xA0 + array]}); };
   // A layout that doesn't add up means a format read differently here: leave the draw alone.
   if (num_vertices != 0 && offset * num_vertices == size)
   {
@@ -3172,16 +3197,20 @@ void NoteDraw(const u8* p, u32 len)
       // The loader reads a skipped position too, outside any range worth copying: leave that
       // array in RAM for this draw.
       if (skip_index && item.array == 0)
+      {
+        from_ram(item.array);
         continue;
+      }
       const u32 stride = cp[0xB0 + item.array] & 0xFF;
       const u32 lo = lo_index * stride;
       const u32 bytes = (hi_index - lo_index) * stride + item.span;
-      if (bytes > 1024 * 1024)
-        continue;
       const u32 base = cp[0xA0 + item.array];
-      const u8* data = RamPtr(base + lo, bytes);
+      const u8* data = bytes > 1024 * 1024 ? nullptr : RamPtr(base + lo, bytes);
       if (!data)
+      {
+        from_ram(item.array);
         continue;
+      }
       frame.array_copies.push_back(
           ArrayCopy{item.array, static_cast<u32>(frame.array_data.size()), lo, bytes, base});
       {
@@ -3209,6 +3238,11 @@ void NoteDraw(const u8* p, u32 len)
       frame.array_data.insert(frame.array_data.end(), data, data + bytes);
     }
   }
+  else
+  {
+    for (size_t c = 0; c < n; ++c)
+      from_ram(indexed[c].array);
+  }
   draw.arrays_end = static_cast<u32>(frame.array_copies.size());
   frame.draws.push_back(draw);
 
@@ -3221,6 +3255,7 @@ void NoteDraw(const u8* p, u32 len)
                                static_cast<u16>(size / num_vertices), pos_offset,
                                static_cast<u8>(pos_format), static_cast<u8>(pos_count), key, texture,
                                task, task ? Read32(task) : 0u, ordinal});
+    frame.prims.back().draw = static_cast<u32>(frame.draws.size() - 1);
     frame.prims.back().col_off[0] = direct_at[2];
     frame.prims.back().col_off[1] = direct_at[3];
     frame.prims.back().col_fmt[0] = static_cast<u8>((va >> 14) & 7);
@@ -3409,38 +3444,50 @@ bool Replay(const Frame& frame, const std::vector<u8>& stream, int slot)
   DffRegisterCommands(frame.start, cmd);
   Feed(cmd.data(), cmd.size());
   size_t pos = 0;
-  for (const Draw& draw : frame.draws)
+  // Aurora copies each vertex's elements out as it parses the draw (aurora_deref_indexed), at base + index * stride, all
+  // of them inside the copy: it reads the copy where it is, through the base the copy's first byte (lo) belongs to.
+  // With AURORA_NO_DEREF it uploads an array from its base: a buffer of its own
+  static const bool in_place = std::getenv("AURORA_NO_DEREF") == nullptr;
+  auto ram = frame.ram_arrays.begin();
+  for (u32 index = 0; index < frame.draws.size(); ++index)
   {
-    Feed(stream.data() + pos, draw.offset - pos);
+    const Draw& draw = frame.draws[index];
     // GX_AURORA_LOAD_ARRAYBASE (0x50, sub 0x0010 + array): u64 host address, u32 size, u8
     // little-endian flag
     cmd.clear();
     for (u32 i = draw.arrays_begin; i < draw.arrays_end; ++i)
     {
       const ArrayCopy& copy = frame.array_copies[i];
-      const size_t bytes = static_cast<size_t>(copy.lo) + copy.size + 64;
-      u8* buffer = ArenaAlloc(bytes);
       const bool blended = s_arrays_blended && i < s_copy_blended.size() && s_copy_blended[i];
-      std::memcpy(buffer + copy.lo, (blended ? s_blended_arrays : frame.array_data).data() + copy.data_offset, copy.size);
-      cmd.push_back(0x50);
-      PushBE(cmd, 0x0010 + copy.array, 2);
-      PushBE(cmd, static_cast<u64>(reinterpret_cast<uintptr_t>(buffer)), 8);
-      PushBE(cmd, static_cast<u32>(bytes), 4);
-      cmd.push_back(0);
+      const u8* data = (blended ? s_blended_arrays : frame.array_data).data() + copy.data_offset;
+      size_t bytes = static_cast<size_t>(copy.lo) + copy.size;
+      uintptr_t base = reinterpret_cast<uintptr_t>(data) - copy.lo;
+      if (!in_place)
+      {
+        bytes += 64;
+        u8* buffer = ArenaAlloc(bytes);
+        std::memcpy(buffer + copy.lo, data, copy.size);
+        base = reinterpret_cast<uintptr_t>(buffer);
+      }
+      u8 load[16] = {0x50, 0x00, static_cast<u8>(0x10 + copy.array)};
+      for (int k = 0; k < 8; ++k)
+        load[3 + k] = static_cast<u8>(static_cast<u64>(base) >> (56 - 8 * k));
+      for (int k = 0; k < 4; ++k)
+        load[11 + k] = static_cast<u8>(static_cast<u32>(bytes) >> (24 - 8 * k));
+      cmd.insert(cmd.end(), load, load + 16);
     }
-    Feed(cmd.data(), cmd.size());
-    Feed(stream.data() + draw.offset, draw.length);
-    // The guest bases back (CP 0xA0 + array) for the draws that read RAM
-    cmd.clear();
-    for (u32 i = draw.arrays_begin; i < draw.arrays_end; ++i)
+    // The guest base (CP 0xA0 + array) for a draw that reads RAM: an earlier draw's copy may stand in its place
+    for (; ram != frame.ram_arrays.end() && ram->draw == index; ++ram)
     {
-      const ArrayCopy& copy = frame.array_copies[i];
       cmd.push_back(0x08);
-      cmd.push_back(static_cast<u8>(0xA0 + copy.array));
-      PushBE(cmd, copy.guest_base, 4);
+      cmd.push_back(static_cast<u8>(0xA0 + ram->array));
+      PushBE(cmd, ram->guest_base, 4);
     }
+    if (cmd.empty())
+      continue;  // goes in with the draws around it
+    Feed(stream.data() + pos, draw.offset - pos);
     Feed(cmd.data(), cmd.size());
-    pos = draw.offset + draw.length;
+    pos = draw.offset;
   }
   // The XFB copy closes the stream (5 bytes, BP 0x52): the picture is kept before it goes in, and
   // its EFB clear leaves the spare EFB as the next replay expects it.
@@ -3617,24 +3664,6 @@ InterpHandoff InterpFrameEndGame()
   }
   if (limited)
     s_fresh_needed = 2;
-  // Number the loads and draws now that every key is known.
-  {
-    // (Draws were numbered too once; nothing reads that.) A hash map, kept between frames
-    struct LoadId
-    {
-      u64 key;
-      u32 address_count;
-      bool operator==(const LoadId&) const = default;
-    };
-    struct LoadIdHash
-    {
-      size_t operator()(const LoadId& id) const { return std::hash<u64>()(id.key * 0x9E3779B97F4A7C15ull ^ id.address_count); }
-    };
-    static std::unordered_map<LoadId, u32, LoadIdHash> seen;
-    seen.clear();
-    for (Load& load : s_current->loads)
-      load.occurrence = seen[LoadId{load.key, (u32{load.address} << 8) | load.count}]++;
-  }
   s_unkeyed.clear();
   s_dl_tasks.clear();
   s_task_blocks.clear();
@@ -3831,8 +3860,13 @@ int InterpReplayVideo()
   const auto start = Clock::now();
   if (pending.complete && s_previous)
   {
+    // SKIES_LATE_TRACE=1 (video.cpp): what each in-between cost, ms
+    static const bool trace = std::getenv("SKIES_LATE_TRACE") != nullptr;
+    double before[6];
+    std::copy(std::begin(s_ms), std::end(s_ms), before);
     Sort(*s_previous);
     Sort(*pending.frame);
+    const double sort_ms = Ms(start);
     static std::vector<u8> blended;
     auto t0 = Clock::now();
     const bool blend = BuildBlendedStream(*pending.frame, *s_previous, &blended, DefaultT());
@@ -3841,6 +3875,31 @@ int InterpReplayVideo()
     {
       result = 1;
       ++s_interpolated;
+    }
+    if (trace)
+    {
+      size_t vertices = 0;
+      for (const Prim& prim : pending.frame->prims)
+        vertices += prim.num_vertices;
+      // The blend itself, to compare two builds frame by frame
+      u64 digest = 0xCBF29CE484222325ull;
+      const auto add = [&digest](const std::vector<u8>& bytes) {
+        for (u8 byte : bytes)
+          digest = (digest ^ byte) * 0x100000001B3ull;
+        digest = (digest ^ bytes.size()) * 0x100000001B3ull;
+      };
+      if (blend)
+      {
+        add(blended);
+        add(s_copy_blended);
+        if (s_arrays_blended)
+          add(s_blended_arrays);
+      }
+      Log("[late-trace] frame %llu: sort %.2f plan %.2f apply %.2f feed %.2f keep %.2f; %zu draws %zu loads %zu vertices "
+          "%zu stream %zu array bytes; blend %016llx\n",
+          static_cast<unsigned long long>(pending.id), sort_ms, s_plan_ms, s_ms[1] - before[1] - s_plan_ms,
+          s_ms[3] - before[3], s_ms[4] - before[4], pending.frame->draws.size(), pending.frame->loads.size(), vertices,
+          pending.frame->stream.size(), pending.frame->array_data.size(), static_cast<unsigned long long>(digest));
     }
   }
   CountReplay(pending.keep_seconds + std::chrono::duration<double>(Clock::now() - start).count());

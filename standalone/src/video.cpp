@@ -585,7 +585,7 @@ s64 SnapToRefresh(s64 steady_ns)
 // threads' own timing wobbles (on the Pocket 5 the copy comes 6-11 ms after its guest time, p99 up to 18:
 // the drawing field runs slower than real time and the next one catches up; Windows 0.7-1.5 ms, p99 6-8).
 // SKIES_PRESENT_DELAY_MS=auto (the default) keeps the delay at the last 300 copies' 99th percentile lateness
-// + 1.5 ms (at most 30), N fixes it, off presents at once. Hitches over 50 ms (state loads) are left out;
+// + 1.5 ms (at most 30), or the last late one's + 1.5 ms until that is counted again, N fixes it, off presents at once. Hitches over 50 ms (state loads) are left out;
 // unthrottled runs present at once. `wall` is the copy's (or the retrace's) guest time on the throttle's
 // clock (WallForGuest, from the game's thread); how late it is, is how late the video thread got here.
 // The delay for a copy at `wall` (as SchedulePresent's), ms; -1: present at once
@@ -623,9 +623,37 @@ double PresentDelay(std::chrono::steady_clock::time_point wall)
         Log("[video] present delay %.1f ms\n", next);
       s_delay = next;
     }
+    // A picture later than the delay raises it at once: a heavier scene (the boss fight's wide shots) was 10-15 ms
+    // late from one frame to the next, and up to half a second of its pictures missed their time until the count above
+    // came round. That one is late either way; the ones after it keep the rhythm. SKIES_PRESENT_RISE=0: as before.
+    static const bool s_rise = [] {
+      const char* v = std::getenv("SKIES_PRESENT_RISE");
+      return !v || std::atoi(v) != 0;
+    }();
+    if (s_rise && late > s_delay)
+      s_delay = std::min(late + 1.5, 30.0);
     delay = s_delay;
   }
   return delay;
+}
+
+// SKIES_LATE_TRACE=1: how far behind its guest time each step of a picture ran, in ms (which thread a late picture
+// waited for): posted by the game's thread, begun and done on the video thread
+bool LateTrace()
+{
+  static const bool on = std::getenv("SKIES_LATE_TRACE") != nullptr;
+  return on;
+}
+
+void LateTraceLine(const char* what, std::chrono::steady_clock::time_point wall,
+                   std::chrono::steady_clock::time_point posted, std::chrono::steady_clock::time_point begun, double delay)
+{
+  const auto ms = [wall](std::chrono::steady_clock::time_point t) {
+    return std::chrono::duration<double, std::milli>(t - wall).count();
+  };
+  Log("[late-trace] %lld %s posted %.2f begun %.2f done %.2f delay %.2f\n",
+      static_cast<long long>(std::chrono::duration_cast<std::chrono::nanoseconds>(wall.time_since_epoch()).count()), what,
+      ms(posted), ms(begun), ms(std::chrono::steady_clock::now()), delay);
 }
 
 double SchedulePresent(std::chrono::steady_clock::time_point wall)
@@ -1936,9 +1964,21 @@ void VideoFrameEnd()
                ViXfbAddress() & 0x01FFFFFF};
   s_retrace_presents_wanted = end.interp.wanted && !end.interp.display;
   s_disp_cap.store(SettingGet(SettingFile::Main, "Skies", "MaxFrameRate", 0), std::memory_order_relaxed);
-  VideoPost([end] { FrameEndVideo(end); });
+  if (LateTrace())
+    VideoPost([end, posted = std::chrono::steady_clock::now()] {
+      const auto begun = std::chrono::steady_clock::now();
+      FrameEndVideo(end);
+      LateTraceLine("copy", end.wall, posted, begun, -1.0);
+    });
+  else
+    VideoPost([end] { FrameEndVideo(end); });
   if (end.interp.wanted && !end.interp.display)  // (FrameMode 2: the timeline's at the frame end)
-    VideoPostDeferred([] { ReplayVideo(); });
+    VideoPostDeferred([wall = end.wall] {
+      const auto begun = std::chrono::steady_clock::now();
+      ReplayVideo();
+      if (LateTrace())
+        LateTraceLine("replay", wall, begun, begun, -1.0);
+    });
   // At most a frame ahead of the video thread: this frame end posted, the previous one done
   if (s_threaded)
   {
@@ -2204,6 +2244,15 @@ void VideoRetrace()
     return;
   PostDeferred();  // the replay before the presents
   const auto wall = WallForGuest(Now());
+  if (LateTrace())
+  {
+    VideoPost([wall, posted = std::chrono::steady_clock::now()] {
+      const auto begun = std::chrono::steady_clock::now();
+      RetraceVideo(wall);
+      LateTraceLine("retrace", wall, posted, begun, s_shown.empty() ? -1.0 : s_shown.back().delay);
+    });
+    return;
+  }
   VideoPost([wall] { RetraceVideo(wall); });
 #endif
 }
