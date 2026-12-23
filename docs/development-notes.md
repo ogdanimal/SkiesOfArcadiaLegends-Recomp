@@ -4428,10 +4428,12 @@ battle in the Valuan ship from walking to walking again, sound missing before ->
   (`recompcore-gxruntime-unseen-frames.patch`). `SKIES_FAST_PRESENTS=1`: as before. Deck at its slow 2.0 GHz, 4x, sound
   missing before -> now with the next item: two scripted boss fights 118 -> 33-36 ms and 92 -> 23 ms, the ship's random
   battle 39-47 -> 0. Left: once a fight, as the first special attack ends and the next files are unpacked.
-- **A battle remembers what the device held** (`GiveWay`): each time it falls behind above 2x, its most is a quarter less (one step in 2 s)
-  until it ends or the player picks another speed; not below 2x, and not counted before the first command or on the way
-  up below 3x. A device that fell behind lately plays the opening shots at 2x, and works up again after a spell or
-  special attack too (those play at normal speed; the jump back to 4x met the next load: 41 ms missing each time). `SKIES_BATTLE_MOST=0`: it climbs back to the full speed each round.
+- **A battle remembers what the device holds** (`GiveWay`): a quarter less for each second it is behind above 2x, a quarter
+  more for each second it keeps up at its most; not below 2x, and not counted before the first command or on the way up
+  below 3x. A device that fell behind lately plays the opening shots at 2x, and works up again after a spell or special
+  attack too (those play at normal speed). `SKIES_BATTLE_MOST=0`: without it. The Deck's processor saves power while the work
+  is light and takes 1-3 s to follow it: after a special attack the game's core went 2.0, 2.8, 3.4 GHz (cycles counted
+  with perf). A limit found in the first second and kept for the battle held it at 2x where the round then ran at 2.9x.
 - **Left:** 0.5 s of black while a battle off the world map loads its place, and up to 0.3 s without a new picture on
   the way out. The European and Japanese discs have none of the Deck tuning.
 

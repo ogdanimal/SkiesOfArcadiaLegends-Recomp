@@ -1619,13 +1619,24 @@ bool s_struggles = true;
 std::chrono::duration<double> s_kept_up{};
 Clock::time_point s_give_poll{};
 constexpr u32 NORMAL_SPEED = 0x80002BDC;  // 1: a spell or special attack in a battle at speed (qol.c)
-// The most a battle went without falling behind, in quarters: each time it does above 2x (at most every 2 s), a
-// quarter less for the rest of it, instead of climbing back to the same speed for every attack. Not below 2x, and
-// not before the first command: it still loads until then; nor for a busy moment on the way up, below 3x.
+// The most a battle goes, in quarters, instead of climbing back to the same speed for every attack: a quarter less each
+// second it is behind above 2x, a quarter more for each second it keeps up there. A processor saving power needs that
+// long to clock up (a Steam Deck 2.0 to 3.4 GHz in 1-3 s after a special attack), so what it holds at first isn't what
+// it holds. Not below 2x, not before the first command (it still loads), nor for a busy moment on the way up, below 3x.
 // SKIES_BATTLE_MOST=0: not.
 int s_most = 16, s_most_wanted = 0, s_tried = 4;
 bool s_commanded = false;
 Clock::time_point s_most_at{};
+std::chrono::duration<double> s_at_speed{}, s_speeds{};
+
+// SKIES_SOUND_TRACE: a round's average speed, without the commands and the special attacks
+void LogSpeed()
+{
+  static const bool trace = std::getenv("SKIES_SOUND_TRACE") != nullptr;
+  if (trace && s_at_speed.count() > 0)
+    Log("[sound] the round ran at %.2fx, %.1f s\n", s_speeds / s_at_speed, s_at_speed.count());
+  s_at_speed = s_speeds = {};
+}
 
 int GiveWay(Place place, int quarters)
 {
@@ -1636,6 +1647,7 @@ int GiveWay(Place place, int quarters)
   const Clock::time_point now = Clock::now();
   if (place != Place::Battle)
   {
+    LogSpeed();
     s_battle_since = now;
     s_most = 16;
     s_tried = 4;
@@ -1673,7 +1685,7 @@ int GiveWay(Place place, int quarters)
     s_kept_up = {};
     s_struggles = true;
     if (remember && s_commanded && s_tried > 8 && s_tried >= std::min(12, s_most) &&
-        now - s_most_at > std::chrono::seconds(2))
+        now - s_most_at > std::chrono::seconds(1))
     {
       s_most = std::max(8, s_tried - 1);
       s_most_at = now;
@@ -1682,14 +1694,30 @@ int GiveWay(Place place, int quarters)
         Log("[sound] the battle fell behind, at most %.2fx from here\n", s_most / 4.0);
     }
   }
-  else if (s_kept_up > std::chrono::seconds(10))
-    s_struggles = false;
+  else
+  {
+    if (s_kept_up > std::chrono::seconds(10))
+      s_struggles = false;
+    if (s_tried < s_most || ThrottleLate() > GIVE_FROM_MS / 2)
+      s_most_at = std::max(s_most_at, now - std::chrono::milliseconds(500));  // not at its most, or only just
+    else if (s_most < 16 && now - s_most_at > std::chrono::seconds(1))
+    {
+      ++s_most;
+      s_most_at = now;
+    }
+  }
   if (s_struggles && quarters > 4)
     // (before the first command, its loading and its opening shots: 2x)
     quarters = std::min<int>(quarters, s_commanded ? 4 + (now - s_ramp_since) / std::chrono::milliseconds(75) : 8);
   quarters = s_tried = std::min(quarters, s_most);
   const double behind = std::clamp((ThrottleLate() - GIVE_FROM_MS) / (GIVE_ALL_MS - GIVE_FROM_MS), 0.0, 1.0);
-  return std::min(quarters, 16 - static_cast<int>(behind * 12 + 0.5));
+  const int gives = std::min(quarters, 16 - static_cast<int>(behind * 12 + 0.5));
+  if (Read32(NORMAL_SPEED) != 1)
+  {
+    s_at_speed += step;
+    s_speeds += step * (gives / 4.0);
+  }
+  return gives;
 }
 
 // The player choosing commands in a battle, which plays at normal speed (at speed the command wheel
@@ -1729,6 +1757,7 @@ void Write()
   const int allowed = choosing ? 4 : EffectiveQuarters(place, wanted);
   if (choosing)
   {
+    LogSpeed();
     s_ramp_since = Clock::now();
     s_tried = 4;
     s_commanded = true;
