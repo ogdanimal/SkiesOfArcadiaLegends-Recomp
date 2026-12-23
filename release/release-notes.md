@@ -1,4 +1,4 @@
-A round of fixes on top of 0.93: smoother 60 fps and Display refresh, Dreamcast music that no longer distorts, and a full HP bar for your ship with Invincible on. Coming from 0.83? Everything the new engine brings is listed below too, from [New since 0.83](#new-since-083).
+A stability round on top of 0.94: steadier sound on a Steam Deck, menu text that no longer glitches, and shortcuts you can turn off. Coming from 0.83? Everything the new engine brings is listed below too, from [New since 0.83](#new-since-083).
 
 > [!IMPORTANT]
 > **You need your own Skies of Arcadia Legends disc** (GameCube: USA `GEAE8P`, European `GEAP8P` or Japanese `GEAJ8P`) as RVZ, ISO, GCM, GCZ, WIA or CISO.
@@ -6,6 +6,21 @@ A round of fixes on top of 0.93: smoother 60 fps and Display refresh, Dreamcast 
 
 > [!WARNING]
 > **Coming from 0.83, back up your saves first** (Settings → Saves → Back up saves). Your saves carry over, but save states made by the new engine don't load in 0.83.
+
+## Since 0.94
+
+- **Steam Deck** ([#43](https://github.com/ogdanimal/SkiesOfArcadiaLegends-Recomp/issues/43))
+  - Shorter waits and far fewer sound gaps going into and out of battles, with the USA disc. It's on by itself on a Steam Deck.
+  - When the Deck can't keep up, 60 fps drops to 30 for a while to keep the sound going. To turn this off: in-game menu, **Sound → Steam Deck tuning**, then start the game again.
+  - Some short stutters and crackles are still there. We're still working on them.
+  - In Gaming Mode, **Match screen** now fills the Deck's 16:10 screen. It stayed 16:9 before.
+- **Menu text:** the first item's description, HP and MP no longer flicker or show wrong letters ([#44](https://github.com/ogdanimal/SkiesOfArcadiaLegends-Recomp/issues/44), [#49](https://github.com/ogdanimal/SkiesOfArcadiaLegends-Recomp/issues/49)).
+- **Shortcuts:** the Invincible button can be cleared in the button mapping, and **Speed shortcuts** (Controls) turns the battle and field speed buttons off ([#40](https://github.com/ogdanimal/SkiesOfArcadiaLegends-Recomp/issues/40)).
+- **Battle light** (Controls): pick the colour a DualSense or DualShock 4 shows in battle ([#39](https://github.com/ogdanimal/SkiesOfArcadiaLegends-Recomp/issues/39)).
+- **Starting up:** if a graphics API crashes while it starts, the next start tries another one and leaves your Renderer setting alone ([#41](https://github.com/ogdanimal/SkiesOfArcadiaLegends-Recomp/issues/41)).
+- **Ship battles in widescreen:** the flash of Recumen's Red Ray covers the whole picture ([#48](https://github.com/ogdanimal/SkiesOfArcadiaLegends-Recomp/issues/48)).
+- **Importing a disc:** the message for an unsupported disc says which one it found and which ones work ([#27](https://github.com/ogdanimal/SkiesOfArcadiaLegends-Recomp/issues/27)).
+- **RecompLauncher:** install the game, import your disc and play from [RecompLauncher](https://recomplauncher.com), with backups of your saves. Thanks to Xarishark ([#45](https://github.com/ogdanimal/SkiesOfArcadiaLegends-Recomp/pull/45)).
 
 ## Since 0.93
 
