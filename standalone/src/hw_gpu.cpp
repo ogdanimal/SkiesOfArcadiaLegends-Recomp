@@ -20,6 +20,8 @@
 
 namespace host
 {
+void VideoNoteDisplayList(u32 bytes);  // video.cpp
+
 namespace
 {
 // ---- gather pipe ---------------------------------------------------------------------------
@@ -458,6 +460,16 @@ bool ReadsRam(const u8* p)
          (p[0] == 0x61 && p[1] >= 0x60 && p[1] <= 0x67);
 }
 
+// Only command-task boundaries are observed. The task vector is transient.
+bool CompactTasks()
+{
+  static const bool enabled = [] {
+    const char* v = std::getenv("SKIES_COMPACT_TASKS");
+    return v && std::strcmp(v, "1") == 0;
+  }();
+  return enabled;
+}
+
 void ProcessCommands()
 {
   u32 pos = 0, sent = 0;
@@ -476,6 +488,8 @@ void ProcessCommands()
       InterpTopLevelTask(k < s_pending_tasks.size() ? s_pending_tasks[k].second : 0);
     }
     const Effect effect = Apply(data + pos, len, 0);
+    if (data[pos] == 0x40)
+      VideoNoteDisplayList(BE32(data + pos + 5));
     reads_ram |= ReadsRam(data + pos);
     if (effect == Effect::Sync)
     {
@@ -504,6 +518,9 @@ void ProcessCommands()
   }
   if (pos > sent)
     VideoCommands(data + sent, pos - sent, reads_ram);
+  // An incomplete first command consumed no bytes. Keep every offset intact.
+  if (pos == 0 && CompactTasks())
+    return;
   s_pending.erase(s_pending.begin(), s_pending.begin() + pos);
   // The chunk holding the new first byte stays, at offset 0
   size_t k = 0;
@@ -530,7 +547,10 @@ void RunGpu()
       Log("[gpu] FIFO read pointer %08x outside RAM\n", s_fifo.rp);
       break;
     }
-    s_pending_tasks.emplace_back(static_cast<u32>(s_pending.size()), task);
+    // Always mark the first burst after a reset or restoration, including
+    // when the restored FIFO already contains unassigned pending bytes.
+    if (!CompactTasks() || s_pending_tasks.empty() || s_pending_tasks.back().second != task)
+      s_pending_tasks.emplace_back(static_cast<u32>(s_pending.size()), task);
     s_pending.insert(s_pending.end(), src, src + 32);
     s_fifo.rp = s_fifo.rp == s_fifo.end ? s_fifo.base : s_fifo.rp + 32;
     s_fifo.distance -= 32;

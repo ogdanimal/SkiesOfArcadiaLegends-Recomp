@@ -5,6 +5,8 @@
 #include "host.h"
 #include "state.h"
 
+#include <algorithm>
+#include <cstdlib>
 #include <cstring>
 
 namespace host
@@ -18,6 +20,7 @@ u32 s_half_line = 0;
 u64 s_line_start = 0;
 u32 s_odd_first = 0, s_odd_last = 0, s_even_first = 0, s_even_last = 0;
 bool s_pal = false;
+u64 s_late_debt = 0;
 
 u16& Reg(u32 offset)
 {
@@ -101,7 +104,27 @@ void HalfLine(u64 late)
   UpdateInterrupts();
 
   const u64 period = TicksPerHalfLine();
-  Schedule(EV_VI, period > late ? period - late : 1, HalfLine);
+  u64 delay = period > late ? period - late : 1;
+  // Carry at most eight half-lines of lateness. Never skip a VI event.
+  static const bool carry = [] {
+    const char* value = std::getenv("SKIES_VI_CARRY");
+    return value && std::strcmp(value, "1") == 0;
+  }();
+  if (carry)
+  {
+    if (late >= period)
+    {
+      const u64 room = 8 * period > s_late_debt ? 8 * period - s_late_debt : 0;
+      s_late_debt += std::min(late - period + 1, room);
+    }
+    else if (s_late_debt && delay > period / 2)
+    {
+      const u64 take = std::min({s_late_debt, period / 4, delay - period / 2});
+      s_late_debt -= take;
+      delay -= take;
+    }
+  }
+  Schedule(EV_VI, delay, HalfLine);
 }
 }  // namespace
 
@@ -111,13 +134,17 @@ void ViDoState(StateIO& p)
   p.Do(s_half_line);
   p.Do(s_line_start);
   if (p.Reading())
+  {
+    s_late_debt = 0;
     UpdateParameters();
+  }
 }
 
 // A Dolphin state's VI: its register structs back into the 16-bit register file (VideoInterface.h's
 // offsets; a 32-bit register's high half first), the beam where it was
 void ViFromDolphin(const DolphinState& d)
 {
+  s_late_debt = 0;
   std::memset(s_regs, 0, sizeof(s_regs));
   const auto r16 = [&](u32 offset, const char* field) {
     Reg(offset) = static_cast<u16>(d.U(std::string("hw/vi/") + field));
@@ -180,6 +207,7 @@ u64 ViFrameCycles()
 
 void ViInit()
 {
+  s_late_debt = 0;
   std::memset(s_regs, 0, sizeof(s_regs));
   s_pal = !DiscRunsAsNtsc();
   // Preset(): what the IPL leaves

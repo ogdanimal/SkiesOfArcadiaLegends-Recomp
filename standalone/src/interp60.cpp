@@ -47,6 +47,7 @@
 // should equal the previous frame (development notes, "60 fps after v0.93").
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "host.h"
+#include "audio_pressure.h"
 
 #include <algorithm>
 #include <array>
@@ -405,6 +406,18 @@ u32 DrawTask(bool* deferred = nullptr)
 }
 // The game's thread
 std::vector<size_t> s_unkeyed;  // loads in s_current still waiting for the draw that uses them
+AudioPressure s_audio_pressure;
+unsigned s_fresh_needed = 0;
+bool AudioAdaptive()
+{
+  static const bool enabled = [] {
+    const char* option = std::getenv("SKIES_INTERP_AUDIO");
+    const char* adaptive = std::getenv("SKIES_INTERP_ADAPTIVE");
+    return option && std::string_view(option) == "1" && (!adaptive || adaptive[0] != '0');
+  }();
+  return enabled;
+}
+
 bool s_on_game = false;         // recording
 bool s_recording = false;       // this frame's stream is complete so far (not over the cap)
 // The video thread
@@ -3562,6 +3575,16 @@ void InterpCommand(const u8* p, u32 len)
   }
 }
 
+void InterpAudioPush(int queue_ms)
+{
+  if (!AudioAdaptive() || !s_on_game || !Throttled())
+    return;
+  using namespace std::chrono;
+  const auto now = Clock::now();
+  s_audio_pressure.Push(queue_ms, duration_cast<microseconds>(now - WallForGuest(Now())).count(),
+                        duration_cast<microseconds>(now.time_since_epoch()).count());
+}
+
 InterpHandoff InterpFrameEndGame()
 {
   InterpHandoff handoff;
@@ -3577,6 +3600,23 @@ InterpHandoff InterpFrameEndGame()
     return handoff;
   if (!s_current)
     s_current = TakeFrame();
+  // The render worker still owns presentation and frame rotation. Do not
+  // change the user's frame mode or drop a real frame to relieve pressure.
+  bool limited = false;
+  if (AudioAdaptive() && !handoff.display && Throttled() && VideoThreaded())
+  {
+    const auto now = std::chrono::duration_cast<std::chrono::microseconds>(
+        Clock::now().time_since_epoch()).count();
+    limited = s_audio_pressure.Frame(now, std::chrono::duration_cast<std::chrono::microseconds>(
+                                               ThrottleIdle()).count());
+  }
+  else
+  {
+    s_audio_pressure = {};
+    s_fresh_needed = 0;
+  }
+  if (limited)
+    s_fresh_needed = 2;
   // Number the loads and draws now that every key is known.
   {
     // (Draws were numbered too once; nothing reads that.) A hash map, kept between frames
@@ -3599,7 +3639,16 @@ InterpHandoff InterpFrameEndGame()
   s_dl_tasks.clear();
   s_task_blocks.clear();
   s_task_draws.clear();
-  handoff.complete = s_recording && s_current->has_start && !s_current->stream.empty();
+  handoff.complete = !limited && s_recording && s_current->has_start && !s_current->stream.empty();
+  if (s_fresh_needed)
+  {
+    // Never blend across a break. Rotate() keeps the first new complete frame.
+    if (handoff.complete)
+      --s_fresh_needed;
+    else
+      s_fresh_needed = 2;
+    handoff.real_only = s_fresh_needed != 0;
+  }
   s_current->serial = ++s_serial;
   handoff.frame = s_current;
   // The next frame starts with the registers as they are now (this XFB copy done)
@@ -3607,7 +3656,7 @@ InterpHandoff InterpFrameEndGame()
   DffSnapshot(s_current->start);
   s_current->has_start = true;
   // Recorded while replays run, and from two frames before they would come back (a replay needs two)
-  s_recording = s_record_wanted.load(std::memory_order_relaxed);
+  s_recording = !limited && s_record_wanted.load(std::memory_order_relaxed);
   return handoff;
 }
 
@@ -3722,7 +3771,7 @@ int InterpFrameEndVideo(const InterpHandoff& handoff, int real_slot, u64 id, boo
     s_display_replays = 0;
   }
   // While replays don't fit, the frame is presented as at 30 fps (-1)
-  const bool fits = ReplayFits(handoff.cycles) && !late;
+  const bool fits = ReplayFits(handoff.cycles) && !late && !handoff.real_only;
   if (!fits)
     ++s_skipped;
   if (s_display_mode && s_display_cost > 0.0 && s_budget.frame > 0.0 && Throttled())
@@ -3803,6 +3852,8 @@ int InterpReplayVideo()
 
 void InterpReset()
 {
+  s_audio_pressure = {};
+  s_fresh_needed = 0;
   if (s_current)
     s_current->Clear();
   s_unkeyed.clear();

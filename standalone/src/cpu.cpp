@@ -1,7 +1,9 @@
+#include "mapdecode.h"
 // The CPU side: the recompiled module, its CPUState hooks, the dispatch loop, exceptions and the
 // special-purpose registers the module leaves to its host.
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "dolphin_state.h"
+#include "dsp_wait.h"
 #include "host.h"
 #include "state.h"
 
@@ -12,6 +14,7 @@
 #include <cstddef>
 #include <cstdio>
 #include <cstdlib>
+#include "music_wait.h"
 #include <cstring>
 #include <string>
 #ifdef _WIN32
@@ -20,6 +23,59 @@
 #include <windows.h>
 #else
 #include <dlfcn.h>
+#endif
+
+#include <cstdio>
+#if defined(__linux__) && !defined(__ANDROID__)
+#include <link.h>
+#include <sys/mman.h>
+#include <unistd.h>
+
+namespace
+{
+// Optional file-cache hint for this module only. No page pinning or changes
+// to executable permissions. Keep the normal demand-paging fallback.
+void HintModuleCode(const void* entry)
+{
+  Dl_info info{};
+  if (!dladdr(entry, &info))
+    return;
+  const auto page = sysconf(_SC_PAGESIZE);
+  if (page <= 0 || page > 65536 || (page & (page - 1)))
+    return;
+  struct Plan { void* base; size_t page; size_t sent; unsigned failures; };
+  Plan plan{info.dli_fbase, static_cast<size_t>(page), 0, 0};
+  dl_iterate_phdr([](dl_phdr_info* image, size_t, void* user) {
+    auto& p = *static_cast<Plan*>(user);
+    if (reinterpret_cast<void*>(image->dlpi_addr) != p.base)
+      return 0;
+    constexpr size_t limit = 160u << 20;
+    for (unsigned i = 0; i < image->dlpi_phnum; ++i)
+    {
+      const auto& seg = image->dlpi_phdr[i];
+      if (seg.p_type != PT_LOAD || !(seg.p_flags & PF_X) || (seg.p_flags & PF_W) ||
+          !seg.p_filesz || seg.p_filesz > limit - p.sent)
+        continue;
+      const uintptr_t start = image->dlpi_addr + seg.p_vaddr;
+      uintptr_t at = start & ~(p.page - 1);
+      const uintptr_t end = start + seg.p_filesz;
+      // Small ranges avoid the kernel's per-request readahead limit.
+      while (at < end && p.sent < limit)
+      {
+        size_t size = end - at;
+        if (size > (1u << 20)) size = 1u << 20;
+        if (size > limit - p.sent) size = limit - p.sent;
+        if (madvise(reinterpret_cast<void*>(at), size, MADV_WILLNEED))
+          ++p.failures;
+        p.sent += size;
+        at += size;
+      }
+    }
+    return 1;
+  }, &plan);
+  std::fprintf(stderr,"[module-hint] requested=%zu failures=%u\n",plan.sent,plan.failures);
+}
+}  // namespace
 #endif
 
 namespace host
@@ -502,6 +558,11 @@ bool LoadModule(const char* path)
         STATICRECOMP_ABI_VERSION, GXRUNTIME_CPU_ABI_VERSION, sizeof(CPUState));
     return false;
   }
+#if defined(__linux__) && !defined(__ANDROID__)
+  const char* hint = std::getenv("SKIES_HINT_CODE");
+  if (hint && !std::strcmp(hint, "1"))
+    HintModuleCode(reinterpret_cast<const void*>(get));
+#endif
   s_module = desc;
   Log("[cpu] module %s for %s: %u code ranges, %u chunks, entry %08x\n", path, desc->game_id,
       desc->num_code_ranges, desc->num_chunk_ranges, desc->entry_point);
@@ -541,6 +602,35 @@ bool VerifyModule()
   return true;
 }
 
+// A legacy US ws_frame_end called the retrace wait instead of tail-calling it.
+// A Dolphin state inside that wait can still have the old wrapper on the stack.
+// Only relocate a live, matching frame when the new patch has the same epilogue.
+static u32 LegacyFrameEndSlot()
+{
+  if (std::strcmp(ModuleGameId(), "GEAE8P") != 0 || Read32(0x80001dd4) != 0x481da64d)
+    return 0;
+  // Restore f31, r30, LR and the 32-byte stack frame, then return.
+  constexpr u32 epilogue[] = {0xcbe10018, 0x83c10010, 0x80010024,
+                              0x38210020, 0x7c0803a6, 0x4e800020};
+  for (u32 i = 0; i < 6; ++i)
+    if (Read32(0x80001dd8 + 4 * i) != epilogue[i])
+      return 0;
+
+  u32 sp = g_cpu.gpr[1];
+  for (unsigned depth = 0; depth < 24; ++depth)
+  {
+    if ((sp & 7) || sp < 0x80003100 || sp > 0x80000000u + RAM_SIZE - 40)
+      break;
+    const u32 next = Read32(sp);
+    if (next <= sp)
+      break;
+    if (Read32(sp + 4) == 0x80001dd8 && next == sp + 32 && Read32(next + 4) == 0x801dcd6c)
+      return sp + 4;
+    sp = next;
+  }
+  return 0;
+}
+
 // After a state load (the Dolphin build's RestoreBootDolCode): a state carries the guest code of the
 // DOL it was made with, and an update patches the game's DOL anew (the module is built from the new
 // one), so an older state brings old code back. Where the DOL's text sections differ from RAM they are
@@ -567,6 +657,18 @@ void CpuRestoreBootDol()
     if (!fits(sec))
       continue;
     u8* dst = g_ram + (sec.address - 0x80000000u);
+    if (sec.address == 0x80001900 && sec.size >= 0x4f0)
+    {
+      // Compare all six instructions against the incoming text before replacing RAM.
+      const u8* code = dol.data() + sec.offset;
+      if (const u32 slot = LegacyFrameEndSlot();
+          slot && std::memcmp(dst + 0x4d8, code + 0x4d8, 24) != 0 &&
+          std::memcmp(dst + 0x4d8, code + 0x1bc, 24) == 0)
+      {
+        Write32(slot, 0x80001abc);
+        Log("[cpu] state load: relocated legacy frame-end return\n");
+      }
+    }
     if (std::memcmp(dst, dol.data() + sec.offset, sec.size) != 0)
     {
       std::memcpy(dst, dol.data() + sec.offset, sec.size);
@@ -865,6 +967,11 @@ void RunCpu()
   CPUState& c = g_cpu;
   if (s_module->on_state_loaded)
     s_module->on_state_loaded(&c);
+  u64 pollTick=0,pollRuns=0,pollEnd=0,pollStride=0,folded=0;
+  u32 pollKey=0;
+  const char* flag=std::getenv("SKIES_MAP_DECODE");
+  mapdecode::mode=flag && !std::strcmp(flag,"verify") ? 2 : flag && !std::strcmp(flag,"1");
+  const bool foldModel=std::getenv("SKIES_MODEL_FOLD") && !std::strcmp(std::getenv("SKIES_MODEL_FOLD"),"1");
   u64 dispatches = 0;
   while (!s_quit)
   {
@@ -894,6 +1001,13 @@ void RunCpu()
       continue;
     }
 
+    if (dspwait::deadline &&
+        dspwait::wait(c, pc, g_cycles, g_next_event, [](u32 a) { return Read32(a); }))
+    {
+      SkipTo(c, g_next_event);
+      continue;
+    }
+
     // The game's frame-end wait (SetFrameWait), while nothing it looks at can change before the next
     // event: time jumps there before the loop runs (a dispatch spins up to the module's step budget,
     // ~2048 loop turns, before it returns).
@@ -904,7 +1018,75 @@ void RunCpu()
       continue;
     }
 
-    if (!s_module->dispatch(&c, pc))
+    if ((pc == 0x80219394 || pc == 0x80219538 || pc == 0x80218d9c) &&
+        (!musicwait::voice || (g_overclock == 1.0f && !s_watch_address)) &&
+        musicwait::wait(c, pc, g_cycles, g_next_event, [](u32 a) { return Read32(a); }, dispatches))
+    {
+      SkipTo(c, musicwait::target(g_cycles, g_next_event));
+      continue;
+    }
+
+    // US test only. Fold whole repeat trips and stop strictly before the next event.
+    if (pc == 0x801dc498 && s_wait.after_loader == pc && c.lr == pc &&
+        g_overclock == 1.0f && !s_watch_address && (c.msr & PPC_MSR_EE) &&
+        g_next_event > g_cycles && g_next_event != ~0ull &&
+        Read32(s_wait.counter) == Read32(s_wait.last))
+    {
+      const u32 q = Read32(s_wait.queue);
+      if (q >= 0x80004000 && q <= 0x817fff00 && !(q & 3) &&
+          Read32(q+132) == 0 && Read32(q+76) != 0 &&
+          Read32(q+68) != 1 && Read32(q) == 3 && Read32(q+16) == 1 &&
+          (Read8(q+92) == 2 || Read8(q+92) == 4 || (Read8(q+92) == 7 && mapdecode::current && (mapdecode::current->offset!=0x08fb8000 || foldModel))) && Read32(s_wait.queue+4) == 1)
+      {
+        const auto key = q | (Read8(q+92) >> 1);
+        const auto step = g_cycles - pollTick;
+        const bool same = key == pollKey && pollEnd == g_next_event &&
+                          (Read8(q+92) == 7 ? (dispatches == pollRuns+6 && step == 115) : (dispatches == pollRuns+7 && step >= 90 && step <= 160));
+        if (same && pollStride == step)
+        {
+          const auto turns = (g_next_event-g_cycles-1)/step;
+          if (turns)
+          {
+            SkipTo(c, g_cycles+turns*step);
+            folded += turns;
+          }
+        }
+        pollStride = same ? step : 0;
+        pollTick = g_cycles;
+        pollEnd = g_next_event;
+        pollRuns = dispatches;
+        pollKey = key;
+      }
+    }
+    bool decoded=false;
+    if (pc>=0x801c6f34u && pc<=0x801c7450u && mapdecode::current && !s_watch_address) {
+      auto& a=*mapdecode::current;
+      ++a.attempts;
+      mapdecode::Step s;
+      if(s.run(c,g_ram)){
+        ++a.accepted;
+        a.bytes+=s.outCount-s.base;
+        a.bulk+=s.groups;
+        if(mapdecode::mode==2){
+          CPUState copy;
+          std::memcpy(&copy,&c,sizeof(copy));
+          s.regs(copy);
+          if(!s_module->dispatch(&c,pc))Fatal("decoder reference dispatch failed");
+          if (std::memcmp(&copy,&c,sizeof(copy)) || !s.matches()){
+            if(++a.errors<=4){
+              unsigned k=0;
+              while(k<sizeof(c)&&reinterpret_cast<u8*>(&copy)[k]==reinterpret_cast<u8*>(&c)[k])++k;
+              Log("[decode-diff] %s pc=%08x predicted=%08x/%u actual=%08x/%d byte=%u mem=%d groups=%u cr=%x/%x\n",a.name,pc,s.pc,s.cycles,c.pc,-c.downcount,k,s.matches(),s.groups,s.cr,c.cr>>28);
+            }
+          }else ++a.verified;
+        }else{
+          s.regs(c);
+          s.commit();
+        }
+        decoded=true;
+      }
+    }
+    if (!decoded && !s_module->dispatch(&c, pc))
       Fatal("no recompiled code at %08x\n", pc);
     ++dispatches;
     Watch(pc);
@@ -935,6 +1117,9 @@ void RunCpu()
     if (c.pc == s_idle_pc && s_idle_pc != 0 && g_next_event > g_cycles && g_next_event != ~0ull)
       SkipTo(c, g_next_event);
   }
+  for(const auto& a:mapdecode::assets)Log("[mapdecode] %s mode=%d refills=%u attempts=%u accepted=%u verified=%u errors=%u bytes=%u bulk=%u\n",a.name,mapdecode::mode,a.refills,a.attempts,a.accepted,a.verified,a.errors,a.bytes,a.bulk);
+  Log("[mapfold] %llu trips\n", static_cast<unsigned long long>(folded));
+  Log("[entrywait] %llu skips\n", static_cast<unsigned long long>(musicwait::entry_skips));
   Log("[cpu] stopped after %llu dispatches (%llu fallback instructions, %llu wait skips), %llu cycles (%.2f s guest)\n",
       static_cast<unsigned long long>(dispatches), static_cast<unsigned long long>(s_fallback_instructions),
       static_cast<unsigned long long>(s_wait_skips), static_cast<unsigned long long>(g_cycles),

@@ -1,3 +1,6 @@
+#ifdef SKIES_STANDALONE_AURORA
+extern "C" bool RestoreAudioActive();
+#endif
 // skies-standalone: the recompiled game on this host, no emulator core.
 //   skies-standalone --game DIR [--module FILE] [--headless] [--unthrottled] [--seconds N]
 //                    [--mmio-log] [--idle-pc ADDR] [--dsp-coef FILE] [--user USERDIR] [--dol FILE]
@@ -189,6 +192,16 @@ std::chrono::steady_clock::duration ThrottleIdle()
 bool Throttled()
 {
   return s_throttle;
+}
+
+// Account for up to one audio packet of time lost in a successful native restore.
+void ThrottleRestoreLead(std::chrono::steady_clock::time_point start)
+{
+  const auto spent = std::chrono::steady_clock::now() - start;
+  const auto packet = std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+      std::chrono::milliseconds(16));
+  if (spent > std::chrono::steady_clock::duration::zero())
+    s_wall_start -= std::min(spent, packet);
 }
 
 void ThrottleRestart()
@@ -413,7 +426,21 @@ void Throttle()
     return option && std::string_view(option) == "1" && (!reserve || std::string_view(reserve) != "1");
   }();
   const auto deadline = s_wall_start + GuestToWall(g_cycles);
-  const auto target = early ? deadline - s_return_pacing.Step(DiReturning()) : deadline;
+  auto target = early ? deadline - s_return_pacing.Step(DiReturning()) : deadline;
+#ifdef SKIES_STANDALONE_AURORA
+  // Only reduce voluntary sleep while preparing an interactive restore.
+  // Never delay a ready save or advance presentation deadlines.
+  static const int reserve = [] {
+    const char* raw = std::getenv("SKIES_RESTORE_RESERVE_MS");
+    if (!raw || !*raw)
+      return 0;
+    char* end = nullptr;
+    const long ms = std::strtol(raw, &end, 10);
+    return *end == 0 && ms > 0 && ms <= 20 ? static_cast<int>(ms) : 0;
+  }();
+  if (reserve && RestorePreparing() && RestoreAudioActive())
+    target = std::min(target, deadline - std::chrono::milliseconds(reserve));
+#endif
   if (target > now + std::chrono::milliseconds(1))
   {
     if (spin_ms != 0)

@@ -1,0 +1,870 @@
+diff --git a/GXRuntime/backends/aurora/aurora_audio.cpp b/GXRuntime/backends/aurora/aurora_audio.cpp
+index a9a6dbb..d284749 100644
+--- a/GXRuntime/backends/aurora/aurora_audio.cpp
++++ b/GXRuntime/backends/aurora/aurora_audio.cpp
+@@ -7,6 +7,11 @@ extern "C" {
+ void aurora_backend_audio_set_sample_rate(u32 sample_rate) { gx_aurora::g_audio_sample_rate = sample_rate; }
+ void aurora_backend_audio_push(const s16*, u32) {}
+ void aurora_backend_audio_reserve_next_push(void) {}
++int aurora_backend_audio_last_queue_ms(void) { return -1; }
++unsigned aurora_backend_audio_generation(void) { return 0; }
++void aurora_backend_audio_new_stream(void) {}
++bool aurora_backend_audio_prefix(const s16*) { return false; }
++void aurora_backend_audio_tail(const s16*) {}
+ }
+ #else
+ #include "aurora_backend_private.h"
+@@ -30,6 +35,18 @@ struct Demand {
+ };
+ Demand demand;
+ thread_local bool reserve_next_push = false;
++thread_local int last_queue_ms = -1;
++unsigned stream_generation = 0;
++double s_level = -1.0;
++double s_ratio = 1.0;
++
++bool recovery_enabled() {
++    static const bool enabled = [] {
++        const char* value = std::getenv("DOL_AUDIO_RECOVERY");
++        return value && value[0] == '1' && value[1] == 0;
++    }();
++    return enabled;
++}
+ 
+ void SDLCALL observe_demand(void*, SDL_AudioStream*, int additional, int total) {
+     demand.calls.fetch_add(1, std::memory_order_relaxed);
+@@ -72,6 +89,7 @@ void aurora_backend_audio_set_sample_rate(u32 sample_rate) {
+         sample_rate = 32000;
+     if (gx_aurora::g_audio_sample_rate == sample_rate)
+         return;
++    aurora_backend_audio_new_stream();
+     gx_aurora::g_audio_sample_rate = sample_rate;
+     if (gx_aurora::g_audio_stream == nullptr)
+         return;
+@@ -92,7 +110,32 @@ void aurora_backend_audio_reserve_next_push(void) {
+     reserve_next_push = true;
+ }
+ 
+-void aurora_backend_audio_push(const s16* samples, u32 frames) {
++int aurora_backend_audio_last_queue_ms(void) { return last_queue_ms; }
++
++unsigned aurora_backend_audio_generation(void) { return stream_generation; }
++
++void aurora_backend_audio_new_stream(void) {
++    ++stream_generation;
++    last_queue_ms = -1;
++    reserve_next_push = false;
++    s_level = -1.0;
++    s_ratio = -1.0; // reapply on a reused device after a rate change
++}
++
++bool aurora_backend_audio_prefix(const s16* samples) {
++    auto* stream = gx_aurora::g_audio_stream;
++    if (!stream || !samples || !gx_aurora::g_audio_playing ||
++        gx_aurora::g_audio_sample_rate != 32000 || recovery_enabled())
++        return false;
++    const int queued = SDL_GetAudioStreamQueued(stream);
++    constexpr int low_bytes = 32000 * 2 * sizeof(s16) * 20 / 1000;
++    if (queued < 0 || queued > low_bytes || SDL_AudioStreamDevicePaused(stream))
++        return false;
++    return SDL_PutAudioStreamData(stream, samples, 256 * 2 * sizeof(s16));
++}
++
++static void push_packet(const s16* samples, u32 frames, int accepted_bytes) {
++    last_queue_ms = -1;
+     const bool reserve = reserve_next_push;
+     reserve_next_push = false;
+     if (gx_aurora::g_audio_stream == nullptr || samples == nullptr || frames == 0)
+@@ -123,18 +166,21 @@ void aurora_backend_audio_push(const s16* samples, u32 frames) {
+         queued = SDL_GetAudioStreamQueued(gx_aurora::g_audio_stream);
+     }
+ 
++    // Retain one controller update per logical packet. SDL has already
++    // accepted the prefix, which may have partly drained in the meantime.
++    if (accepted_bytes && queued >= 0)
++        queued = std::max(0, queued - accepted_bytes);
++
+     // The sound's latency held near g_audio_target_ms. The game makes its sound in step with its own clock
+     // and the device plays it on the device's, so whatever the queue holds stays there: after a hitch
+     // (a stall and the catch-up) it kept 80-250 ms and every sound came that late against the picture
+     // (an S-move's hits on Windows: ~90 ms). The playback rate follows the queue's smoothed level, up to
+     // 0.5% fast or slow (not heard), and over by 30 ms (a stall's catch-up, a state load) a pushed block is dropped.
+     if (gx_aurora::g_audio_playing && queued >= 0) {
+-        static double s_level = -1.0;
+-        static double s_ratio = 1.0;
+         static unsigned long long s_dropped = 0;
+         const double target = bytes_per_second * gx_aurora::g_audio_target_ms / 1000.0;
+         s_level = s_level < 0 ? queued : s_level + (queued - s_level) * 0.05;
+-        if (s_level > target + bytes_per_second * 0.03) {
++        if (!accepted_bytes && s_level > target + bytes_per_second * 0.03) {
+             s_dropped++;
+             s_level -= bytes;
+             if (gx_aurora::g_audio_queue_log)
+@@ -153,6 +199,9 @@ void aurora_backend_audio_push(const s16* samples, u32 frames) {
+                          s_dropped);
+     }
+ 
++    if (gx_aurora::g_audio_playing && queued >= 0)
++        last_queue_ms = static_cast<int>(1000LL * queued / bytes_per_second);
++
+     const bool low_queue =
+         queued >= 0 && queued < bytes_per_second / 100;
+     if (gx_aurora::g_audio_queue_log &&
+@@ -163,14 +212,11 @@ void aurora_backend_audio_push(const s16* samples, u32 frames) {
+         std::fprintf(stderr,
+                      "[audio-queue] push=%llu queued_before=%d queued_after=%d "
+                      "playing=%u throttles=%llu\n",
+-                     gx_aurora::g_audio_push_count, queued, queued + bytes,
++                     gx_aurora::g_audio_push_count, queued, queued + bytes + accepted_bytes,
+                      gx_aurora::g_audio_playing ? 1u : 0u, gx_aurora::g_audio_throttle_count);
+     }
+     // Only stretch a low queue. Leave the guest clock, DSP output and WAV capture alone.
+-    static const bool recovery = [] {
+-        const char* value = std::getenv("DOL_AUDIO_RECOVERY");
+-        return value && value[0] == '1' && value[1] == 0;
+-    }();
++    const bool recovery = recovery_enabled();
+     int submitted = bytes;
+     gx_aurora::RecoveryBlock expanded;
+     if (recovery && gx_aurora::g_audio_playing && gx_aurora::g_audio_sample_rate == 32000 &&
+@@ -187,7 +233,9 @@ void aurora_backend_audio_push(const s16* samples, u32 frames) {
+                              gx_aurora::g_audio_push_count, queued, extra);
+         }
+     }
+-    if (!SDL_PutAudioStreamData(gx_aurora::g_audio_stream, samples, submitted))
++    // An error on the second write must never replay an accepted prefix.
++    if (!SDL_PutAudioStreamData(gx_aurora::g_audio_stream, samples, submitted) &&
++        !(accepted_bytes && SDL_PutAudioStreamData(gx_aurora::g_audio_stream, samples, submitted)))
+         std::fprintf(stderr, "[audio] failed to queue samples: %s\n", SDL_GetError());
+     else if (!gx_aurora::g_audio_playing && queued + bytes >= prebuffer_bytes) {
+         if (SDL_ResumeAudioStreamDevice(gx_aurora::g_audio_stream))
+@@ -197,5 +245,22 @@ void aurora_backend_audio_push(const s16* samples, u32 frames) {
+     }
+ }
+ 
++void aurora_backend_audio_push(const s16* samples, u32 frames) {
++    push_packet(samples, frames, 0);
++}
++
++void aurora_backend_audio_tail(const s16* samples) {
++    push_packet(samples, 256, 256 * 2 * sizeof(s16));
++}
+ } // extern "C"
+ #endif // AURORA_NO_SDL
++
++extern "C" bool RestoreAudioActive()
++{
++#ifdef AURORA_NO_SDL
++    return false;
++#else
++    return gx_aurora::g_audio_stream && gx_aurora::g_audio_playing &&
++           !SDL_AudioStreamDevicePaused(gx_aurora::g_audio_stream);
++#endif
++}
+diff --git a/GXRuntime/backends/aurora/aurora_backend.cpp b/GXRuntime/backends/aurora/aurora_backend.cpp
+index 0ae10f8..d65510f 100644
+--- a/GXRuntime/backends/aurora/aurora_backend.cpp
++++ b/GXRuntime/backends/aurora/aurora_backend.cpp
+@@ -431,6 +431,7 @@ bool dol_aurora_initialize(int argc, char** argv,
+                                 40,
+ #endif
+                                 gx_aurora::g_audio_prebuffer_ms, gx_aurora::g_audio_max_queue_ms);
++    aurora_backend_audio_new_stream();
+     gx_aurora::g_audio_push_count = 0;
+     gx_aurora::g_audio_throttle_count = 0;
+     gx_aurora::g_audio_low_log_push = 0;
+@@ -490,6 +491,7 @@ void dol_aurora_shutdown(void) {
+ #endif
+ #ifndef AURORA_NO_SDL
+     if (gx_aurora::g_audio_stream != nullptr) {
++        aurora_backend_audio_new_stream();
+         SDL_DestroyAudioStream(gx_aurora::g_audio_stream);
+         gx_aurora::g_audio_stream = nullptr;
+         gx_aurora::g_audio_playing = false;
+diff --git a/GXRuntime/backends/aurora/aurora_graphics.cpp b/GXRuntime/backends/aurora/aurora_graphics.cpp
+index 5775332..4953d58 100644
+--- a/GXRuntime/backends/aurora/aurora_graphics.cpp
++++ b/GXRuntime/backends/aurora/aurora_graphics.cpp
+@@ -11,6 +11,7 @@
+ #include <gfx/common.hpp>
+ #include <gfx/overlay.hpp>
+ #include <gfx/render_worker.hpp>
++#include <gfx/restore_pacing.hpp>
+ #include <gfx/tex_copy_conv.hpp>
+ #include <gfx/texture.hpp>
+ #include <webgpu/gpu.hpp>
+@@ -1196,7 +1197,13 @@ uint32_t aurora_backend_copies_snapshot(const void* ram_base, uint32_t ram_size,
+     return count;
+ }
+ 
+-int aurora_backend_copies_restore(const void* ram_base, uint32_t ram_size, const void* data, uint32_t size) {
++static void swap_disposable(uint8_t* p, size_t n)
++{
++    // Exact RGBA <-> BGRA. Avoid alignment and aliasing assumptions.
++    for (size_t k = 0; k < n; k += 4)
++        std::swap(p[k], p[k + 2]);
++}
++static int RestoreCopies(const void* ram_base, uint32_t ram_size, const void* data, uint32_t size, uint8_t* disposable) {
+     using namespace aurora;
+     const auto* bytes = static_cast<const uint8_t*>(data);
+     uint32_t magic = 0, count = 0;
+@@ -1210,7 +1217,10 @@ int aurora_backend_copies_restore(const void* ram_base, uint32_t ram_size, const
+         return 0;
+     if (gx_aurora::g_frame_open)
+         gx::fifo::drain();
+-    gfx::render_worker::synchronize();
++    {
++        const gfx::restore_pacing::RestoreBarrier barrier;
++        gfx::render_worker::synchronize();
++    }
+     gx::clear_copy_texture_cache();
+     // A slot's bind is kept while its texture object is unchanged: one from before the restore
+     // could still hold a copy that is gone
+@@ -1244,10 +1254,14 @@ int aurora_backend_copies_restore(const void* ram_base, uint32_t ram_size, const
+         std::vector<uint8_t> swapped;
+         if (handle->format != saved) {
+             if (h.bytes_per_texel == 4 && ((IsBgra(saved) && IsRgba(handle->format)) || (IsRgba(saved) && IsBgra(handle->format)))) {
+-                swapped.assign(texels, texels + h.data_size);
+-                for (size_t k = 0; k + 3 < swapped.size(); k += 4)
+-                    std::swap(swapped[k], swapped[k + 2]);
+-                texels = swapped.data();
++                if (disposable) {
++                    swap_disposable(disposable + (at - h.data_size), h.data_size);
++                } else {
++                    swapped.assign(texels, texels + h.data_size);
++                    for (size_t k = 0; k + 3 < swapped.size(); k += 4)
++                        std::swap(swapped[k], swapped[k + 2]);
++                    texels = swapped.data();
++                }
+             } else if (h.bytes_per_texel == 4 && IsRgba(saved) && handle->format == wgpu::TextureFormat::R8Unorm) {
+                 // A one-value copy saved as RGBA8, now made in R8 (tex_copy_conv::output_format): its red channel
+                 swapped.resize(h.data_size / 4);
+@@ -1295,6 +1309,14 @@ int aurora_backend_copies_restore(const void* ram_base, uint32_t ram_size, const
+     return restored;
+ }
+ 
++int aurora_backend_copies_restore(const void* ram_base, uint32_t ram_size, const void* data, uint32_t size) {
++    return RestoreCopies(ram_base, ram_size, data, size, nullptr);
++}
++
++int restore_disposable(const void* ram_base, uint32_t ram_size, void* data, uint32_t size) {
++    return RestoreCopies(ram_base, ram_size, data, size, static_cast<uint8_t*>(data));
++}
++
+ int aurora_backend_copy_restore_rgba(const void* ram_base, uint32_t ram_size, uint32_t offset, uint32_t copy_format,
+                                      uint32_t logical_width, uint32_t logical_height, uint32_t width, uint32_t height,
+                                      const uint8_t* rgba) {
+diff --git a/GXRuntime/graphics/aurora/lib/aurora.cpp b/GXRuntime/graphics/aurora/lib/aurora.cpp
+index 998d348..9128eff 100644
+--- a/GXRuntime/graphics/aurora/lib/aurora.cpp
++++ b/GXRuntime/graphics/aurora/lib/aurora.cpp
+@@ -9,6 +9,7 @@
+ #include "gfx/overlay.hpp"
+ #include "gfx/efb_readback.hpp"
+ #include "gfx/render_worker.hpp"
++#include "gfx/restore_pacing.hpp"
+ #include "gx/fifo.hpp"
+ #include "gx/gx.hpp"
+ #include "imgui.hpp"
+@@ -351,7 +352,7 @@ void end_frame() noexcept {
+       g_queue.Submit(1, &framePasses);
+       static constexpr wgpu::CommandEncoderDescriptor PresentEncoderDescriptor{.label = "Present encoder"};
+       encoder = webgpu::g_device.CreateCommandEncoder(&PresentEncoderDescriptor);
+-      std::this_thread::sleep_until(at);
++      gfx::restore_pacing::wait_until(at);
+     }
+     wgpu::Texture currentTexture;
+     wgpu::TextureView currentView;
+diff --git a/GXRuntime/graphics/aurora/lib/gfx/pipeline_cache.cpp b/GXRuntime/graphics/aurora/lib/gfx/pipeline_cache.cpp
+index 907aa55..4c69e94 100644
+--- a/GXRuntime/graphics/aurora/lib/gfx/pipeline_cache.cpp
++++ b/GXRuntime/graphics/aurora/lib/gfx/pipeline_cache.cpp
+@@ -484,7 +484,7 @@ static void notify_pipeline_ready(bool queued) {
+ static PipelineRef g_lastPipelineRef = std::numeric_limits<PipelineRef>::max();
+ 
+ // A draw with an already cached pipeline needs no owning callback.
+-struct DeferredGXDraw {};
++struct DeferredGXDraw { PipelineRef hash; };
+ 
+ template <typename PipelineConfig, typename Callback>
+ static PipelineRef find_pipeline_impl(ShaderType type, const PipelineConfig& config, Callback&& cb,
+@@ -505,7 +505,13 @@ static PipelineRef find_pipeline_impl(ShaderType type, const PipelineConfig& con
+     priority = PipelinePriority::Blocking;
+   }
+ 
+-  const PipelineRef hash = xxh3_hash(config, static_cast<HashType>(type));
++  const PipelineRef hash = [&] {
++    if constexpr (std::is_same_v<Callback, DeferredGXDraw>) {
++      return cb.hash;
++    } else {
++      return xxh3_hash(config, static_cast<HashType>(type));
++    }
++  }();
+   const bool blocking = priority == PipelinePriority::Blocking;
+   if (!blocking && hash == g_lastPipelineRef) {
+     return g_lastPipelineRef;
+@@ -1230,7 +1236,11 @@ PipelineRef find_pipeline(ShaderType type, const gxcore::PipelineConfig& config,
+ 
+ template <>
+ PipelineRef pipeline_ref(const gx::PipelineConfig& config) {
+-  return find_pipeline_impl(ShaderType::GX, config, DeferredGXDraw{});
++  return gx_pipeline_ref(config, xxh3_hash(config, static_cast<HashType>(ShaderType::GX)));
++}
++
++PipelineRef gx_pipeline_ref(const gx::PipelineConfig& config, PipelineRef hash) {
++  return find_pipeline_impl(ShaderType::GX, config, DeferredGXDraw{hash});
+ }
+ 
+ void initialize_pipeline_cache() {
+diff --git a/GXRuntime/graphics/aurora/lib/gfx/restore_pacing.hpp b/GXRuntime/graphics/aurora/lib/gfx/restore_pacing.hpp
+new file mode 100644
+index 0000000..8c296fe
+--- /dev/null
++++ b/GXRuntime/graphics/aurora/lib/gfx/restore_pacing.hpp
+@@ -0,0 +1,34 @@
++// SPDX-License-Identifier: GPL-3.0-or-later
++#pragma once
++#include <chrono>
++#include <condition_variable>
++#include <mutex>
++
++namespace aurora::gfx::restore_pacing {
++inline std::mutex mutex;
++inline std::condition_variable changed;
++inline unsigned barriers = 0;
++
++// The video thread has committed a new snapshot. Finish old presents in order,
++// without sleeping until deadlines from the previous emulated timeline.
++struct RestoreBarrier {
++  RestoreBarrier() {
++    {
++      std::lock_guard lock(mutex);
++      ++barriers;
++    }
++    changed.notify_all();
++  }
++  RestoreBarrier(const RestoreBarrier&) = delete;
++  RestoreBarrier& operator=(const RestoreBarrier&) = delete;
++  ~RestoreBarrier() {
++    std::lock_guard lock(mutex);
++    --barriers;
++  }
++};
++
++inline void wait_until(std::chrono::steady_clock::time_point deadline) {
++  std::unique_lock lock(mutex);
++  changed.wait_until(lock, deadline, [] { return barriers != 0; });
++}
++} // namespace aurora::gfx::restore_pacing
+diff --git a/GXRuntime/graphics/aurora/lib/gx/command_processor.cpp b/GXRuntime/graphics/aurora/lib/gx/command_processor.cpp
+index e3925ae..019edda 100644
+--- a/GXRuntime/graphics/aurora/lib/gx/command_processor.cpp
++++ b/GXRuntime/graphics/aurora/lib/gx/command_processor.cpp
+@@ -23,6 +23,8 @@
+ #include <array>
+ #include <cmath>
+ #include <cstdint>
++#include <cstddef>
++#include <type_traits>
+ #include <cstring>
+ #include <optional>
+ 
+@@ -38,7 +40,6 @@ std::string aurora_debug_vtx_info;
+ 
+ namespace aurora::gx::fifo {
+ static std::array<gfx::TextureHandle, 2> s_logicOpDsts;
+-void release_logic_op_targets() noexcept { s_logicOpDsts = {}; }
+ static Module Log("aurora::gx::fifo");
+ static u32 s_display_list_depth = 0;
+ static constexpr u32 MaxDisplayListDepth = 16;
+@@ -1922,22 +1923,66 @@ static void dereference_vertices(GXVtxFmt fmt, u16 vtxCount, const u8* in, u32 o
+   s_derefBuf.clear();
+   s_derefBuf.append_zeroes(static_cast<size_t>(vtxCount) * outVtxSize);
+   u8* out = s_derefBuf.data();
+-  // Compute the active layout once per draw. Array addresses and data remain live.
++  // Reuse only the decode layout. Guest array bases, lengths, contents,
++  // strides and byte order remain live for every vertex.
+   struct Attribute {
+     int i;
+     u32 type, compSize, pieces, pieceBytes;
+   };
+-  Attribute plan[GX_VA_TEX7 + 1];
+-  unsigned count = 0;
+-  for (int i = GX_VA_PNMTXIDX; i <= GX_VA_TEX7; ++i) {
+-    const auto type = g_gxState.vtxDescStream[i];
+-    if (type == GX_NONE) continue;
+-    const auto attr = static_cast<GXAttr>(i);
+-    const auto& attrFmt = vtxFmt.attrs[i];
+-    const u32 compSize = comp_type_size(attr, attrFmt.type);
+-    const u32 bytes = compSize * comp_cnt_count(attr, attrFmt.cnt);
+-    const u32 pieces = type != GX_DIRECT && i == GX_VA_NRM && attrFmt.cnt == GX_NRM_NBT3 ? 3u : 1u;
+-    plan[count++] = {i, static_cast<u32>(type), compSize, pieces, bytes / pieces};
++  struct Layout {
++    decltype(g_gxState.vtxDescStream) stream{};
++    VtxFmt format{};
++    Attribute attributes[GX_VA_TEX7 + 1]{};
++    unsigned count{};
++    bool valid{};
++  };
++  static Layout cache[MaxVtxFmt]{};
++  auto& layout = cache[fmt];
++  if (!layout.valid || layout.stream != g_gxState.vtxDescStream ||
++      std::memcmp(&layout.format, &vtxFmt, sizeof(VtxFmt)) != 0) {
++    layout.stream = g_gxState.vtxDescStream;
++    layout.format = vtxFmt;
++    layout.count = 0;
++    for (int i = GX_VA_PNMTXIDX; i <= GX_VA_TEX7; ++i) {
++      const auto type = layout.stream[i];
++      if (type == GX_NONE)
++        continue;
++      const auto attr = static_cast<GXAttr>(i);
++      const auto& attrFmt = vtxFmt.attrs[i];
++      const u32 compSize = comp_type_size(attr, attrFmt.type);
++      const u32 bytes = compSize * comp_cnt_count(attr, attrFmt.cnt);
++      // Direct attributes are consecutive bytes in both layouts.
++      if (type == GX_DIRECT && layout.count && layout.attributes[layout.count - 1].type == GX_DIRECT) {
++        layout.attributes[layout.count - 1].pieceBytes += bytes;
++        continue;
++      }
++      const u32 pieces = type != GX_DIRECT && i == GX_VA_NRM && attrFmt.cnt == GX_NRM_NBT3 ? 3u : 1u;
++      layout.attributes[layout.count++] = {i, static_cast<u32>(type), compSize, pieces, bytes / pieces};
++    }
++    layout.valid = true;
++  }
++  const auto* plan = layout.attributes;
++  const unsigned count = layout.count;
++  // Two directly supplied float3 attributes followed by a single
++  // big-endian 16-bit index into four-byte records. Leave all endian
++  // conversions, multi-index normals and other layouts to the general loop.
++  if (count == 2 && plan[0].type == GX_DIRECT && plan[0].pieceBytes == 24 &&
++      plan[1].type == GX_INDEX16 && plan[1].pieces == 1 && plan[1].pieceBytes == 4 &&
++      bigEndian && outVtxSize == 28) {
++    const auto& array = g_gxState.arrays[plan[1].i];
++    if (!array.le && array.data != nullptr) {
++      for (u32 v = 0; v < vtxCount; ++v) {
++        std::memcpy(out, in, 24);
++        const size_t offset = static_cast<size_t>(read_u16(in + 24, true)) * array.stride;
++        if (offset + 4 <= array.size)
++          std::memcpy(out + 24, static_cast<const u8*>(array.data) + offset, 4);
++        else
++          std::memset(out + 24, 0, 4);
++        in += 26;
++        out += 28;
++      }
++      return;
++    }
+   }
+   for (u16 v = 0; v < vtxCount; ++v) {
+     for (unsigned j = 0; j < count; ++j) {
+@@ -2769,27 +2814,108 @@ static void handle_draw_unmerged(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, g
+   push_gx_draw(prim, fmt, vtxCount, vertRange, idxRange, numIndices, ranges);
+ }
+ 
+-// ShaderInfo is a pure function of the ShaderConfig and was rebuilt for every draw.
+-struct ShaderConfigKey {
+-  ShaderConfig config;
+-  bool operator==(const ShaderConfigKey& rhs) const { return std::memcmp(&config, &rhs.config, sizeof(config)) == 0; }
+-  template <typename H>
+-  friend H AbslHashValue(H h, const ShaderConfigKey& key) {
+-    return H::combine_contiguous(std::move(h), reinterpret_cast<const char*>(&key.config), sizeof(key.config));
++// Use a compact bucket hash, never a shortened identity. Inactive TEV slots
++// dominate the key size. ShaderConfig::operator== compares every byte.
++struct ShaderBucket {
++  size_t operator()(const ShaderConfig& key) const noexcept {
++    const size_t active = std::min<size_t>(key.tevStageCount, key.tevStages.size());
++    const size_t length = offsetof(ShaderConfig, tevStages) + active * sizeof(TevStage);
++    constexpr size_t tail = offsetof(ShaderConfig, tevStageCount);
++    const auto seed = xxh3_hash_s(&key, length);
++    return xxh3_hash_s(reinterpret_cast<const unsigned char*>(&key) + tail, sizeof(key) - tail, seed);
+   }
+ };
+-static absl::flat_hash_map<ShaderConfigKey, ShaderInfo> s_shaderInfoCache;
+ 
+-static const ShaderInfo& cached_shader_info(const ShaderConfig& config) {
+-  const ShaderConfigKey key{config};
+-  auto it = s_shaderInfoCache.find(key);
+-  if (it == s_shaderInfoCache.end()) {
+-    if (s_shaderInfoCache.size() >= 4096) {
+-      s_shaderInfoCache.clear();
++// Within one exact shader entry only the bytes around shaderConfig can vary.
++// Keep hashes only. Every draw still goes through the normal pipeline manager.
++struct ShaderEntry {
++  ShaderInfo info;
++  static constexpr size_t Prefix = offsetof(PipelineConfig, shaderConfig);
++  static constexpr size_t Tail = Prefix + sizeof(ShaderConfig);
++  using State = std::array<unsigned char, sizeof(PipelineConfig) - sizeof(ShaderConfig)>;
++  struct Variant {
++    State state;
++    gfx::PipelineRef hash;
++  };
++  std::array<Variant, 2> variants{};
++  unsigned count = 0;
++
++  gfx::PipelineRef pipeline_hash(const PipelineConfig& config) {
++    static_assert(std::is_standard_layout_v<PipelineConfig> && std::is_standard_layout_v<ShaderConfig>);
++    static_assert(std::has_unique_object_representations_v<PipelineConfig>);
++    State state;
++    std::memcpy(state.data(), &config, Prefix);
++    std::memcpy(state.data() + Prefix, reinterpret_cast<const unsigned char*>(&config) + Tail,
++                sizeof(config) - Tail);
++    for (unsigned i = 0; i < count; ++i) {
++      if (variants[i].state == state) {
++        return variants[i].hash;
++      }
++    }
++    const auto hash = xxh3_hash(config, static_cast<HashType>(gfx::ShaderType::GX));
++    if (count != 0) {
++      variants[1] = variants[0];
+     }
+-    it = s_shaderInfoCache.emplace(key, build_shader_info(config)).first;
++    variants[0] = {state, hash};
++    count = count == 0 ? 1 : 2;
++    return hash;
+   }
+-  return it->second;
++};
++
++// The FIFO consumer owns this table and both aliases. No GPU handles are cached.
++// Keep the keys in the table and invalidate both aliases before any structural
++// change, even an insertion which appears unlikely to rehash.
++class ShaderLookup {
++  struct Slot {
++    const ShaderConfig* key = nullptr;
++    ShaderEntry* entry = nullptr;
++  };
++  absl::flat_hash_map<ShaderConfig, ShaderEntry, ShaderBucket> table;
++  std::array<Slot, 2> recent{};
++
++public:
++  void reset_recent() noexcept { recent = {}; }
++
++  ShaderEntry& lookup(const ShaderConfig& config, bool enabled) {
++    if (enabled) {
++      for (unsigned i = 0; i < recent.size(); ++i) {
++        if (recent[i].key && *recent[i].key == config) {
++          if (i == 1) {
++            std::swap(recent[0], recent[1]);
++          }
++          return *recent[0].entry;
++        }
++      }
++    }
++    auto it = table.find(config);
++    if (it == table.end()) {
++      reset_recent();
++      if (table.size() >= 4096) {
++        table.clear();
++      }
++      it = table.emplace(config, ShaderEntry{build_shader_info(config)}).first;
++    }
++    if (enabled) {
++      recent[1] = recent[0];
++      recent[0] = {&it->first, &it->second};
++    }
++    return it->second;
++  }
++};
++
++static ShaderLookup s_shaderLookup;
++
++void release_logic_op_targets() noexcept {
++  s_shaderLookup.reset_recent();
++  s_logicOpDsts = {};
++}
++
++static ShaderEntry& cached_shader_entry(const ShaderConfig& config) {
++  static const bool enabled = [] {
++    const auto* value = std::getenv("SKIES_SHADER_PAIR");
++    return value && std::strcmp(value, "1") == 0;
++  }();
++  return s_shaderLookup.lookup(config, enabled);
+ }
+ 
+ static void push_gx_draw(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, gfx::Range vertRange, gfx::Range idxRange,
+@@ -2909,7 +3035,9 @@ static void push_gx_draw(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, gfx::Rang
+     config.blendMode = GX_BM_NONE;
+   }
+   update_efb_binary(config, s_drawCoversEfb);
+-  const ShaderInfo& info = cached_shader_info(config.shaderConfig);
++  auto& entry = cached_shader_entry(config.shaderConfig);
++  const ShaderInfo& info = entry.info;
++  const auto pipelineHash = entry.pipeline_hash(config);
+   resolve_sampled_textures(info);
+   if (logicOpDst) {
+     GXTexObj_ obj{};
+@@ -2919,7 +3047,7 @@ static void push_gx_draw(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, gfx::Rang
+     g_gxState.textures[LogicOpDstTexMap] = gfx::TextureBind{obj, logicOpDst};
+   }
+   const auto bindGroups = build_bind_groups(info);
+-  const auto pipeline = gfx::pipeline_ref(config);
++  const auto pipeline = gfx::gx_pipeline_ref(config, pipelineHash);
+ 
+   uint32_t instanceCount = 1;
+   if (prim == GX_LINES) {
+diff --git a/GXRuntime/graphics/aurora/lib/gx/gx.cpp b/GXRuntime/graphics/aurora/lib/gx/gx.cpp
+index 3a9392d..4f62309 100644
+--- a/GXRuntime/graphics/aurora/lib/gx/gx.cpp
++++ b/GXRuntime/graphics/aurora/lib/gx/gx.cpp
+@@ -1,3 +1,6 @@
++#if defined(__SSE2__)
++#include <emmintrin.h>
++#endif
+ #include <algorithm>
+ #include <atomic>
+ #include <cstdio>
+@@ -955,19 +958,45 @@ static void upload_padded_base(const gfx::TextureRef& dst, const GXTexObj_& obj,
+   if (copyTexelsY < height) {
+     keep_out(ys, copyHeight, copyTexelsY);
+   }
++  u32 sideMin = width;
++  for (u32 x = copyWidth; x < w; ++x) {
++    sideMin = std::min(sideMin, std::min(xsBeside[x].i0, xsBeside[x].i1));
++  }
++  // Bilinear filtering is separable. Keep the first axis in 16 bits
++  // (255 * 256 fits), then do the second axis with the original full precision.
++  // Reuse the vertical result for every horizontal sample in the output row.
++  std::vector<u16> vertical(static_cast<size_t>(width) * 4);
+   for (u32 y = 0; y < h; ++y) {
++    const u32 start = y < copyHeight ? copyWidth : 0;
++    if (start >= w) continue;
+     const u8* r0 = src + static_cast<size_t>(ys[y].i0) * width * 4;
+     const u8* r1 = src + static_cast<size_t>(ys[y].i1) * width * 4;
+     const u32 fy = ys[y].f;
+-    const auto& xs_row = y < copyHeight ? xsBeside : xs;
+-    auto* out = reinterpret_cast<u8*>(scaled.data() + static_cast<size_t>(y) * w);
+-    for (u32 x = y < copyHeight ? copyWidth : 0; x < w; ++x) {
+-      const u32 a = xs_row[x].i0 * 4, b = xs_row[x].i1 * 4, fx = xs_row[x].f;
+-      for (u32 c = 0; c < 4; ++c) {
+-        const u32 top = r0[a + c] * (256 - fx) + r0[b + c] * fx;
+-        const u32 bottom = r1[a + c] * (256 - fx) + r1[b + c] * fx;
+-        out[x * 4 + c] = static_cast<u8>((top * (256 - fy) + bottom * fy + 32768) >> 16);
+-      }
++    const auto& xmap = y < copyHeight ? xsBeside : xs;
++    const u32 first = y < copyHeight ? sideMin : 0;
++    for (u32 i = first * 4; i < width * 4; ++i)
++      vertical[i] = static_cast<u16>(r0[i] * (256 - fy) + r1[i] * fy);
++    auto* out = scaled.data() + static_cast<size_t>(y) * w;
++    for (u32 x = start; x < w; ++x) {
++      const auto& t = xmap[x];
++      const u16* a = vertical.data() + t.i0 * 4;
++      const u16* b = vertical.data() + t.i1 * 4;
++#if defined(__SSE2__)
++      const auto pair = _mm_unpacklo_epi16(_mm_loadl_epi64(reinterpret_cast<const __m128i*>(a)),
++                                           _mm_loadl_epi64(reinterpret_cast<const __m128i*>(b)));
++      // Center the unsigned samples for signed multiply-add. Add back
++      // 32768 * 256 along with the original final rounding constant.
++      const auto centered = _mm_xor_si128(pair, _mm_set1_epi16(-32768));
++      const auto coeff = _mm_set1_epi32(static_cast<int>((t.f << 16) | (256 - t.f)));
++      const auto sum = _mm_madd_epi16(centered, coeff);
++      const auto result = _mm_srli_epi32(_mm_add_epi32(sum, _mm_set1_epi32(0x808000)), 16);
++      const auto packed = _mm_packs_epi32(result, result);
++      out[x] = static_cast<u32>(_mm_cvtsi128_si32(_mm_packus_epi16(packed, packed)));
++#else
++      auto* dstPixel = reinterpret_cast<u8*>(&out[x]);
++      for (u32 c = 0; c < 4; ++c)
++        dstPixel[c] = static_cast<u8>((a[c] * (256 - t.f) + b[c] * t.f + 32768) >> 16);
++#endif
+     }
+   }
+   if (bgra) {
+@@ -1503,24 +1532,22 @@ void populate_pipeline_config(PipelineConfig& config, GXPrimitive primitive, GXV
+   }
+   const auto cullMode = config.shaderConfig.lineMode == 0 ? g_gxState.cullMode : GX_CULL_NONE;
+   const auto [polygonOffset, polygonOffsetScale] = polygon_offset_for_cull_mode(cullMode);
+-  config = {
+-      .msaaSamples = gfx::get_sample_count(),
+-      .shaderConfig = config.shaderConfig,
+-      .depthFunc = g_gxState.depthFunc,
+-      .cullMode = cullMode,
+-      .blendMode = g_gxState.blendMode,
+-      .blendFacSrc = g_gxState.blendFacSrc,
+-      .blendFacDst = g_gxState.blendFacDst,
+-      .blendOp = g_gxState.blendOp,
+-      .dstAlpha = g_gxState.dstAlpha,
+-      .polygonOffsetBits = std::bit_cast<uint32_t>(polygonOffset),
+-      .polygonOffsetScaleBits = std::bit_cast<uint32_t>(polygonOffsetScale),
+-      .polygonOffsetClampBits = std::bit_cast<uint32_t>(g_gxState.clamp),
+-      .depthCompare = g_gxState.depthCompare,
+-      .depthUpdate = g_gxState.depthUpdate,
+-      .alphaUpdate = g_gxState.alphaUpdate,
+-      .colorUpdate = g_gxState.colorUpdate,
+-  };
++  // The caller value-initializes the descriptor. Keep the shader built above in place.
++  config.msaaSamples = gfx::get_sample_count();
++  config.depthFunc = g_gxState.depthFunc;
++  config.cullMode = cullMode;
++  config.blendMode = g_gxState.blendMode;
++  config.blendFacSrc = g_gxState.blendFacSrc;
++  config.blendFacDst = g_gxState.blendFacDst;
++  config.blendOp = g_gxState.blendOp;
++  config.dstAlpha = g_gxState.dstAlpha;
++  config.polygonOffsetBits = std::bit_cast<uint32_t>(polygonOffset);
++  config.polygonOffsetScaleBits = std::bit_cast<uint32_t>(polygonOffsetScale);
++  config.polygonOffsetClampBits = std::bit_cast<uint32_t>(g_gxState.clamp);
++  config.depthCompare = g_gxState.depthCompare;
++  config.depthUpdate = g_gxState.depthUpdate;
++  config.alphaUpdate = g_gxState.alphaUpdate;
++  config.colorUpdate = g_gxState.colorUpdate;
+ }
+ 
+ GXBindGroups build_bind_groups(const ShaderInfo& info) noexcept {
+diff --git a/GXRuntime/graphics/aurora/lib/gx/pipeline.hpp b/GXRuntime/graphics/aurora/lib/gx/pipeline.hpp
+index 670e98b..8bb7967 100644
+--- a/GXRuntime/graphics/aurora/lib/gx/pipeline.hpp
++++ b/GXRuntime/graphics/aurora/lib/gx/pipeline.hpp
+@@ -56,3 +56,8 @@ void render(const DrawData& data, const wgpu::RenderPassEncoder& pass);
+ 
+ void queue_surface(const u8* dlStart, uint32_t dlSize, bool bigEndian) noexcept;
+ } // namespace aurora::gx
++
++namespace aurora::gfx {
++// hash is the canonical GX hash of this exact descriptor.
++PipelineRef gx_pipeline_ref(const gx::PipelineConfig& config, PipelineRef hash);
++} // namespace aurora::gfx
+diff --git a/GXRuntime/graphics/aurora/lib/gx/shader_info.cpp b/GXRuntime/graphics/aurora/lib/gx/shader_info.cpp
+index 654007e..574fbee 100644
+--- a/GXRuntime/graphics/aurora/lib/gx/shader_info.cpp
++++ b/GXRuntime/graphics/aurora/lib/gx/shader_info.cpp
+@@ -1,6 +1,7 @@
+ #include "shader_info.hpp"
+ 
+ #include <cmath>
++#include <cstring>
+ 
+ #include <tracy/Tracy.hpp>
+ 
+@@ -398,16 +399,24 @@ gfx::Range build_uniform(const ShaderInfo& info, u32 vtxStart, const BindGroupRa
+   buf.clear();
+   buf.reserve_extra(info.uniformSize);
+ 
+-  buf.append(vtxStart);
+-  buf.append(g_gxState.currentPnMtx);
+-  buf.append<f32>(g_gxState.renderViewport.width);
+-  buf.append<f32>(g_gxState.renderViewport.height);
+-  buf.append<f32>(g_gxState.logicalViewport.width);
+-  buf.append<f32>(g_gxState.logicalViewport.height);
+-  buf.append_zeroes(8); // pad
+-  for (const auto& vaRange : ranges.vaRanges) {
+-    buf.append<u32>(vaRange.offset);
+-  }
++  // Assemble the fixed WGSL header in one append. The shader reads the twelve
++  // array offsets, not the sizes interleaved with them in BindGroupRanges.
++  struct Header {
++    u32 firstVertex, matrix;
++    f32 width, height, logicalWidth, logicalHeight;
++    u32 pad[2];
++    u32 offsets[12];
++  };
++  static_assert(sizeof(Header) == 80);
++  static_assert(std::tuple_size_v<decltype(ranges.vaRanges)> == 12);
++  Header header{vtxStart, g_gxState.currentPnMtx,
++                static_cast<f32>(g_gxState.renderViewport.width), static_cast<f32>(g_gxState.renderViewport.height),
++                static_cast<f32>(g_gxState.logicalViewport.width), static_cast<f32>(g_gxState.logicalViewport.height),
++                {}, {}};
++  for (size_t i = 0; i < ranges.vaRanges.size(); ++i) {
++    header.offsets[i] = ranges.vaRanges[i].offset;
++  }
++  buf.append(header);
+   if (info.lineMode != 0) {
+     if (info.lineMode == 3) { // GX_POINTS
+       buf.append<f32>(static_cast<f32>(g_gxState.pointSize) / 6.f);
+@@ -421,18 +430,27 @@ gfx::Range build_uniform(const ShaderInfo& info, u32 vtxStart, const BindGroupRa
+       buf.append<u32>(line_texcoord_mask());
+     }
+   }
+-  buf.append(g_gxState.proj);
+-
+-  for (int i = 0; i < MaxPnMtx; i++) {
+-    buf.append(g_gxState.pnMtx[i].pos);
+-  }
+-
+-  for (int i = 0; i < MaxTexMtx; i++) {
+-    buf.append(g_gxState.texMtxs[i]);
+-  }
+-
+-  for (int i = 0; i < MaxPnMtx; i++) {
+-    buf.append(g_gxState.pnMtx[i].nrm);
++  // Reserve once for the complete matrix block. Source pairs are interleaved,
++  // the uniform stores positions, texture matrices, then normals. Keep no
++  // pointer across an append and always read the current live or replay state.
++  {
++    constexpr size_t matrixBytes = sizeof(Mat3x4<float>);
++    constexpr size_t bankBytes = matrixBytes * MaxPnMtx;
++    constexpr size_t texBytes = matrixBytes * MaxTexMtx;
++    static_assert(sizeof(g_gxState.texMtxs) == texBytes);
++    const size_t offset = buf.size();
++    buf.append_zeroes(sizeof(g_gxState.proj) + 2 * bankBytes + texBytes);
++    auto* const projection = buf.data() + offset;
++    auto* const positions = projection + sizeof(g_gxState.proj);
++    auto* const textures = positions + bankBytes;
++    auto* const normals = textures + texBytes;
++    std::memcpy(projection, &g_gxState.proj, sizeof(g_gxState.proj));
++    std::memcpy(textures, g_gxState.texMtxs.data(), texBytes);
++    for (size_t i = 0; i < MaxPnMtx; ++i) {
++      const auto& pair = g_gxState.pnMtx[i];
++      std::memcpy(positions + i * matrixBytes, &pair.pos, matrixBytes);
++      std::memcpy(normals + i * matrixBytes, &pair.nrm, matrixBytes);
++    }
+   }
+ 
+   for (int i = 0; i < info.loadsTevReg.size(); ++i) {
+@@ -445,9 +463,11 @@ gfx::Range build_uniform(const ShaderInfo& info, u32 vtxStart, const BindGroupRa
+     static_assert(sizeof(g_gxState.lights) == 80 * GX::MaxLights);
+     buf.append(g_gxState.lights);
+     // Light state for all channels
+-    for (int i = 0; i < 4; ++i) {
+-      buf.append<u32>(g_gxState.colorChannelState[i].lightMask.to_ulong());
++    u32 masks[4];
++    for (size_t i = 0; i < 4; ++i) {
++      masks[i] = static_cast<u32>(g_gxState.colorChannelState[i].lightMask.to_ulong());
+     }
++    buf.append(masks);
+   }
+   for (int i = 0; i < info.sampledColorChannels.size(); ++i) {
+     if (!info.sampledColorChannels.test(i)) {
+@@ -476,19 +496,20 @@ gfx::Range build_uniform(const ShaderInfo& info, u32 vtxStart, const BindGroupRa
+     }
+   }
+   if (info.usesPTTexMtx.any()) {
+-    for (int i = 0; i < info.usesPTTexMtx.size(); ++i) {
+-      buf.append(g_gxState.ptTexMtxs[i]);
+-    }
++    static_assert(sizeof(g_gxState.ptTexMtxs) == MaxPTTexMtx * sizeof(Mat3x4<float>));
++    buf.append(g_gxState.ptTexMtxs);
+   }
+   if (info.usesFog) {
+     const auto& state = g_gxState.fog;
+     Fog fog{.color = state.color, .a = state.a, .b = state.b, .c = state.c};
+     buf.append(fog);
+   }
+-  for (const auto& scale : g_gxState.texCoordScales) {
+-    buf.append(
+-        Vec4{static_cast<f32>(scale.scaleS) + 1.0f, static_cast<f32>(scale.scaleT) + 1.0f, 0.0f, 0.0f});
++  Vec4<float> scales[MaxTexCoord];
++  for (size_t i = 0; i < MaxTexCoord; ++i) {
++    const auto& scale = g_gxState.texCoordScales[i];
++    scales[i] = Vec4{static_cast<f32>(scale.scaleS) + 1.0f, static_cast<f32>(scale.scaleT) + 1.0f, 0.0f, 0.0f};
+   }
++  buf.append(scales);
+   if (info.usedIndTexMtxs.any()) {
+     for (int i = 0; i < MaxIndTexMtxs; ++i) {
+       const auto& mtx = g_gxState.indTexMtxs[i];
+diff --git a/GXRuntime/include/gxruntime/aurora_backend.h b/GXRuntime/include/gxruntime/aurora_backend.h
+index fc8348a..54485be 100644
+--- a/GXRuntime/include/gxruntime/aurora_backend.h
++++ b/GXRuntime/include/gxruntime/aurora_backend.h
+@@ -40,6 +40,14 @@ bool dol_aurora_initialize(int argc, char** argv,
+ void dol_aurora_shutdown(void);
+ /* Ask the next low-queue recovery on this thread to leave room for a known stall. */
+ void aurora_backend_audio_reserve_next_push(void);
++/* Pre-submit depth from this thread's last push. Negative when playback is inactive. */
++int aurora_backend_audio_last_queue_ms(void);
++/* Single audio producer. A successful prefix consumes exactly 256 stereo
++ * frames. Submit only the remainder to finish. A reset invalidates the packet. */
++unsigned aurora_backend_audio_generation(void);
++void aurora_backend_audio_new_stream(void);
++bool aurora_backend_audio_prefix(const s16* samples);
++void aurora_backend_audio_tail(const s16* samples);
+ /* Builds without SDL: replace the native window (NULL = none; presentation stops until the next
+  * one). Call between frames on the thread that presents. */
+ void dol_aurora_set_native_window(void* window, unsigned width, unsigned height);

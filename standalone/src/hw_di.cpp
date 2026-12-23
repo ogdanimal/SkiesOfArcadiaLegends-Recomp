@@ -1,3 +1,4 @@
+#include "mapdecode.h"
 // Disc interface: the DI registers and the drive commands a GameCube game sends
 // (DVDInterface.cpp: RegisterMMIO, ExecuteCommand, UpdateInterrupts). Reads complete when Dolphin's
 // drive model says (DVDMath.cpp, ScheduleReads: seeks, rotation, the CAV read speed and the 1 MiB read-ahead
@@ -5,6 +6,7 @@
 // last model load. Audio streaming (DTK) is off, as the disc header asks.
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "dolphin_state.h"
+#include "dsp_wait.h"
 #include "host.h"
 #include "state.h"
 
@@ -15,6 +17,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include "music_wait.h"
 #include <string_view>
 
 namespace host
@@ -128,13 +131,22 @@ BattleDrive s_phase = BattleDrive::Normal;
 bool s_on_world_map = false;
 bool s_prefetch_pending = false;
 u64 s_return_start = 0;
+// Native state recovery is music-only. Do not alter drive speed, serialized state,
+// pending DI completion or the live battle/return state machine.
+bool s_music_restored_battle = false;
+u64 s_music_restored_return = 0;
 
 void ResetDriveTiming()
 {
+  mapdecode::reset();
+  dspwait::reset();
   ResetReadBuffer();
   s_phase = BattleDrive::Normal;
   s_on_world_map = false;
   s_prefetch_pending = false;
+  musicwait::reset();
+  s_music_restored_battle = false;
+  s_music_restored_return = 0;
   s_return_start = 0;
 }
 
@@ -145,10 +157,27 @@ void ObserveBattle()
   const u32 mode = Read32(0x803475cc);
   const bool map99 = Read32(0x80311ac4) == 99;
   const bool field = map99 && mode == 6;
+  // A native battle restore has no prior field observation. Re-enter only the
+  // existing allowlisted return phase on the first confirmed map transition.
+  static const bool resume_return = [] {
+    const char* value = std::getenv("SKIES_RESTORE_RETURN");
+    return value && std::string_view(value) == "1";
+  }();
+  const bool restored_return = resume_return && field && s_music_restored_battle;
+  // Arm a fresh window only after observing the transition out of a restored
+  // map-99 battle. Leave it on the next field exit, even if no bank was read.
+  if (!field)
+    s_music_restored_return = 0;
+  if (s_music_restored_battle && !(map99 && mode == 7))
+  {
+    s_music_restored_battle = false;
+    if (field)
+      s_music_restored_return = Now();
+  }
   BattleDrive next = BattleDrive::Normal;
   if (map99 && mode == 7 && (s_on_world_map || s_phase == BattleDrive::Battle))
     next = BattleDrive::Battle;
-  else if (field && s_phase == BattleDrive::Battle)
+  else if (field && (s_phase == BattleDrive::Battle || restored_return))
   {
     s_return_start = Now();
     next = BattleDrive::Returning;
@@ -159,12 +188,39 @@ void ObserveBattle()
   if (s_phase == next)
     return;
   ResetReadBuffer();
+  mapdecode::reset();
   s_phase = next;
   const char* prefetch = std::getenv("SKIES_RETURN_PREFETCH");
   s_prefetch_pending = next == BattleDrive::Battle && prefetch && std::string_view(prefetch) == "1";
   if (std::getenv("SKIES_DI_TRACE"))
     Log("[battle-di] %.3f s %s\n", static_cast<double>(Now()) / CPU_HZ,
         next == BattleDrive::Battle ? "battle" : next == BattleDrive::Returning ? "return" : "normal");
+}
+
+// Experimental US battle entry. Reject other assets and layouts, even on the same map.
+bool AntonioEntryRead(u64 offset, u32 length)
+{
+  static const bool enabled = [] {
+    const char* value = std::getenv("SKIES_ANTONIO_ENTRY");
+    return value && std::string_view(value) == "1";
+  }();
+  if (!enabled || std::string_view(ModuleGameId()) != "GEAE8P" || Read32(0x80311ac4) != 101 ||
+      Read32(0x803475cc) != 7)
+    return false;
+
+  const auto file = DiscPathAt(offset);
+  if (file == "epevent.evp")
+    return (offset == 0xb08000 && length == 0x20) || (offset == 0xb08010 && length == 0x50e0);
+  if (file == "stsicon.mld")
+    return (offset == 0x6378000 && length == 0x20) || (offset == 0x6378010 && length == 0x1880);
+  if (file == "s003.sml")
+    return (offset == 0xcc8000 && length == 0x20) ||
+           (offset >= 0xcc8010 && offset < 0xde8010 && (offset - 0xcc8010) % 0x20000 == 0 &&
+            length == 0x20000) ||
+           (offset == 0xde8010 && length == 0x8940);
+  if (file == "s003.sst")
+    return (offset == 0xdf8000 && length == 0x20) || (offset == 0xdf8010 && length == 0x1a0);
+  return false;
 }
 
 bool BattleRead(u64 offset)
@@ -194,7 +250,7 @@ bool BattleRead(u64 offset)
 // (ScheduleReads; Dolphin completes each ECC block apart, but the game sees only the last one's interrupt)
 u64 ReadLatency(u64 offset, u32 length)
 {
-  if (Fast() || (s_battle_enabled && BattleRead(offset)))
+  if (Fast() || (s_battle_enabled && (BattleRead(offset) || AntonioEntryRead(offset, length))))
     return CPU_HZ / 10000 + static_cast<u64>(length) * (CPU_HZ / 1000000) / 16;
   const u64 now = Now();
   bool seek = false;
@@ -268,6 +324,8 @@ void UpdateInterrupts()
 
 void Complete(u64)
 {
+  musicwait::reset();
+  dspwait::reset();
   s_dicr &= ~1u;  // TSTART
   if (!s_pending_deint)
   {
@@ -327,6 +385,13 @@ bool DmaRead(u64 disc_offset, u32 source_length)
       before.Sample();
     const auto start = timing ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
     const bool ok = dst && DiscRead(disc_offset, dst, length, timing ? &stats : nullptr);
+    static const bool model = []{
+      const char* value=std::getenv("SKIES_MODEL_TRIAL");
+      return value && std::string_view(value)=="1";
+    }();
+    const bool entryModel = ok && model && s_battle_enabled && disc_offset>=0x08fb8010 &&
+      disc_offset<0x08fb8000+312906 && DiscPathAt(disc_offset)=="mg000.mld";
+    mapdecode::request(ok && s_battle_enabled && s_phase==BattleDrive::Returning,entryModel,disc_offset,length,s_dimar);
     if (timing)
     {
       const auto elapsed = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start);
@@ -405,7 +470,58 @@ void Execute()
     error = true;
     break;
   }
+  const u64 music_return = s_return_start ? s_return_start : s_music_restored_return;
+  musicwait::arm(!error && command == 0xa8 && (s_cmd[0] & 255) != 0x40 && s_battle_enabled &&
+                     s_on_world_map && s_phase == BattleDrive::Normal && music_return &&
+                     Now() >= music_return && Now() - music_return < 12ULL * CPU_HZ,
+                 static_cast<u64>(s_cmd[1]) << 2, std::min(s_dilength, s_cmd[2]), Now() + latency);
+  // Probe the same SDK poll loop on battle entry without changing media timing.
+  static const bool entry_wait = [] {
+    const char* option = std::getenv("SKIES_ENTRY_MUSIC_WAIT");
+    return option && std::string_view(option) == "1";
+  }();
+  if (entry_wait && !error && command == 0xa8 && (s_cmd[0] & 255) != 0x40 &&
+      s_battle_enabled && std::string_view(ModuleGameId()) == "GEAE8P" && !musicwait::deadline)
+  {
+    const u64 offset = static_cast<u64>(s_cmd[1]) << 2;
+    const u32 length = std::min(s_dilength, s_cmd[2]);
+    // The alternate voice bank uses the same SDK status query. Only arm
+    // this experiment for the exact pending US transfer. The existing PC,
+    // command state, interrupt and next-event checks in musicwait still apply.
+    static const bool voice_wait = [] {
+      const char* option = std::getenv("SKIES_VOICE_WAIT");
+      return option && std::string_view(option) == "1";
+    }();
+    if (voice_wait && offset == 0x59258000 && length == 0x53e0 &&
+        DiscPathAt(offset) == "stv00.info")
+    {
+      musicwait::voice = true;
+      musicwait::deadline = Now() + latency;
+      musicwait::entry = true;
+    }
+
+    struct EntryRead { u64 pos; u32 bytes; const char* name; };
+    static constexpr EntryRead reads[] = {
+        {0x57bc8000, 0x80000, "m0459.samp"}, {0x57c48000, 0x16a0, "m0459.samp"},
+        {0x57bc0000, 0x79a0, "m0459.info"}, {0x57c68000, 0x80000, "m0460.samp"},
+        {0x57ce8000, 0x1f240, "m0460.samp"}, {0x57c50000, 0x168c0, "m0460.info"},
+        {0x592b0000, 0x40140, "stv01.samp"}, {0x592a8000, 0x53e0, "stv01.info"}};
+    for (const auto& read : reads)
+    {
+      if (read.pos == offset && read.bytes == length && DiscPathAt(offset) == read.name)
+      {
+        musicwait::deadline = Now() + latency;
+        musicwait::entry = true;
+        break;
+      }
+    }
+  }
   s_pending_deint = error;
+  dspwait::reset();
+  if (s_battle_enabled && dspwait::enabled() && !error && command == 0xa8 &&
+      (s_cmd[0] & 255) != 0x40 && std::min(s_dilength, s_cmd[2]) == 96 &&
+      dspwait::header(DiscPathAt(static_cast<u64>(s_cmd[1]) << 2)))
+    dspwait::deadline = Now() + latency;
   Schedule(EV_DI, latency, Complete);
 }
 }  // namespace
@@ -453,7 +569,12 @@ void DiDoState(StateIO& p)
   p.Do(s_pending_deint);
   // Only a load drops the buffer; a save (and the backup taken before each load) leaves the live one
   if (p.Reading())
+  {
     ResetDriveTiming();
+    mapdecode::reset();
+    // Native DoAll has already restored RAM. Never reuse a pre-load deadline.
+    s_music_restored_battle = s_battle_enabled && Read32(0x80311ac4) == 99 && Read32(0x803475cc) == 7;
+  }
 }
 
 // A Dolphin state's DI. A command it had in flight completes here at the same time: a disc read

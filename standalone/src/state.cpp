@@ -399,17 +399,24 @@ void Loaded(const std::string& path, double guest_seconds, std::chrono::steady_c
             const char* what)
 {
   static bool s_first = true;
+  const bool recover = !s_first && !*what && Throttled();
   if (s_first)
     g_run_start_seconds = guest_seconds;
   s_first = false;
+  AudioResetPacket();
   CpuRestoreBootDol();
-  DiscAdoptGuestFst();
-  VideoStateLoaded();
+  RestoreGraphicsAndDisc(recover);
 #ifdef SKIES_STANDALONE_AURORA
   DreamcastStateLoaded();
 #endif
   DffReloadAurora();
   ThrottleRestart();
+  if (recover)
+  {
+    const char* option = std::getenv("SKIES_RESTORE_LEAD");
+    if (option && std::string_view(option) == "1")
+      ThrottleRestoreLead(start);
+  }
   const double ms =
       std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
   Log("[state] loaded %s%s: %.3f s guest, frame %llu (%.0f ms)\n", what, path.c_str(), guest_seconds,
@@ -628,6 +635,11 @@ void StateFrameEnd()
   }
 }
 
+// Game thread only. No additional safe point or request delay.
+bool RestorePreparing()
+{
+  return s_read.valid() && !s_superseded && !s_request.fatal && s_request.kind == Kind::Load;
+}
 void StateRun()
 {
   // Only poll on a safe frame boundary (or the existing no-display timeout).

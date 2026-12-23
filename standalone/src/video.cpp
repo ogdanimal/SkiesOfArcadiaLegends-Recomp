@@ -1,3 +1,4 @@
+extern "C" int restore_disposable(const void*, unsigned, void*, unsigned);
 // Output through GXRuntime's Aurora backend: the GX command stream, presentation at the game's
 // display copy, controllers and sound. Headless builds and --headless runs keep the same entry
 // points with no window.
@@ -27,6 +28,7 @@
 #include <vector>
 
 #ifdef SKIES_STANDALONE_AURORA
+#include "stereo_packet.h"
 #include "gxruntime/aurora_backend.h"
 #include "gxruntime/platform.h"
 
@@ -83,6 +85,9 @@ u64 s_dump_every = 0;
 u64 s_dump_from = 0;  // SKIES_DUMP_FROM: first frame dumped
 std::vector<u64> s_dump_frames;  // SKIES_DUMP_FRAMES=N,N,...: just these
 std::vector<s16> s_audio;
+#ifdef SKIES_STANDALONE_AURORA
+StereoPacket s_packet;
+#endif
 double s_drain_ms = 0;  // SKIES_PRESENT_PACING: time this frame in aurora_backend_drain_if_over
 
 // ---- the video thread ----------------------------------------------------------------------------
@@ -121,6 +126,9 @@ u64 s_done = 0;                    // items done (the video thread; under the mu
 size_t s_queued_bytes = 0;         // command bytes waiting
 std::vector<std::vector<u8>> s_spare_buffers;  // command buffers to use again
 std::vector<u8> s_stage;           // the game's thread: commands not yet posted
+// Include referenced display-list bytes in the work estimate. They are absent
+// from the staging buffer, which holds only the nine-byte call.
+u64 s_stage_list_bytes = 0;
 bool s_stage_reads_ram = false;    // some of them read guest RAM
 u64 s_reads_ram_item = 0;          // the last item posted with such commands
 std::vector<std::function<void()>> s_deferred;  // the game's thread: work for after the next wait
@@ -221,6 +229,7 @@ void FlushStage()
     return;
   VideoItem item;
   item.bytes.swap(s_stage);
+  s_stage_list_bytes = 0;
   const u64 posted = Push(std::move(item));
   if (s_stage_reads_ram)
     s_reads_ram_item = posted;
@@ -396,6 +405,9 @@ struct Shown
   u64 frame;
   bool interp;
   u32 retraces = 0;
+  std::chrono::steady_clock::time_point copy{}, third{};
+  double delay = -1.0;
+  bool recovered = false;
 };
 std::deque<Shown> s_shown;
 std::atomic<bool> s_retrace_presents{false};  // the video thread's (and the render worker's)
@@ -615,13 +627,13 @@ double PresentDelay(std::chrono::steady_clock::time_point wall)
   return delay;
 }
 
-void SchedulePresent(std::chrono::steady_clock::time_point wall)
+double SchedulePresent(std::chrono::steady_clock::time_point wall)
 {
   if (wall.time_since_epoch().count() == 0)
-    return;
+    return -1.0;
   const double delay = PresentDelay(wall);
   if (delay < 0.0)
-    return;
+    return -1.0;
   s64 at = std::chrono::duration_cast<std::chrono::nanoseconds>(
                (wall + std::chrono::microseconds(static_cast<s64>(delay * 1000))).time_since_epoch())
                .count();
@@ -629,6 +641,7 @@ void SchedulePresent(std::chrono::steady_clock::time_point wall)
   at = SnapToRefresh(at);
 #endif
   aurora_backend_set_present_time(at);
+  return delay;
 }
 
 // The picture centred in the window at PictureAspect (Dolphin's aspect ratio letterbox), from the
@@ -931,8 +944,16 @@ bool VideoInit(bool headless)
 
 void WavClose();
 
+void AudioResetPacket()
+{
+#ifdef SKIES_STANDALONE_AURORA
+  s_packet.Reset();
+#endif
+}
+
 void VideoShutdown()
 {
+  AudioResetPacket();
   WavClose();
 #ifdef SKIES_STANDALONE_AURORA
   if (s_active)
@@ -965,6 +986,16 @@ void ParseCommands(const u8* data, u32 size)
 }
 }  // namespace
 
+void VideoNoteDisplayList(u32 bytes)
+{
+  static const bool enabled = [] {
+    const char* value = std::getenv("SKIES_GX_LIST_BUDGET");
+    return value && std::strcmp(value, "1") == 0;
+  }();
+  if (enabled && s_active && s_threaded)
+    s_stage_list_bytes += bytes;
+}
+
 void VideoCommands(const u8* data, u32 size, bool reads_ram)
 {
   if (!s_active)
@@ -975,7 +1006,7 @@ void VideoCommands(const u8* data, u32 size, bool reads_ram)
   {
     s_stage.insert(s_stage.end(), data, data + size);
     s_stage_reads_ram |= reads_ram;
-    if (s_stage.size() >= STAGE_BYTES)
+    if (s_stage.size() >= STAGE_BYTES || s_stage_list_bytes >= 64 * 1024)
       FlushStage();
   }
   s_since_fence += size;
@@ -1749,7 +1780,7 @@ void FrameEndVideo(const FrameEnd& end)
     Log("[late] real only %llu\n", static_cast<unsigned long long>(end.frame));
   if (!end.interp.display && InterpFrameEndVideo(end.interp, RealSlot(end.frame), end.frame, late) >= 0)
   {
-    s_shown.push_back(Shown{end.xfb, end.frame, false});
+    s_shown.push_back(Shown{end.xfb, end.frame, false, 0, end.wall});
     if (InterpTrace())
       Log("[interp-trace] frame %llu end: xfb %08x; VI shows %08x\n", static_cast<unsigned long long>(end.frame),
           end.xfb, end.vi_xfb);
@@ -2015,20 +2046,20 @@ void VideoFromDolphin(const DolphinState& d)
   s_dolphin_copies = std::move(copies);
 }
 
-void VideoStateLoaded()
+static void RestoreFrame(bool overlap)
 {
   InterpReset();
 #ifdef SKIES_STANDALONE_AURORA
   if (s_active)
   {
     const u64 frame = s_frames;
-    VideoSync([frame] {
+    auto restore = [frame] {
       InterpResetVideo();
       s_shown.clear();
       DisplayClear();
       if (!s_loaded_copies.empty())
       {
-        const int count = aurora_backend_copies_restore(g_ram, RAM_SIZE, s_loaded_copies.data(),
+        const int count = restore_disposable(g_ram, RAM_SIZE, s_loaded_copies.data(),
                                                         static_cast<u32>(s_loaded_copies.size()));
         Log("[video] state: %d EFB copies restored\n", count);
       }
@@ -2040,7 +2071,25 @@ void VideoStateLoaded()
         Log("[video] state: %d of the Dolphin build's %zu EFB copies rebuilt\n", converted,
             s_dolphin_copies.size());
       ArmDrawLog(frame);
-    });
+    };
+    if (overlap && s_threaded)
+    {
+      PostDeferred();
+      FlushStage();
+      VideoItem item;
+      item.work = restore;
+      const auto ticket = Push(std::move(item));
+      // Both consumers only read guest RAM. Do not resume guest execution or
+      // release the copy vectors until the same queue item has completed.
+      try { DiscAdoptGuestFst(); }
+      catch (...) { WaitDone(ticket, 1); throw; }
+      WaitDone(ticket, 1);
+    }
+    else
+    {
+      VideoSync(restore);
+    }
+
   }
 #endif
   s_loaded_copies = {};
@@ -2060,10 +2109,12 @@ void RetraceVideo(std::chrono::steady_clock::time_point wall)
     return;
   Shown* current = &s_shown.back();
   ++current->retraces;
+  if (current->retraces == 3)
+    current->third = wall;
   bool interp;
   if (current->retraces == 1)
     interp = current->interp;
-  else if (current->retraces == 2 && current->interp)
+  else if (current->retraces == 2 && current->interp && !current->recovered)
     interp = false;
   else
     return;  // the real picture shows already
@@ -2078,7 +2129,38 @@ void RetraceVideo(std::chrono::steady_clock::time_point wall)
     aurora_backend_synchronize();
     aurora_request_framebuffer_readback();
   }
-  SchedulePresent(wall);
+#if defined(__linux__) && !defined(__ANDROID__)
+  // Fixed-rate interpolation only. If a copy barely missed the third field,
+  // use that field's unused deadline for its blend and this one for its real picture.
+  static const bool recover = [] {
+    const char* value = std::getenv("SKIES_INTERP_RECOVER_FIELD");
+    return value && std::strcmp(value, "1") == 0;
+  }();
+  if (recover && interp && current->retraces == 1 && !dump && s_shown.size() >= 2)
+  {
+    using namespace std::chrono;
+    const Shown& prev = s_shown[s_shown.size() - 2];
+    const auto slip = current->copy - prev.third;
+    const auto spacing = wall - prev.third;
+    if (prev.interp && prev.retraces == 3 && !prev.recovered && prev.frame + 1 == current->frame &&
+        prev.third.time_since_epoch().count() != 0 && prev.delay > 0.0 &&
+        slip >= milliseconds(0) && slip <= milliseconds(6) &&
+        spacing >= milliseconds(15) && spacing <= milliseconds(18))
+    {
+      const auto due = prev.third + microseconds(static_cast<s64>(prev.delay * 1000));
+      const auto now = steady_clock::now();
+      if (due >= now - milliseconds(4) && due <= now + milliseconds(12))
+      {
+        aurora_backend_set_present_time(duration_cast<nanoseconds>(due.time_since_epoch()).count());
+        Present(RealSlot(current->frame) + 1);
+        CountPicture();
+        current->recovered = true;
+        interp = false;
+      }
+    }
+  }
+#endif
+  current->delay = SchedulePresent(wall);
   Present(RealSlot(current->frame) + (interp ? 1 : 0));
   CountPicture();
   if (dump)
@@ -2414,6 +2496,23 @@ void WavClose()
 // blocker (about 7 Hz) on the game's audio stands in for the coupling capacitors (dc_blocker.h; the Dreamcast
 // music has its own, DCMusic.cpp).
 
+void VideoStateLoaded()
+{
+  RestoreFrame(false);
+}
+
+void RestoreGraphicsAndDisc(bool overlap)
+{
+#ifdef SKIES_STANDALONE_AURORA
+  overlap = overlap && s_active && s_threaded;
+#else
+  overlap = false;
+#endif
+  if (!overlap)
+    DiscAdoptGuestFst();
+  RestoreFrame(overlap);
+}
+
 void AudioPushSamples(const s16* samples, u32 frames)
 {
   static DcBlocker s_dc_blocker(DcBlocker::POLE_32K);
@@ -2453,20 +2552,11 @@ void AudioPushSamples(const s16* samples, u32 frames)
 #ifdef SKIES_STANDALONE_AURORA
   static const bool s_mute = std::getenv("SKIES_MUTE") != nullptr;
   if (!s_active || s_mute)
+  {
+    AudioResetPacket();
     return;
-  const int volume = MenuVolume();
-  if (volume >= 100)
-  {
-    s_audio.insert(s_audio.end(), samples, samples + frames * 2);
   }
-  else
-  {
-    // The Volume setting (the WAV dump above stays the DSP's own output)
-    for (u32 i = 0; i < frames * 2; ++i)
-      s_audio.push_back(static_cast<s16>(samples[i] * volume / 100));
-  }
-  if (s_audio.size() >= 512 * 2)
-  {
+  const auto finish = [](const s16* block, u32 count, unsigned accepted) {
     static const bool reserve = [] {
       const char* env = std::getenv("SKIES_RETURN_RESERVE");
       return env && std::string_view(env) == "1";
@@ -2491,7 +2581,36 @@ void AudioPushSamples(const s16* samples, u32 frames)
             ms(ThrottleIdle()), ms(s_waited[0]), ms(s_waited[1]), ms(s_waited[2]), ms(VideoBusy()));
       }
     }
-    dol_platform_audio_push(s_audio.data(), static_cast<u32>(s_audio.size() / 2));
+    if (accepted)
+      aurora_backend_audio_tail(block);
+    else
+      dol_platform_audio_push(block, count);
+    InterpAudioPush(aurora_backend_audio_last_queue_ms());
+  };
+  static const bool early = [] {
+    const char* option = std::getenv("SKIES_AUDIO_EARLY");
+    return option && std::string_view(option) == "1";
+  }();
+  if (early)
+  {
+    s_packet.Feed(samples, frames, MenuVolume(), aurora_backend_audio_generation(),
+                  aurora_backend_audio_prefix, finish);
+    return;
+  }
+  const int volume = MenuVolume();
+  if (volume >= 100)
+  {
+    s_audio.insert(s_audio.end(), samples, samples + frames * 2);
+  }
+  else
+  {
+    // The Volume setting (the WAV dump above stays the DSP's own output)
+    for (u32 i = 0; i < frames * 2; ++i)
+      s_audio.push_back(static_cast<s16>(samples[i] * volume / 100));
+  }
+  if (s_audio.size() >= 512 * 2)
+  {
+    finish(s_audio.data(), static_cast<u32>(s_audio.size() / 2), 0);
     s_audio.clear();
   }
 #else

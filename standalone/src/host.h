@@ -255,8 +255,10 @@ struct InterpHandoff
   bool wanted = false;    // 60 fps (or the display's rate) on
   bool display = false;   // at the display's refresh rate ([Skies] FrameMode 2): the video thread's timeline
   bool complete = false;  // the whole frame recorded
+  bool real_only = false;  // keep the native frame while the audio producer recovers
   u64 cycles = 0;         // the guest time of the copy
 };
+void InterpAudioPush(int queue_ms);
 InterpHandoff InterpFrameEndGame();
 // The same frame end on the video thread (not yet sent to Aurora): with interpolation on, keeps the
 // real picture in Aurora slot real_slot (0; -1: off or not fitting, present as usual); the replay
@@ -320,6 +322,7 @@ u32 AiDspSampleRate();
 
 // ---- video (video.cpp) ---------------------------------------------------------------------------
 bool VideoInit(bool headless);
+void AudioResetPacket();
 void VideoShutdown();
 // Whole GP commands, top level; reads_ram: some make Aurora read guest RAM (hw_gpu.cpp ReadsRam)
 void VideoCommands(const u8* data, u32 size, bool reads_ram = true);
@@ -524,6 +527,7 @@ extern float g_overclock;
 double EmulationSpeed();
 // After a state load moved the guest clock: wall-clock pacing restarts from now (main.cpp)
 void ThrottleRestart();
+void ThrottleRestoreLead(std::chrono::steady_clock::time_point start);
 
 // ---- save states (state.cpp) -------------------------------------------------------------------
 // The whole machine in one file, taken and put back between two dispatches of the run loop, after
@@ -559,6 +563,8 @@ void SiDoState(StateIO& p);
 void ExiDoState(StateIO& p);  // and the memory card
 void AiDoState(StateIO& p);
 void VideoDoState(StateIO& p);  // and Aurora's EFB copies
+bool RestorePreparing();
+void RestoreGraphicsAndDisc(bool overlap);
 void VideoStateLoaded();        // after a load: the state's EFB copies to Aurora
 u64 ModuleFingerprint();  // the recompiled module's chunk hashes (a state needs the same module)
 double CardSecondsSinceLastAccess();  // guest seconds; auto-saves wait for a quiet card
