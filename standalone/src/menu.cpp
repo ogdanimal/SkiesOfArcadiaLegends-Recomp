@@ -108,6 +108,7 @@ enum class Option
   ControllerLight,
   SpeedShortcuts,
   BattleLight,
+  DeckTuning,
   TouchControls,
   TouchOpacity,
   TouchSize,
@@ -142,6 +143,7 @@ constexpr std::array GAMEPLAY_ROWS{Option::Camera,     Option::MouseCamera, Opti
 #endif
 constexpr std::array LANGUAGE_ROWS{Option::Language};
 constexpr std::array SOUND_ROWS{Option::Volume};
+constexpr std::array SOUND_ROWS_DECK{Option::Volume, Option::DeckTuning};
 constexpr std::array DREAMCAST_ROWS{Option::Music, Option::Uncensored};
 #if defined(__ANDROID__)
 constexpr std::array CONTROLS_ROWS{Option::Mapping,       Option::DeadZone,     Option::Rumble,
@@ -161,6 +163,12 @@ constexpr std::array TABS{Tab{"Saves", SAVES_ROWS}, Tab{"Graphics", GRAPHICS_ROW
                           Tab{"Gameplay", GAMEPLAY_ROWS}, Tab{"Language", LANGUAGE_ROWS},
                           Tab{"Sound", SOUND_ROWS}, Tab{"Dreamcast", DREAMCAST_ROWS},
                           Tab{"Controls", CONTROLS_ROWS}};
+// A tab's rows: Sound has the Steam Deck's row on one
+std::span<const Option> TabRows(int tab)
+{
+  const std::span<const Option> rows = TABS[tab].rows;
+  return rows.data() == SOUND_ROWS.data() && DeckTuningOffered() ? std::span<const Option>(SOUND_ROWS_DECK) : rows;
+}
 
 // Save states (state.cpp) where and as the Dolphin build's menu kept them (StateDirectory: StateSaves,
 // or another version's or a romhack's folder), so the launchers list, Continue from and back them up
@@ -213,6 +221,7 @@ constexpr Key FRAME_MODE{SettingFile::Main, "Skies", "FrameMode", -1};
 constexpr Key CAMERA_CONTROL{SettingFile::Main, "Skies", "CameraControl", 1};
 constexpr Key MOUSE_CAMERA{SettingFile::Main, "Skies", "MouseCamera", 0};  // desktop: the mouse turns the camera
 constexpr Key SPEED_SHORTCUTS{SettingFile::Main, "Skies", "SpeedShortcuts", 1};
+constexpr Key DECK_TUNING{SettingFile::Main, "Skies", "DeckTuning", 1};  // deck_profile.cpp, at the next start
 constexpr Key BATTLE_LIGHT{SettingFile::Main, "Skies", "BattleLight", 0};
 constexpr std::array BATTLE_LIGHTS{0, 1, 2, 3};
 constexpr Key CONTROLLER_LIGHT{SettingFile::Main, "Skies", "ControllerLight", 1};  // a pad's light by the game
@@ -330,6 +339,7 @@ struct Values
   int rumble = 1;
   int controller_light = 1;
   int speed_shortcuts = 1;
+  int deck_tuning = 1;
   int battle_light = 0;
   int touch = 0;  // TOUCH_CONTROLS
   int touch_opacity = 75;
@@ -613,6 +623,7 @@ Values ReadValues()
   values.dead_zone = ReadDeadZone();
   values.rumble = ReadRumble();
   values.speed_shortcuts = Get(SPEED_SHORTCUTS) != 0;
+  values.deck_tuning = Get(DECK_TUNING) != 0;
   values.battle_light = std::clamp(Get(BATTLE_LIGHT), 0, 3);
   values.controller_light = Get(CONTROLLER_LIGHT) != 0 ? 1 : 0;
   values.touch = std::clamp(Get(TOUCH_CONTROLS), 0, 2);
@@ -673,6 +684,7 @@ void Apply(const Values& values, const Values& before)
   set(RUMBLE, values.rumble, before.rumble);
   set(CONTROLLER_LIGHT, values.controller_light, before.controller_light);
   set(SPEED_SHORTCUTS, values.speed_shortcuts, before.speed_shortcuts);
+  set(DECK_TUNING, values.deck_tuning, before.deck_tuning);
   set(BATTLE_LIGHT, values.battle_light, before.battle_light);
   if (values.dead_zone != before.dead_zone)
   {
@@ -936,6 +948,9 @@ void Change(Option option, int direction, bool wrap)
     break;
   case Option::SpeedShortcuts:
     v.speed_shortcuts = !v.speed_shortcuts;
+    break;
+  case Option::DeckTuning:
+    v.deck_tuning = !v.deck_tuning;
     break;
   case Option::BattleLight:
     v.battle_light = Step(BATTLE_LIGHTS, v.battle_light, direction, wrap);
@@ -1934,7 +1949,7 @@ PadStatus FilterOpen(const PadStatus& raw)
       }
       s_selected = TAB_BAR;
     }
-    else if (index >= 0 && index < static_cast<int>(TABS[s_tab].rows.size()))
+    else if (index >= 0 && index < static_cast<int>(TabRows(s_tab).size()))
     {
       if (s_selected != index)
       {
@@ -1947,7 +1962,7 @@ PadStatus FilterOpen(const PadStatus& raw)
                                             0;
     }
   }
-  const std::span<const Option> rows = TABS[s_tab].rows;
+  const std::span<const Option> rows = TabRows(s_tab);
   const bool on_tabs = s_selected == TAB_BAR;
   const u16 pressed = static_cast<u16>(Pressed(MenuButtons(raw), !on_tabs && rows[s_selected] == Option::Volume) |
                                        tapped);
@@ -1976,7 +1991,7 @@ PadStatus FilterOpen(const PadStatus& raw)
     if (pressed & (PAD_BUTTON_DOWN | PAD_BUTTON_A))
       s_selected = 0;
     else if (pressed & PAD_BUTTON_UP)
-      s_selected = static_cast<int>(TABS[s_tab].rows.size()) - 1;
+      s_selected = static_cast<int>(TabRows(s_tab).size()) - 1;
     else if (pressed & (PAD_BUTTON_B | PAD_BUTTON_START))
       Close();
     return Released(raw);
@@ -2953,6 +2968,10 @@ void Draw(float scale)
     case Option::SpeedShortcuts:
       return {"Speed shortcuts", v.speed_shortcuts ? "On" : "Off",
               "Switch speeds with Z in battle or Z and X in the field. Off keeps the current speeds."};
+    case Option::DeckTuning:
+      return {"Steam Deck tuning", v.deck_tuning ? "On" : "Off",
+              "Steadier sound and shorter battle loading on a Steam Deck. In heavy scenes 60 fps can drop to 30 for a "
+              "while to keep the sound going. A change takes effect the next time the game starts."};
     case Option::BattleLight:
     {
       static constexpr const char* names[] = {"Original", "Red", "Amber", "Green"};
@@ -3003,7 +3022,7 @@ void Draw(float scale)
     }
     return {"", "", ""};
   };
-  const std::span<const Option> options = TABS[tab].rows;
+  const std::span<const Option> options = TabRows(tab);
   const bool on_tabs = selected == TAB_BAR;
   // The controls for the selected row, in the keyboard's keys while it's the one in use
   const bool mapping = s_mapping;
@@ -3045,10 +3064,10 @@ void Draw(float scale)
   };
   const auto window_height = [&](float unit) {
     float tallest = 0.0f;
-    for (const Tab& t : TABS)
+    for (int t = 0; t < static_cast<int>(TABS.size()); ++t)
     {
       float h = 0.0f;
-      for (Option option : t.rows)
+      for (Option option : TabRows(t))
         h += row_height(row_of(option), unit);
       tallest = std::max(tallest, h);
     }

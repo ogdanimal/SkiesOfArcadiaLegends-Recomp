@@ -1220,6 +1220,7 @@ int main(int argc, char** argv)
   if (!DiscOpen(game, dol))
     return 1;
   const std::string disc_id(reinterpret_cast<const char*>(DiscHeader()), 6);
+  DeckTuningApply(disc_id);  // before anything reads its switches
   if (module.empty())
     module = DefaultModule(disc_id, argv[0]);
   if (!LoadModule(module.c_str()))

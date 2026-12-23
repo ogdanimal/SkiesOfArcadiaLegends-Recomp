@@ -124,6 +124,9 @@ void RunDue();
 // ---- CPU (cpu.cpp) -----------------------------------------------------------------------------
 bool LoadModule(const char* path);
 const char* ModuleGameId();
+// The Steam Deck tuning (deck_profile.cpp): on by itself on a Deck with the USA disc; offered = the menu has its row
+void DeckTuningApply(std::string_view disc_id);
+bool DeckTuningOffered();
 bool VerifyModule();  // after Boot: the module's chunk hashes against the DOL in RAM
 void CpuInit();
 void RunCpu();          // until quit

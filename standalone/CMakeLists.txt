@@ -81,6 +81,7 @@ set(SKIES_STANDALONE_SOURCES
   src/main.cpp
   src/cpu.cpp
   src/crash.cpp
+  src/deck_profile.cpp
   src/scheduler.cpp
   src/boot.cpp
   src/disc.cpp

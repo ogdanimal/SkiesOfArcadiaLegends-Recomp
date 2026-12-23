@@ -205,6 +205,7 @@ in the decomp's `docs/camera.md`. B + X + Start held for half a second is the ga
 | `AutoSave` | minutes between auto-saves: 0 (off), 5, 10, 15, 30 (10) | `SkiesMenu.cpp` (namespace `autosave`) |
 | `Language` | European disc only: 0 English, 1 German, 2 French, 3 Spanish (0); at the next boot | `SConfig::GetLanguageAdjustedForRegion` (*The European release*) |
 | `DreamcastMusic` | 1 = the Dreamcast music, 0 = GameCube (0); needs the import | `Core/SkiesMusic.cpp` (*Dreamcast music*) |
+| `DeckTuning` | 1 = the Steam Deck tuning where it applies, 0 = off (1); at the next start | `standalone/src/deck_profile.cpp` (*Steam Deck tuning*) |
 | `Uncensored` | 1 = the Japanese Dreamcast models and textures, 0 = the GameCube's (0); needs the Eternal Arcadia import; per file from its next load | `DiscIO/SkiesUncensor.cpp` (*Uncensored*) |
 
 The bindings and the `Menu` / `Invincible` hotkeys are in `Config/GCPadNew.ini` (`[GCPad1]`,
@@ -4305,3 +4306,21 @@ view build for camera control (done, `camera.c`), the encounter roll, battle rew
 damage function for the options (done, `qol.c`), and MusyX's `hw*` layer for native audio. Game patches go in
 `patches/game/` (C built into the DOL by `tools/gamepatch.py`); `patches/game/trace2d.c` records which code draws
 2D, for finding the next thing to fix.
+
+## Steam Deck tuning (issue #43, 2026-12-22)
+
+`standalone/src/deck_profile.cpp` sets the switches of the v0.95 RC3 Deck profile at the start, when the machine is
+a Steam Deck (DMI vendor `Valve`, product `Jupiter` or `Galileo`) and the disc is the USA one. The switches were
+tested together only like that; the European and Japanese discs, and every other machine, keep the normal timing.
+
+- **Off:** `[Skies] DeckTuning = 0` (in-game menu, Sound, shown only where the tuning applies) or
+  `SKIES_DECK_TUNING=0`. `SKIES_DECK_TUNING=1` turns it on for the USA disc on any x86-64 Linux, for tests.
+- A switch already in the environment is kept, so one can be turned off alone: `SKIES_INTERP_AUDIO=0`.
+- The log says `[host] Steam Deck tuning: on` or `off`; without that line it doesn't apply.
+- `SKIES_AFFINE` is read by the USA module, not the host: `tools/module-linux.sh` links
+  `standalone/module/affine-us.*` around the matrix routine `0x80238a00`. `tools/sa-affine-test.sh` compares the two.
+- **The cost:** `SKIES_INTERP_AUDIO` stops the in-between pictures while the sound queue runs low, so 60 fps turns
+  into 30 for a while.
+- **Window size:** under Gamescope (`GAMESCOPE_WAYLAND_DISPLAY`, or `XDG_CURRENT_DESKTOP=gamescope`) a window opens
+  at the screen's size, on any disc. Gamescope scales a window to fit, so the usual 1707x960 one was 16:9 with bars
+  and Match screen followed it. `SKIES_WIDTH` / `SKIES_HEIGHT` still win.

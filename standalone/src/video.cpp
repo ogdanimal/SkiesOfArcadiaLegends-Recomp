@@ -33,6 +33,7 @@ extern "C" int restore_disposable(const void*, unsigned, void*, unsigned);
 #include "gxruntime/platform.h"
 
 #include <SDL3/SDL_gamepad.h>
+#include <SDL3/SDL_init.h>
 #include <SDL3/SDL_keyboard.h>
 #include <SDL3/SDL_thread.h>
 #include <SDL3/SDL_touch.h>
@@ -807,6 +808,28 @@ static const char* BackendName(AuroraBackend backend)
 }
 #endif
 
+#if defined(SKIES_STANDALONE_AURORA) && defined(__linux__) && !defined(__ANDROID__)
+// Under Gamescope (the Steam Deck's Gaming Mode) a window fills the screen whatever size it asked for, scaled and
+// with bars around it: one 1707x960 stayed 16:9 on the Deck's 16:10 screen, and Picture's Match screen with it. So
+// it opens at the screen's size there.
+static void GamescopeWindowSize(unsigned& width, unsigned& height)
+{
+  const char* const desktop = std::getenv("XDG_CURRENT_DESKTOP");
+  if (!std::getenv("GAMESCOPE_WAYLAND_DISPLAY") && (!desktop || std::string_view(desktop) != "gamescope"))
+    return;
+  if (!SDL_InitSubSystem(SDL_INIT_VIDEO))
+    return;
+  const SDL_DisplayMode* const mode = SDL_GetDesktopDisplayMode(SDL_GetPrimaryDisplay());
+  if (mode && mode->w >= 640 && mode->h >= 480)
+  {
+    width = static_cast<unsigned>(mode->w);
+    height = static_cast<unsigned>(mode->h);
+    Log("[video] Gamescope: the window opens at the screen's %ux%u\n", width, height);
+  }
+  SDL_QuitSubSystem(SDL_INIT_VIDEO);
+}
+#endif
+
 bool VideoInit(bool headless)
 {
   if (const char* dir = std::getenv("SKIES_DUMP_DIR"))
@@ -852,11 +875,15 @@ bool VideoInit(bool headless)
   const char* w = std::getenv("SKIES_WIDTH");
   const char* h = std::getenv("SKIES_HEIGHT");
   // The DOL is in memory by now, so the window can open at the picture's shape (960 lines high).
+  unsigned window_width = static_cast<unsigned>(960.0 * PictureAspect() + 0.5), window_height = 960;
+#if defined(__linux__) && !defined(__ANDROID__)
+  if (!w && !h)
+    GamescopeWindowSize(window_width, window_height);
+#endif
   const AuroraBackendConfig config = {
       .app_name = g_window.title.c_str(),
-      .window_width = w ? static_cast<unsigned>(std::atoi(w))
-                        : static_cast<unsigned>(960.0 * PictureAspect() + 0.5),
-      .window_height = h ? static_cast<unsigned>(std::atoi(h)) : 960u,
+      .window_width = w ? static_cast<unsigned>(std::atoi(w)) : window_width,
+      .window_height = h ? static_cast<unsigned>(std::atoi(h)) : window_height,
       .vsync = std::getenv("SKIES_VSYNC") != nullptr ||
                SettingGet(SettingFile::Gfx, "Hardware", "VSync", 0) != 0,
       .allow_texture_dumps = false,

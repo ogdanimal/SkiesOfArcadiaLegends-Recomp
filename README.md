@@ -89,7 +89,7 @@ and on Windows. Slower Android devices may not keep 60 fps (see [Slower devices]
 |---|---|
 | **macOS:** the game opens Apple's **Game Overlay** and stops responding to the controller | That's the controller's PS button: macOS uses it for its own overlay. Press it again (or Esc) to close the overlay, and use **Create** for the game's settings menu. |
 | **macOS:** "can't be opened" / "Apple could not verify" at the first start | The app isn't notarized: **System Settings → Privacy & Security → Open Anyway** (once). |
-| The game crashes, stays black or draws things wrong | **Settings → Graphics → Renderer** (or the in-game menu's Graphics tab): try another graphics API than Auto (Direct3D 11 or Vulkan on Windows, OpenGL ES on Linux). The game already falls back by itself when one doesn't start, and says so if none does; if the game closes while one starts, the next start switches the Renderer setting to the next one by itself. Then install the latest driver for your graphics card. The log names the one in use. |
+| The game crashes, stays black or draws things wrong | **Settings → Graphics → Renderer** (or the in-game menu's Graphics tab): try another graphics API than Auto (Direct3D 11 or Vulkan on Windows, OpenGL ES on Linux). The game already falls back by itself when one doesn't start, and says so if none does; if the game closes while one starts, the next start tries the next one by itself and leaves your Renderer setting as it is. Then install the latest driver for your graphics card. The log names the one in use. |
 | **Android:** the game crashes or draws things wrong | **Settings → Graphics → Renderer** switches between Vulkan and OpenGL ES. On Adreno devices, **Settings → Graphics → GPU driver** can load another driver (see [GPU driver](#gpu-driver-android)). |
 | **Windows / Linux / macOS:** "Game files missing" when the game starts | A file of the download (`gGEAE8P_recomp.dll`, the European `gGEAP8P_recomp.dll` or the Japanese `gGEAJ8P_recomp.dll`; `.so` on Linux; inside the app on macOS) isn't beside the game. Extract the whole zip again and keep its files together; if the file disappears again, your antivirus removed it (allow the folder). |
 | The import refuses your disc | It must be the USA (`GEAE8P`), European (`GEAP8P`) or Japanese (`GEAJ8P`) disc, the original release. |
@@ -137,7 +137,7 @@ The game's own controls are unchanged; on top of them:
 | Hold Z and press X outside battle | Field speed (cutscenes, walking, sailing): Normal, 1.5x, 2x, 3x |
 | L3 or R3 (a stick click) | Invincible on / off (a key for it can be set in Button mapping) |
 
-Every setting is also in the launcher's **Settings** window, with a short description of each.
+Nearly every setting is also in the launcher's **Settings** window, with a short description of each.
 **Settings → Controls** has the controller, every button and key, the stick dead zone and rumble.
 
 ## What It Adds
@@ -162,6 +162,9 @@ press Start**), or in the launcher's **Settings** window.
   up, it steps down by itself to what that device holds (a Retroid Pocket 5: about 1.25x-1.5x).
 - **Options:** random encounter rate (off to 4x), Hold B for no random battles, EXP / gold / magic
   EXP (off to 4x), and Invincible.
+- **Steam Deck tuning** (USA disc, on by itself on a Steam Deck): steadier sound and shorter loading into and
+  out of battles. When the Deck can't keep up, 60 fps drops to 30 for a while to keep the sound going. To turn
+  it off: in-game menu, **Sound → Steam Deck tuning**, then start the game again.
 - **Romhacks** that change the game's data, such as Maeson's rebalance (see [Romhacks](#romhacks)).
 - **Keyboard and button mapping:** play with the keyboard on Windows and Linux, and change any
   button or key (see [Controls](#controls)). Any controller you press is picked up without setup.
