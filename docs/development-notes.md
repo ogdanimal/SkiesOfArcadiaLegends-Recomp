@@ -275,7 +275,7 @@ X11 window keys) and `moderngekko-local.patch` (`tools/launcher_controls.cpp`).
 - Steam Input on SteamOS (the report this was for) is still untried; a Steam Controller on Windows,
   started directly and through Steam, works in the launcher and the game (after 0.10.0-beta, below).
 - The game window's developer keys (Space fast-forward, F-key states, Esc quit) are off in Skies;
-  F11 and Alt+Enter switch fullscreen.
+  F11 and Alt+Enter switch fullscreen (in the new engine only since 2026-12-23, *The window* below).
 - **After 0.10.0-beta (2026-10-17, `0e3a0cf`, `recompcore-controller-names.patch` + launcher):**
   - The launcher opens each gamepad for its name, as the game's SDL backend does. An opened Steam
     virtual gamepad is named from Steam's `SteamVirtualGamepadInfo` file (on SteamOS an untranslated
@@ -638,6 +638,26 @@ Linux headless (exit 20).
   them at start, none were needed in those scenes, and `PreferVSForLinePointExpansion` doesn't help
   (Dolphin doesn't offer the vertex-shader expansion on GLES). Each failure was a toast with a file
   path: now a log line (`recompcore-skies-branding.patch`, ProgramShaderCache.cpp).
+
+### The window, and 60 fps after a slow moment (2026-12-23, v0.95)
+
+- **The window's place (Windows).** Aurora creates the window at 0,0 (`AuroraConfig::windowPosX` / `Y`, which
+  the backend config doesn't have), and on Windows that is the picture's corner: the title bar was above the
+  screen and the window couldn't be moved (v0.94 too). `PlaceWindow` (video.cpp) puts it in the middle of the
+  screen's free area and makes it smaller when it doesn't fit. Windows only: elsewhere the window manager
+  places it. Not with `SKIES_WIDTH` / `SKIES_HEIGHT`.
+- **Full screen.** Alt+Enter and F11 were the Dolphin window's and didn't come along to the new engine.
+  `MenuKeyWatch` only notes the key (the window can't change inside its own event), `MenuFilterPad` switches,
+  in the menu too; F11 not when it's bound to a button or hotkey or is being bound. Enter reaches the game
+  again once it's let go (`InputAltEnterButtons`). Graphics has a **Screen** row. All of them write
+  `config.ini`'s `fullscreen`, the launcher's Screen setting. SDL's full screen is a borderless window.
+- **60 fps stayed off after a slow moment** (v0.94 too). `ReplayFits` (interp60.cpp) stops the in-between
+  pictures when a frame's work plus their cost doesn't fit, and only making one measures that cost: after one
+  slow moment the old cost stood and they never came back. While off, a single one is now made after 1, 2, 4 ..
+  30 s, with the frames before it recorded, and its cost replaces the old one; ten seconds on resets the wait.
+  A scene that is always too heavy stays at 30 fps. `SKIES_INTERP_STALL=FROM-TO:MS` makes the replays of those
+  frames that much slower. Measured with 15 slow frames: Windows (RTX 5080, 4K) 1,136 of 1,200 in-betweens;
+  Steam Deck, boss fight, first 600 frames: 298 before (then none), 536 after, the same guest cycles.
 
 ### Memory card auto-load (2026-10-11; direct since ws20, 2026-10-12)
 
