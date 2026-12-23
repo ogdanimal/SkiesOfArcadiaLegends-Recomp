@@ -4,17 +4,28 @@ A native port of **Skies of Arcadia Legends** (GameCube) to **Windows, Linux, ma
 static recompilation: the game's PowerPC code is translated ahead of time into native code. It adds
 widescreen, 60 fps, camera control, save states and quality-of-life options.
 
+No build contains the game. You need your own copy of the disc.
+
 ## Where the project stands
 
-- **The new engine is the release to use.** The game runs on its own GameCube hardware layer instead of inside
-  [Dolphin](https://dolphin-emu.org/), drawing through Direct3D 12, Vulkan, Direct3D 11, Metal or OpenGL ES. It has
-  v0.83's features and is faster and smoother, most of all on weaker PCs, laptops and Android handhelds; this
-  README describes it. Get the newest version from **[Releases](../../releases)**. Coming from v0.83, your saves
-  carry over; back them up first. Please [report](../../issues/new/choose) what you run into, with the log.
-- **[v0.83.0-beta](../../releases/tag/v0.83.0-beta)** was the last release on the Dolphin engine; there will be no
-  more. On Android 7 and 8 (the new engine needs Android 9 or later) the app keeps using the Dolphin engine.
+### 🚀 What's Next (as of December 19, 2026)
 
-No build contains the game. You need your own copy of the disc.
+Upcoming releases will focus on stability, rendering accuracy, performance,
+and quality-of-life improvements.
+
+| Release | Target Date | Focus | Planned Improvements |
+|---------|-------------|-------|----------------------|
+| **v0.95.0-beta** | December 25, 2026 | Stability and Input | Steam Deck fixes, transition stutter, audio crackling, menu fixes, shortcut customization, and improved diagnostics |
+| **v0.96.0-beta** | January 1, 2027 | Rendering and Performance | Interpolation fixes, camera smoothness, performance optimizations, widescreen corrections, and texture replacement |
+| **Future Release** | TBD | Features and Quality of Life | World map and discovery minimaps, controller lighting customization, and community-requested improvements |
+
+📋 **[View the full development roadmap and track progress →](https://github.com/ogdanimal/SkiesOfArcadiaLegends-Recomp/discussions/52)**
+
+> [!NOTE]
+> Release plans and priorities are subject to change as development progresses.
+> Watch this repository for release notifications and development updates.
+
+---
 
 ## Download
 
