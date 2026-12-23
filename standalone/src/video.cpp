@@ -863,14 +863,26 @@ static const char* BackendName(AuroraBackend backend)
 }
 #endif
 
+bool VideoGamescope()
+{
+#if defined(__linux__) && !defined(__ANDROID__)
+  static const bool gamescope = [] {
+    const char* const desktop = std::getenv("XDG_CURRENT_DESKTOP");
+    return std::getenv("GAMESCOPE_WAYLAND_DISPLAY") || (desktop && std::string_view(desktop) == "gamescope");
+  }();
+  return gamescope;
+#else
+  return false;
+#endif
+}
+
 #if defined(SKIES_STANDALONE_AURORA) && defined(__linux__) && !defined(__ANDROID__)
 // Under Gamescope (the Steam Deck's Gaming Mode) a window fills the screen whatever size it asked for, scaled and
 // with bars around it: one 1707x960 stayed 16:9 on the Deck's 16:10 screen, and Picture's Match screen with it. So
 // it opens at the screen's size there.
 static void GamescopeWindowSize(unsigned& width, unsigned& height)
 {
-  const char* const desktop = std::getenv("XDG_CURRENT_DESKTOP");
-  if (!std::getenv("GAMESCOPE_WAYLAND_DISPLAY") && (!desktop || std::string_view(desktop) != "gamescope"))
+  if (!VideoGamescope())
     return;
   if (!SDL_InitSubSystem(SDL_INIT_VIDEO))
     return;

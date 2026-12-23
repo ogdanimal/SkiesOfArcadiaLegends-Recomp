@@ -1140,7 +1140,9 @@ bool InShipBattle()
 // Dusklight's mouse look (src/dusk/mouse.cpp, TwilitRealm/dusklight): with [Skies] MouseCamera on, a click
 // on the picture takes the mouse (SDL's relative mode) while the menu is closed; Esc, the menu or another
 // window lets it go. Its motion goes to the camera control (camera::ApplyMouse) where that works (the field
-// and the world map), the wheel zooms. Anywhere, the cursor hides after a second without moving.
+// and the world map), the wheel zooms. Anywhere, the cursor hides after a second without moving. Under Gamescope
+// (the Steam Deck's Gaming Mode) it only shows with the menu open: a tap on the screen moves it, and showing or
+// hiding it holds the graphics chip up for 40-60 ms there, a skip a second after every tap.
 namespace mouse
 {
 std::atomic<float> s_dx{0.0f}, s_dy{0.0f}, s_wheel{0.0f};  // since the game's last poll
@@ -1148,6 +1150,7 @@ std::atomic<bool> s_wanted{false};    // the setting on and the menu closed (the
 std::atomic<bool> s_captured{false};  // the video thread's
 std::atomic<s64> s_moved_ns{0};       // the cursor's last motion
 std::atomic<bool> s_cursor_hidden{false};
+std::atomic<bool> s_menu_open{false};  // the game's thread sets it
 
 s64 NowNs()
 {
@@ -1185,6 +1188,8 @@ bool Event(SDL_Event* event)
       s_dy.fetch_add(event->motion.yrel);
       return true;
     }
+    if (VideoGamescope() && !s_menu_open)
+      return false;
     s_moved_ns = NowNs();
     if (s_cursor_hidden.exchange(false))
       SDL_ShowCursor();
@@ -1804,7 +1809,11 @@ PadStatus FilterClosed(const PadStatus& raw)
       VideoPost([] { mouse::ReleaseAny(); });
     // The cursor out of the way a second after it stopped (it comes back as it moves: mouse::Event)
     const s64 moved = mouse::s_moved_ns.load();
-    if (moved != 0 && !mouse::s_cursor_hidden && mouse::NowNs() - moved > 1'000'000'000)
+    const bool menu_open = s_mode == Mode::Open;
+    mouse::s_menu_open = menu_open;
+    static const bool gamescope = VideoGamescope();
+    if (!mouse::s_cursor_hidden &&
+        (gamescope ? !menu_open : moved != 0 && mouse::NowNs() - moved > 1'000'000'000))
     {
       mouse::s_cursor_hidden = true;
       VideoPost([] {

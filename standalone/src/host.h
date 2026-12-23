@@ -348,6 +348,7 @@ void VideoFence();
 // Held while the game's side reads controllers and the keyboard through Aurora and SDL (the video
 // thread holds it while it handles the window's events, which change them)
 std::unique_lock<std::recursive_mutex> VideoInputLock();
+bool VideoGamescope();  // the Steam Deck's Gaming Mode
 void VideoFrameEnd();                         // the game's display copy (EFB to XFB)
 void VideoRetrace();                          // a VI field
 // The display's refresh period in ns, 0 when not known (Android: Choreographer's; video.cpp)

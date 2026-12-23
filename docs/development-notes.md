@@ -4418,6 +4418,9 @@ battle in the Valuan ship from walking to walking again, sound missing before ->
 - **Attacks and victory poses** stopped for 0.17 s for a voice's two 96-byte headers (`152_L.dsp` at an attack, `253_L.dsp`
   at Aika's victory pose), off the world map and in a world map battle loaded from a state. `SKIES_BATTLE_FILES=1` is in
   the Deck tuning now.
+- **A skip a second after a tap on the screen** (Gaming Mode): SDL_HideCursor, a second after the pointer stopped, held the
+  render worker up for 47-61 ms in `drm_syncobj_array_wait_timeout` (three taps of four, 0.98-1.03 s after the last pointer
+  move; nothing else over 26 ms in three minutes). Under Gamescope the cursor now stays hidden but with the menu open.
 - **Left:** 0.5 s of black while a battle off the world map loads its place, and up to 0.3 s without a new picture on
   the way out. The European and Japanese discs have none of the Deck tuning.
 
