@@ -1,5 +1,5 @@
 diff --git a/tools/moderngekko_launcher.cpp b/tools/moderngekko_launcher.cpp
-index dc21239..0d2cef9 100644
+index dc21239..19da712 100644
 --- a/tools/moderngekko_launcher.cpp
 +++ b/tools/moderngekko_launcher.cpp
 @@ -1938,6 +1938,10 @@ int RunLauncher(int argc, char** argv, LauncherRestart* restart)
@@ -13,7 +13,7 @@ index dc21239..0d2cef9 100644
    while (!done)
    {
      bool controllers_changed = false;
-@@ -1990,6 +1994,23 @@ int RunLauncher(int argc, char** argv, LauncherRestart* restart)
+@@ -1990,6 +1994,26 @@ int RunLauncher(int argc, char** argv, LauncherRestart* restart)
          }
  #endif
        }
@@ -33,11 +33,14 @@ index dc21239..0d2cef9 100644
 +               (event.type == SDL_EVENT_GAMEPAD_AXIS_MOTION && std::abs(int{event.gaxis.value}) > 12000))
 +      {
 +        pointer_used = false;
++        // ImGui takes no A or Enter until its cursor shows, which at the start and after a click only a
++        // direction would do: the selected item is to work at once
++        ImGui::SetNavCursorVisible(true);
 +      }
        if (event.type == SDL_EVENT_JOYSTICK_ADDED || event.type == SDL_EVENT_JOYSTICK_REMOVED ||
            event.type == SDL_EVENT_GAMEPAD_REMAPPED)
        {
-@@ -3622,7 +3643,10 @@ int RunLauncher(int argc, char** argv, LauncherRestart* restart)
+@@ -3622,7 +3646,10 @@ int RunLauncher(int argc, char** argv, LauncherRestart* restart)
          // EnableNav: an invisible button is left out of pad and keyboard navigation otherwise
          const bool pressed =
              ImGui::InvisibleButton(menu[i].label, size, ImGuiButtonFlags_EnableNav);
