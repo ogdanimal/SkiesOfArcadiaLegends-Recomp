@@ -1,0 +1,26 @@
+diff --git a/GXRuntime/graphics/aurora/lib/gfx/render_worker.cpp b/GXRuntime/graphics/aurora/lib/gfx/render_worker.cpp
+index 1484076..cf7bab2 100644
+--- a/GXRuntime/graphics/aurora/lib/gfx/render_worker.cpp
++++ b/GXRuntime/graphics/aurora/lib/gfx/render_worker.cpp
+@@ -4,6 +4,10 @@
+ #include <atomic>
+ #include <chrono>
+ 
++#if defined(__APPLE__)
++#include <pthread.h>
++#endif
++
+ #include <tracy/Tracy.hpp>
+ 
+ namespace aurora::gfx::render_worker {
+@@ -34,6 +38,10 @@ void worker_main() {
+   tracy::SetThreadName("Aurora render worker");
+ #endif
+   g_workerThreadId = std::this_thread::get_id();
++#if defined(__APPLE__)
++  // It waits for each scheduled present's time: at the default class macOS woke it up to several ms late
++  pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
++#endif
+ 
+   while (true) {
+     bool closed = false;

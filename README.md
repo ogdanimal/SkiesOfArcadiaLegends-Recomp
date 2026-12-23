@@ -151,7 +151,7 @@ press Start**), or in the launcher's **Settings** window.
 - **HUD placement** on a wide picture: at the screen edges, in a centred 21:9 or 16:9 area (easier to
   take in on an ultrawide), or the original 4:3 layout in the middle.
 - **60 fps** by frame interpolation, or the original 30.
-- **Full screen or a window:** Alt+Enter or F11 on the keyboard, or **Graphics → Screen** in the in-game menu.
+- **Full screen or a window:** Alt+Enter or F11 on the keyboard (Option+Enter on a Mac), or **Graphics → Screen** in the in-game menu.
 - Internal resolution and anti-aliasing; texture filtering (smooth or sharp pixels), anisotropic
   filtering, and **Scaling**: Sharp keeps the original resolution (640x528) crisp on a large screen.
 - **Camera control:** hold Z and use the C-stick to tilt, and R / L to zoom (towns, dungeons and the

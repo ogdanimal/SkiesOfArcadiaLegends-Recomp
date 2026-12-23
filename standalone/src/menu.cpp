@@ -2945,7 +2945,11 @@ void Draw(float scale)
     case Option::Screen:
       return {"Screen", v.fullscreen ? "Fullscreen" : "Windowed",
               "Fullscreen fills the screen without a border; Windowed plays in a window you can move and "
+#if defined(__APPLE__)
+              "resize. Option+Enter switches too."};  // F11 is macOS's Show Desktop
+#else
               "resize. Alt+Enter or F11 switches too."};
+#endif
     case Option::Picture:
       return {"Picture",
               v.widescreen == 2 ? "Match screen" :
