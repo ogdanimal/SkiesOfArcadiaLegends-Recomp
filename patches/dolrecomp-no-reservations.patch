@@ -1,0 +1,112 @@
+diff --git a/src/app/pipeline.c b/src/app/pipeline.c
+--- a/src/app/pipeline.c
++++ b/src/app/pipeline.c
+@@ -74,6 +74,7 @@
+     const char* profile_use_path;
+     u64 partition_seed;
+     int state_in_memory;
++    int no_reservations;
+     u32 ram_size;
+     u32 mem2_size;
+     char symbol_suffix[32];
+@@ -273,6 +274,8 @@
+                       sizeof(job->partition_seed));
+     hash = hash_bytes(hash, &job->state_in_memory,
+                       sizeof(job->state_in_memory));
++    if (job->no_reservations)
++        hash = hash_bytes(hash, "no-reservations", 15);
+     hash = hash_bytes(hash, &job->ram_size, sizeof(job->ram_size));
+     hash = hash_bytes(hash, &job->mem2_size, sizeof(job->mem2_size));
+     hash = hash_file_contents(hash, job->profile_use_path);
+@@ -322,6 +325,22 @@
+     return a < b ? -1 : a > b;
+ }
+ 
++// Whether no word of the code sections is lwarx or stwcx. (data counts too, which only keeps the reservation code).
++// The program then never takes a reservation, so its stores have none to clear.
++static int llvm_no_reservations(const LoadedCodeSection* sections, u32 section_count) {
++    for (u32 i = 0; i < section_count; i++) {
++        const LoadedCodeSection* section = &sections[i];
++        for (u32 at = 0; section->data && at + 4u <= section->size; at += 4u) {
++            const u8* p = section->data + at;
++            const u32 raw = ((u32)p[0] << 24) | ((u32)p[1] << 16) | ((u32)p[2] << 8) | p[3];
++            const u32 xo = (raw >> 1) & 0x3FFu;
++            if (raw >> 26 == 31u && (xo == 20u || xo == 150u))
++                return 0;
++        }
++    }
++    return 1;
++}
++
+ static int llvm_code_address(const LoadedCodeSection* sections,
+                              u32 section_count, u32 address) {
+     for (u32 i = 0; i < section_count; i++) {
+@@ -582,6 +601,7 @@
+     options.profile_use_path = job->profile_use_path;
+     options.partition_seed = job->partition_seed;
+     options.state_in_memory = job->state_in_memory;
++    options.no_reservations = job->no_reservations;
+     options.emit_thinlto = 1;
+     options.thinlto_path = job->thinlto_path;
+     options.fixed_memory_layout = 1;
+@@ -792,6 +812,7 @@
+         fprintf(stderr, "error: invalid or duplicate LLVM target set\n");
+         return 0;
+     }
++    const int no_reservations = llvm_no_reservations(sections, section_count);
+     char stem[1024];
+     char header_path[1100];
+     char symbol_header_path[1100];
+@@ -1011,6 +1032,7 @@
+                 target_job->profile_use_path = options->profile_use_path;
+                 target_job->partition_seed = options->partition_seed;
+                 target_job->state_in_memory = options->state_in_memory;
++                target_job->no_reservations = no_reservations;
+                 target_job->ram_size = GC_MAIN_RAM_SIZE;
+                 target_job->mem2_size = cpu == DOLRECOMP_CPU_GEKKO
+                                              ? 0u
+diff --git a/src/backend/llvm/emitter.cpp b/src/backend/llvm/emitter.cpp
+--- a/src/backend/llvm/emitter.cpp
++++ b/src/backend/llvm/emitter.cpp
+@@ -32,6 +32,7 @@
+       symbol_suffix_(options.symbol_suffix ? options.symbol_suffix : ""),
+       fixed_memory_layout_(options.fixed_memory_layout != 0),
+       state_in_memory_(options.state_in_memory != 0),
++      no_reservations_(options.no_reservations != 0),
+       expected_ram_size_(options.ram_size),
+       expected_mem2_size_(options.mem2_size) {
+   const Triple triple(module_.getTargetTriple());
+diff --git a/src/backend/llvm/emitter.h b/src/backend/llvm/emitter.h
+--- a/src/backend/llvm/emitter.h
++++ b/src/backend/llvm/emitter.h
+@@ -278,6 +278,7 @@
+   std::string symbol_suffix_;
+   bool fixed_memory_layout_ = false;
+   bool state_in_memory_ = false;
++  bool no_reservations_ = false;
+   u32 expected_ram_size_ = 0;
+   u32 expected_mem2_size_ = 0;
+   u32 current_pc_ = 0;
+diff --git a/src/backend/llvm/llvm_backend.h b/src/backend/llvm/llvm_backend.h
+--- a/src/backend/llvm/llvm_backend.h
++++ b/src/backend/llvm/llvm_backend.h
+@@ -65,6 +65,7 @@
+     u32 mem2_size;
+     u64 partition_seed;
+     int state_in_memory;
++    int no_reservations;  // the program has no lwarx / stwcx.: stores leave the reservation alone
+     const DolLLVMFunctionRange* function_ranges;
+     u32 function_range_count;
+     const u32* entry_points;
+diff --git a/src/backend/llvm/memory.cpp b/src/backend/llvm/memory.cpp
+--- a/src/backend/llvm/memory.cpp
++++ b/src/backend/llvm/memory.cpp
+@@ -162,6 +162,8 @@
+ }
+ 
+ void FunctionEmitter::clearReservation(Value *address) {
++  if (no_reservations_)
++    return;
+   Value *valid = builder_.CreateLoad(Type::getInt1Ty(context_),
+                                      state_[DOLIR_STATE_RESERVE_VALID]);
+   Value *reserved = builder_.CreateLoad(Type::getInt32Ty(context_),

@@ -1,0 +1,98 @@
+diff --git a/GXRuntime/src/core/cpu_interpreter_float.c b/GXRuntime/src/core/cpu_interpreter_float.c
+--- a/GXRuntime/src/core/cpu_interpreter_float.c
++++ b/GXRuntime/src/core/cpu_interpreter_float.c
+@@ -287,9 +287,53 @@
+     return f64_value(bits);
+ }
+ 
++/* The usual case of the single-precision helpers: the result is a zero or a normal single, away from the
++ * smallest exponent, so nothing rounds up into the normals and non-IEEE mode has nothing left to flush.
++ * Such a result comes from finite operands only: no exception, no NaN to choose, just the class. */
++static inline bool usual_single(f32 value, u32* fprf) {
++    u32 bits;
++    memcpy(&bits, &value, sizeof(bits));
++    u32 magnitude = bits & 0x7FFFFFFFu;
++    if (magnitude == 0) {
++        *fprf = bits ? 0x12u << 12 : 0x02u << 12;
++        return true;
++    }
++    *fprf = bits != magnitude ? 0x08u << 12 : 0x04u << 12;
++    return magnitude - 0x01000000u < 0x7F800000u - 0x01000000u;
++}
++
++/* force_25_bit without its loop. False for a denormal, which rounds at another bit. */
++static inline bool round_25_bit(f64 value, f64* rounded) {
++    u64 bits = f64_bits(value);
++    if ((bits & 0x7FF0000000000000ull) == 0 && (bits << 1) != 0)
++        return false;
++    *rounded = f64_value((bits & 0xFFFFFFFFF8000000ull) + (bits & 0x0000000008000000ull));
++    return true;
++}
++
++static inline void write_usual_single(CPUState* cpu, u8 d, f32 value, u32 fprf) {
++    cpu->fpr[d] = (f64)value;
++    cpu->ps1[d] = (f64)value;
++    cpu->fpscr = (cpu->fpscr & ~(0x1Fu << 12)) | fprf;
++}
++
+ bool ppc_fma(CPUState* cpu, f64 a, f64 c, f64 b, bool single,
+              bool subtract, bool negative, f64* output) {
+     f64 addend = subtract ? -b : b;
++    f64 usual_c;
++    if (single && round_25_bit(c, &usual_c)) {
++        f64 fused = fma(a, usual_c, addend);
++        f32 rounded = (f32)fused;
++        if (negative)
++            rounded = -rounded;
++        u32 fprf;
++        /* a tie of the double takes the careful way below */
++        if ((f64_bits(fused) & 0x1FFFFFFFull) != 0x10000000ull && usual_single(rounded, &fprf)) {
++            cpu->fpscr = (cpu->fpscr & ~(0x1Fu << 12)) | fprf;
++            *output = (f64)rounded;
++            return true;
++        }
++    }
+     f64 result;
+ 
+     if (!single) {
+@@ -543,18 +587,40 @@
+ }
+ 
+ void ppc_fadds(CPUState* cpu, u8 d, u8 a, u8 b) {
++    f32 usual = (f32)(cpu->fpr[a] + cpu->fpr[b]);
++    u32 fprf;
++    if (usual_single(usual, &fprf)) {
++        write_usual_single(cpu, d, usual, fprf);
++        return;
++    }
+     FPRes sum = ni_add(cpu, cpu->fpr[a], cpu->fpr[b]);
+     if (!fp_invalid_gated(cpu, &sum))
+         fp_write_single(cpu, d, force_single(cpu, sum.value));
+ }
+ 
+ void ppc_fsubs(CPUState* cpu, u8 d, u8 a, u8 b) {
++    f32 usual = (f32)(cpu->fpr[a] - cpu->fpr[b]);
++    u32 fprf;
++    if (usual_single(usual, &fprf)) {
++        write_usual_single(cpu, d, usual, fprf);
++        return;
++    }
+     FPRes diff = ni_sub(cpu, cpu->fpr[a], cpu->fpr[b]);
+     if (!fp_invalid_gated(cpu, &diff))
+         fp_write_single(cpu, d, force_single(cpu, diff.value));
+ }
+ 
+ void ppc_fmuls(CPUState* cpu, u8 d, u8 a, u8 c) {
++    f64 usual_c;
++    if (round_25_bit(cpu->fpr[c], &usual_c)) {
++        f32 usual = (f32)(cpu->fpr[a] * usual_c);
++        u32 fprf;
++        if (usual_single(usual, &fprf)) {
++            write_usual_single(cpu, d, usual, fprf);
++            cpu->fpscr &= ~(FPSCR_FI_BIT | FPSCR_FR_BIT);
++            return;
++        }
++    }
+     f64 c_value = force_25bit_c(cpu->fpr[c]);
+     FPRes product = ni_mul(cpu, cpu->fpr[a], c_value);
+     if (!fp_invalid_gated(cpu, &product)) {
