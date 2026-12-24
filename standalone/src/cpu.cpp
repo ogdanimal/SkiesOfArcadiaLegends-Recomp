@@ -1098,7 +1098,7 @@ void RunCpu()
       if (q >= 0x80004000 && q <= 0x817fff00 && !(q & 3) &&
           Read32(q+132) == 0 && Read32(q+76) != 0 &&
           Read32(q+68) != 1 && Read32(q) == 3 && Read32(q+16) == 1 &&
-          (Read8(q+92) == 2 || Read8(q+92) == 4 || (Read8(q+92) == 7 && mapdecode::current && (mapdecode::current->offset!=0x08fb8000 || foldModel))) && Read32(s_wait.queue+4) == 1)
+          (Read8(q+92) == 2 || Read8(q+92) == 4 || (Read8(q+92) == 7 && mapdecode::current && (!mapdecode::current->model || foldModel))) && Read32(s_wait.queue+4) == 1)
       {
         const auto key = q | (Read8(q+92) >> 1);
         const auto step = g_cycles - pollTick;
@@ -1184,6 +1184,11 @@ void RunCpu()
   Log("[mapfold] %llu trips\n", static_cast<unsigned long long>(folded));
   Log("[loadwait] %llu trips\n", static_cast<unsigned long long>(s_load_wait.trips));
   Log("[entrywait] %llu skips\n", static_cast<unsigned long long>(musicwait::entry_skips));
+  Log("[tuning] acted: music on return %llu, music on entry %llu, voices %llu, headers %llu, %s\n",
+      static_cast<unsigned long long>(musicwait::return_skips),
+      static_cast<unsigned long long>(musicwait::entry_skips - musicwait::voice_skips),
+      static_cast<unsigned long long>(musicwait::voice_skips), static_cast<unsigned long long>(dspwait::skips),
+      DiTuningReport().c_str());
   Log("[cpu] stopped after %llu dispatches (%llu fallback instructions, %llu wait skips), %llu cycles (%.2f s guest)\n",
       static_cast<unsigned long long>(dispatches), static_cast<unsigned long long>(s_fallback_instructions),
       static_cast<unsigned long long>(s_wait_skips), static_cast<unsigned long long>(g_cycles),

@@ -4,13 +4,14 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <string_view>
 
 // Experiment for GEAE8P rev 0 only. Game thread only. The drive owns completion and IRQ timing.
 // Forget the optimization on any restore. Never serialize the optimization state.
 namespace musicwait
 {
 using U = std::uint64_t;
-inline U deadline{}, last{}, entry_skips{};
+inline U deadline{}, last{}, entry_skips{}, voice_skips{}, return_skips{};
 inline bool entry{}, voice{};
 inline U voice_dispatch{}, voice_next{}, voice_step{};
 
@@ -24,7 +25,7 @@ inline void reset()
   site = stack = 0;
 }
 
-inline void arm(bool ok, U offset, unsigned length, U until)
+inline void arm(bool ok, std::string_view file, U at, unsigned length, U until)
 {
   reset();
   static const bool enabled = [] {
@@ -35,11 +36,11 @@ inline void arm(bool ok, U offset, unsigned length, U until)
     return;
 
   // The five observed requests for m5980000 and k8000002 on the US map-99 return.
-  static constexpr struct Request { U offset; unsigned size; } requests[] = {
-      {0x58e80000, 0x6080}, {0x58e88000, 0x80000}, {0x58f08000, 0x2ba0},
-      {0x544d0000, 0x6c0}, {0x544d8000, 0xf940}};
+  static constexpr struct Request { const char* name; U at; unsigned size; } requests[] = {
+      {"m5980000.info", 0, 0x6080}, {"m5980000.samp", 0, 0x80000}, {"m5980000.samp", 0x80000, 0x2ba0},
+      {"k8000002.info", 0, 0x6c0}, {"k8000002.samp", 0, 0xf940}};
   for (const auto& request : requests)
-    if (request.offset == offset && request.size == length)
+    if (request.at == at && request.size == length && file == request.name)
       deadline = until;
 }
 
@@ -92,8 +93,9 @@ inline bool wait(const CPU& c, unsigned pc, U now, U next, Read read, U dispatch
       read(pc - 4) != (entry ? 0x4bfb88f5U : (pc == 0x80219394 ? 0x4bfb82fdU : 0x4bfb8159U)) ||
       (entry && (read(pc) != 0x2c03ffffU || read(pc + 4) != 0x41820008U)))
     return false;
-  if (entry)
-    ++entry_skips;
+  ++(entry ? entry_skips : return_skips);
+  if (voice)
+    ++voice_skips;
   last = 0;
   return true;
 }

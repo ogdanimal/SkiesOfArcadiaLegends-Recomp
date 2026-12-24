@@ -5,31 +5,33 @@
 #include <cstring>
 #include <cstdlib>
 #include <cstdio>
+#include <string_view>
 
 namespace mapdecode {
 using U=std::uint32_t;
 using Byte=std::uint8_t;
-// Limited to the observed US rev 0 return reads.
+// Limited to the observed US rev 0 return reads, by file name: a file's place on the disc isn't the same in the disc's
+// own table and in the one a Dolphin build's state holds.
 struct Asset {
- const char *name; U offset,packed,expanded;
+ const char *name; bool model; U packed,expanded;
  unsigned refills=0,attempts=0,accepted=0,verified=0,errors=0,bytes=0,bulk=0;
 };
 inline Asset assets[]={
- {"a099e.mld",0x1f2e0000,613040,1019904},
- {"a099aa.mld",0x1e320000,341024,570720},
- {"mg000.mld",0x08fb8000,312906,608064}
+ {"a099e.mld",false,613040,1019904},
+ {"a099aa.mld",false,341024,570720},
+ {"mg000.mld",true,312906,608064}
 };
 inline Asset* current=nullptr;
 inline U input=0,loaded=0;
 inline int mode=0;
 inline void reset(){current=nullptr;input=0;loaded=0;}
-inline void request(bool returning, bool model, std::uint64_t offset, U len, U dest){
+inline void request(bool returning, bool model, std::string_view file, std::uint64_t at, U len, U dest){
   reset();
   if(!mode||(!returning && !model)||dest>0x017e0000u)return;
   for(auto& a:assets){
-    if (a.offset==0x08fb8000 ? !model : !returning) continue;
-    if(offset<a.offset+16||offset>=a.offset+a.packed)continue;
-    U rel=U(offset-a.offset-16);
+    if ((a.model ? !model : !returning) || file!=a.name) continue;
+    if(at<16||at>=a.packed)continue;
+    U rel=U(at-16);
     if(rel%131072 || len!=std::min(131072u,(a.packed-16-rel+31u)&~31u))return;
     current=&a; ++a.refills;
     input=dest|0x80000000u;

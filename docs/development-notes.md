@@ -4460,6 +4460,24 @@ battle in the Valuan ship from walking to walking again, sound missing before ->
 - **Left:** 0.5 s of black while a battle off the world map loads its place, and up to 0.3 s without a new picture on
   the way out. The European and Japanese discs have none of the Deck tuning.
 
+## Six parts of the Deck tuning never acted for a player (2026-12-23)
+
+`SKIES_MUSIC_WAIT`, `SKIES_ENTRY_MUSIC_WAIT`, `SKIES_VOICE_WAIT`, `SKIES_ANTONIO_ENTRY`, `SKIES_MAP_DECODE` and
+`SKIES_MODEL_TRIAL` knew their files by their place on the disc. Those places came from save states of the Dolphin build,
+which lays an extracted game out anew; after loading one, the files are served there (`DiscAdoptGuestFst`). A normal start
+uses the disc's own table, so none of the six ever matched. The tests began with the same states and saw them act.
+
+- They go by file name and the place in the file now, so the layout doesn't matter. From a Dolphin build's state everything
+  is as before: the same cycles, reads, memory and pictures.
+- The log's last lines have `[tuning] acted: ...`, a count for each part. **Check it in every test of the tuning; a part
+  with 0 wasn't tested.**
+- `SKIES_DISC_TABLE=1` puts the disc's own offsets into the file table of a Dolphin build's state as it loads, so its scene
+  reads files where a player's start does. Use it, or a memory card (`--continue N`), for every measurement.
+- The unpacking of the three files (`mapdecode.h`) compared with the game's own code, `SKIES_MAP_DECODE=verify`, with the
+  disc's table: 280,358 steps, no difference.
+- Only the USA disc has the Deck tuning. The European and Japanese files have the same names, a few with other sizes
+  (Japan: `a099aa.mld`, `mg000.mld`, `stv00`, `stv01`), and the code is split elsewhere, which changes the cycle counts.
+
 ## Invincible froze a battle at a knock-out hit (2026-12-22, ws44)
 
 With Invincible on, any hit that would have knocked a party member out stopped the battle for good: the picture kept

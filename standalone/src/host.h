@@ -176,7 +176,7 @@ struct DiscReadStats
 };
 bool DiscRead(u64 offset, void* out, u32 length, DiscReadStats* stats = nullptr);
 void DiscPrefetchReturn();
-std::string DiscPathAt(u64 offset);  // the file at a disc offset, relative to the game folder (traces)
+std::string DiscPathAt(u64 offset, u64* place = nullptr);  // the file at a disc offset, relative to the game folder (traces)
 const u8* DiscHeader();  // boot.bin (0x440 bytes)
 // The console region the game boots on: the disc's, except the European game, which runs as an NTSC-U
 // game as in the Dolphin build (SConfig::SetPathsAndGameMetadata): its render mode follows the TV format
@@ -305,6 +305,7 @@ constexpr u32 ARAM_SIZE = 0x01000000;
 
 void DiInit();
 void DiObserveField();
+std::string DiTuningReport();  // how often each part of the Steam Deck tuning in hw_di.cpp acted
 bool DiReturning();  // selective US world-map reload only
 u32 DiRead32(u32 offset);
 void DiWrite32(u32 offset, u32 value);

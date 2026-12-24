@@ -11,7 +11,7 @@
 namespace dspwait
 {
 using U = std::uint64_t;
-inline U deadline{}, last{};
+inline U deadline{}, last{}, skips{};
 inline unsigned site{}, stack{};
 
 inline void reset()
@@ -59,6 +59,7 @@ inline bool wait(const CPU& c, unsigned pc, U now, U next, Read read)
     return false;
 
   last = 0;
+  ++skips;
   return true;
 }
 }

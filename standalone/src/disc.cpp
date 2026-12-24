@@ -237,6 +237,8 @@ bool DiscOpen(const std::string& game_dir, const std::string& dol_path)
 // offsets: the files are served at the RAM table's offsets, matched by path. The system files the
 // game reads only at boot (main.dol, fst.bin) go when the layout changes, so they can't shadow a
 // file. A table the same as the disc's (this host's own states) changes nothing.
+// SKIES_DISC_TABLE=1, for tests: the other way round, the state's table gets the disc's own offsets, so a scene from a
+// Dolphin build's state reads its files where a player's normal start does.
 void DiscAdoptGuestFst()
 {
   namespace fs = std::filesystem;
@@ -268,6 +270,8 @@ void DiscAdoptGuestFst()
   }();
   if (files.empty())
     return;
+  static const bool disc_table = std::getenv("SKIES_DISC_TABLE") != nullptr;
+  std::vector<std::pair<u32, u32>> own;  // table entry, the disc's offset
   std::vector<Extent> adopted;
   std::vector<std::pair<u32, fs::path>> dirs{{count, files}};
   u32 moved = 0;
@@ -295,10 +299,18 @@ void DiscAdoptGuestFst()
     e.path = key;
     if (e.offset != s_extents[it->second].offset)
       ++moved;
+    own.emplace_back(start + i * 12 + 4, static_cast<u32>(s_extents[it->second].offset));
     adopted.push_back(std::move(e));
   }
   if (moved == 0)
     return;
+  if (disc_table)
+  {
+    for (const auto& [entry, offset] : own)
+      Write32(entry, offset);
+    Log("[disc] the state's file table: %u of its files put back at the disc's own offsets (SKIES_DISC_TABLE)\n", moved);
+    return;
+  }
   for (Extent& e : s_extents)
   {
     if (!e.data.empty() && e.path != "main.dol" && e.path != "fst.bin")
@@ -325,7 +337,7 @@ const std::vector<u8>& DiscDol()
   return s_dol;
 }
 
-std::string DiscPathAt(u64 offset)
+std::string DiscPathAt(u64 offset, u64* place)
 {
   auto it = std::upper_bound(s_extents.begin(), s_extents.end(), offset,
                              [](u64 value, const Extent& e) { return value < e.offset; });
@@ -334,6 +346,8 @@ std::string DiscPathAt(u64 offset)
   --it;
   if (offset >= it->offset + it->size)
     return {};
+  if (place)
+    *place = offset - it->offset;
   return it->path.empty() ? std::string("(system)") : std::filesystem::path(it->path).filename().string();
 }
 

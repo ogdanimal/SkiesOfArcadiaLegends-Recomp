@@ -208,18 +208,21 @@ bool AntonioEntryRead(u64 offset, u32 length)
       Read32(0x803475cc) != 7)
     return false;
 
-  const auto file = DiscPathAt(offset);
+  // By name and place in the file: where a file is on the disc differs between the disc's own table and the one in
+  // a Dolphin build's state (DiscAdoptGuestFst)
+  u64 at = 0;
+  const auto file = DiscPathAt(offset, &at);
+  const auto header_or = [&](u32 rest) { return (at == 0 && length == 0x20) || (at == 0x10 && length == rest); };
   if (file == "epevent.evp")
-    return (offset == 0xb08000 && length == 0x20) || (offset == 0xb08010 && length == 0x50e0);
+    return header_or(0x50e0);
   if (file == "stsicon.mld")
-    return (offset == 0x6378000 && length == 0x20) || (offset == 0x6378010 && length == 0x1880);
+    return header_or(0x1880);
   if (file == "s003.sml")
-    return (offset == 0xcc8000 && length == 0x20) ||
-           (offset >= 0xcc8010 && offset < 0xde8010 && (offset - 0xcc8010) % 0x20000 == 0 &&
-            length == 0x20000) ||
-           (offset == 0xde8010 && length == 0x8940);
+    return (at == 0 && length == 0x20) ||
+           (at >= 0x10 && at < 0x120010 && (at - 0x10) % 0x20000 == 0 && length == 0x20000) ||
+           (at == 0x120010 && length == 0x8940);
   if (file == "s003.sst")
-    return (offset == 0xdf8000 && length == 0x20) || (offset == 0xdf8010 && length == 0x1a0);
+    return header_or(0x1a0);
   return false;
 }
 
@@ -285,12 +288,27 @@ bool BattleEffectRead(u64 offset, u32 length)
          (length == 0x60 && name.ends_with(".dsp"));
 }
 
+// How many reads each of these made faster: a test that starts from a state with another file table, or anywhere a
+// player doesn't, can pass with a switch that never acts (DiTuningReport)
+u64 s_battle_reads = 0, s_boss_reads = 0, s_info_reads = 0, s_effect_reads = 0;
+
+bool WithoutSeek(u64 offset, u32 length)
+{
+  u64* const count = BattleRead(offset)                 ? &s_battle_reads :
+                     AntonioEntryRead(offset, length)   ? &s_boss_reads :
+                     EntryInfoRead(offset, length)      ? &s_info_reads :
+                     BattleEffectRead(offset, length)   ? &s_effect_reads :
+                                                          nullptr;
+  if (count)
+    ++*count;
+  return count != nullptr;
+}
+
 // Cycles until a read of LENGTH bytes at OFFSET completes, and the buffer's state after it
 // (ScheduleReads; Dolphin completes each ECC block apart, but the game sees only the last one's interrupt)
 u64 ReadLatency(u64 offset, u32 length)
 {
-  if (Fast() || (s_battle_enabled && (BattleRead(offset) || AntonioEntryRead(offset, length) || EntryInfoRead(offset, length) ||
-                                         BattleEffectRead(offset, length))))
+  if (Fast() || (s_battle_enabled && WithoutSeek(offset, length)))
     return CPU_HZ / 10000 + static_cast<u64>(length) * (CPU_HZ / 1000000) / 16;
   const u64 now = Now();
   bool seek = false;
@@ -429,9 +447,11 @@ bool DmaRead(u64 disc_offset, u32 source_length)
       const char* value=std::getenv("SKIES_MODEL_TRIAL");
       return value && std::string_view(value)=="1";
     }();
-    const bool entryModel = ok && model && s_battle_enabled && disc_offset>=0x08fb8010 &&
-      disc_offset<0x08fb8000+312906 && DiscPathAt(disc_offset)=="mg000.mld";
-    mapdecode::request(ok && s_battle_enabled && s_phase==BattleDrive::Returning,entryModel,disc_offset,length,s_dimar);
+    const bool returning = ok && s_battle_enabled && s_phase == BattleDrive::Returning;
+    u64 at = 0;
+    const std::string file = returning || (ok && model && s_battle_enabled) ? DiscPathAt(disc_offset, &at) : std::string();
+    const bool entryModel = ok && model && s_battle_enabled && at >= 0x10 && file == "mg000.mld";
+    mapdecode::request(returning, entryModel, file, at, length, s_dimar);
     if (timing)
     {
       const auto elapsed = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start);
@@ -511,10 +531,14 @@ void Execute()
     break;
   }
   const u64 music_return = s_return_start ? s_return_start : s_music_restored_return;
+  u64 file_at = 0;
+  const std::string file = s_battle_enabled && !error && command == 0xa8 && (s_cmd[0] & 255) != 0x40 ?
+                               DiscPathAt(static_cast<u64>(s_cmd[1]) << 2, &file_at) :
+                               std::string();
   musicwait::arm(!error && command == 0xa8 && (s_cmd[0] & 255) != 0x40 && s_battle_enabled &&
                      s_on_world_map && s_phase == BattleDrive::Normal && music_return &&
                      Now() >= music_return && Now() - music_return < 12ULL * CPU_HZ,
-                 static_cast<u64>(s_cmd[1]) << 2, std::min(s_dilength, s_cmd[2]), Now() + latency);
+                 file, file_at, std::min(s_dilength, s_cmd[2]), Now() + latency);
   // Probe the same SDK poll loop on battle entry without changing media timing.
   static const bool entry_wait = [] {
     const char* option = std::getenv("SKIES_ENTRY_MUSIC_WAIT");
@@ -523,7 +547,6 @@ void Execute()
   if (entry_wait && !error && command == 0xa8 && (s_cmd[0] & 255) != 0x40 &&
       s_battle_enabled && std::string_view(ModuleGameId()) == "GEAE8P" && !musicwait::deadline)
   {
-    const u64 offset = static_cast<u64>(s_cmd[1]) << 2;
     const u32 length = std::min(s_dilength, s_cmd[2]);
     // The alternate voice bank uses the same SDK status query. Only arm
     // this experiment for the exact pending US transfer. The existing PC,
@@ -532,23 +555,21 @@ void Execute()
       const char* option = std::getenv("SKIES_VOICE_WAIT");
       return option && std::string_view(option) == "1";
     }();
-    if (voice_wait && offset == 0x59258000 && length == 0x53e0 &&
-        DiscPathAt(offset) == "stv00.info")
+    if (voice_wait && file_at == 0 && length == 0x53e0 && file == "stv00.info")
     {
       musicwait::voice = true;
       musicwait::deadline = Now() + latency;
       musicwait::entry = true;
     }
 
-    struct EntryRead { u64 pos; u32 bytes; const char* name; };
+    struct EntryRead { u64 at; u32 bytes; const char* name; };
     static constexpr EntryRead reads[] = {
-        {0x57bc8000, 0x80000, "m0459.samp"}, {0x57c48000, 0x16a0, "m0459.samp"},
-        {0x57bc0000, 0x79a0, "m0459.info"}, {0x57c68000, 0x80000, "m0460.samp"},
-        {0x57ce8000, 0x1f240, "m0460.samp"}, {0x57c50000, 0x168c0, "m0460.info"},
-        {0x592b0000, 0x40140, "stv01.samp"}, {0x592a8000, 0x53e0, "stv01.info"}};
+        {0, 0x80000, "m0459.samp"}, {0x80000, 0x16a0, "m0459.samp"}, {0, 0x79a0, "m0459.info"},
+        {0, 0x80000, "m0460.samp"}, {0x80000, 0x1f240, "m0460.samp"}, {0, 0x168c0, "m0460.info"},
+        {0, 0x40140, "stv01.samp"}, {0, 0x53e0, "stv01.info"}};
     for (const auto& read : reads)
     {
-      if (read.pos == offset && read.bytes == length && DiscPathAt(offset) == read.name)
+      if (read.at == file_at && read.bytes == length && file == read.name)
       {
         musicwait::deadline = Now() + latency;
         musicwait::entry = true;
@@ -560,11 +581,20 @@ void Execute()
   dspwait::reset();
   if (s_battle_enabled && dspwait::enabled() && !error && command == 0xa8 &&
       (s_cmd[0] & 255) != 0x40 && std::min(s_dilength, s_cmd[2]) == 96 &&
-      dspwait::header(DiscPathAt(static_cast<u64>(s_cmd[1]) << 2)))
+      dspwait::header(file))
     dspwait::deadline = Now() + latency;
   Schedule(EV_DI, latency, Complete);
 }
 }  // namespace
+
+std::string DiTuningReport()
+{
+  std::string text = "reads: battle " + std::to_string(s_battle_reads) + ", first boss " + std::to_string(s_boss_reads) +
+                     ", entry info " + std::to_string(s_info_reads) + ", attacks " + std::to_string(s_effect_reads) + ", unpacked:";
+  for (const mapdecode::Asset& a : mapdecode::assets)
+    text += std::string(" ") + a.name + " " + std::to_string(a.accepted);
+  return text;
+}
 
 bool DiReturning()
 {
