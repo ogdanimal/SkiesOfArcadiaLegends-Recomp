@@ -71,7 +71,7 @@ extern "C" {
 void aurora_backend_write_raw(const void* data, u32 size);
 bool aurora_backend_drain_if_over(u32 bytes);
 void aurora_backend_replay_context(int enter);
-int aurora_backend_keep_picture(int slot);
+int aurora_backend_keep_picture_before_copy(int slot, int clears);
 int aurora_backend_in_replay_context(void);
 unsigned aurora_backend_texture_frame(void);
 void aurora_backend_replay_texture_frame(unsigned frame);
@@ -3570,7 +3570,9 @@ bool Replay(const Frame& frame, const std::vector<u8>& stream, int slot)
   Feed(stream.data() + pos, copy_at > pos ? copy_at - pos : 0);
   s_ms[3] += Ms(t0);
   t0 = Clock::now();
-  const bool kept = aurora_backend_keep_picture(slot) != 0;
+  const u8* const copy = stream.data() + copy_at;  // the trigger's bit 11: with a clear
+  const bool clears = stream.size() >= 5 && copy[0] == 0x61 && copy[1] == 0x52 && (copy[3] & 0x08) != 0;
+  const bool kept = aurora_backend_keep_picture_before_copy(slot, clears ? 1 : 0) != 0;
   s_ms[4] += Ms(t0);
   t0 = Clock::now();
   Feed(stream.data() + std::max(pos, copy_at), stream.size() - std::max(pos, copy_at));
@@ -3713,6 +3715,7 @@ InterpHandoff InterpFrameEndGame()
   handoff.wanted = Wanted();
   handoff.display = handoff.wanted && Mode() == 2 && VideoThreaded();  // the timeline is the video thread's
   handoff.cycles = g_cycles;
+  handoff.copy_clears = GpuXfbCopyClears();
   if (handoff.wanted != s_on_game)
   {
     s_on_game = handoff.wanted;
@@ -3901,7 +3904,7 @@ int InterpFrameEndVideo(const InterpHandoff& handoff, int real_slot, u64 id, dou
   if (fits)
   {
     const auto t0 = Clock::now();
-    s_pending.replay = aurora_backend_keep_picture(real_slot) != 0;
+    s_pending.replay = aurora_backend_keep_picture_before_copy(real_slot, handoff.copy_clears ? 1 : 0) != 0;
     s_pending.keep_seconds = std::chrono::duration<double>(Clock::now() - t0).count();
     s_ms[0] += s_pending.keep_seconds * 1e3;
   }

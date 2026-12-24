@@ -1,0 +1,608 @@
+--- a/GXRuntime/backends/aurora/aurora_graphics.cpp
++++ b/GXRuntime/backends/aurora/aurora_graphics.cpp
+@@ -946,7 +946,9 @@
+     s_kept_pictures = {};
+ }
+ 
+-int aurora_backend_keep_picture(int slot) {
++// clears: the next command is a display copy with the clear bit. When it clears colour, alpha and depth, the EFB
++// itself isn't stored after this picture (gfx::discard_efb_after_pass).
++int aurora_backend_keep_picture_before_copy(int slot, int clears) {
+     if (!gx_aurora::g_initialized || !gx_aurora::g_frame_open || slot < 0 ||
+         slot >= static_cast<int>(s_kept_pictures.size()))
+         return 0;
+@@ -958,10 +960,16 @@
+     if (!dst.texture || dst.size.width != src.size.width || dst.size.height != src.size.height ||
+         dst.format != src.format)
+         dst = aurora::webgpu::create_render_texture(src.size.width, src.size.height, false);
++    if (clears != 0 && aurora::gx::display_copy_clears_all())
++        aurora::gfx::discard_efb_after_pass();
+     aurora::gfx::copy_present_source_to(dst);
+     return 1;
+ }
+ 
++int aurora_backend_keep_picture(int slot) {
++    return aurora_backend_keep_picture_before_copy(slot, 0);
++}
++
+ void aurora_backend_present_kept(int slot) {
+     if (!gx_aurora::g_initialized)
+         return;
+--- a/GXRuntime/graphics/aurora/lib/aurora.cpp
++++ b/GXRuntime/graphics/aurora/lib/aurora.cpp
+@@ -6,6 +6,7 @@
+ 
+ #ifdef AURORA_ENABLE_GX
+ #include "gfx/common.hpp"
++#include "gfx/wait_stats.hpp"
+ #include "gfx/overlay.hpp"
+ #include "gfx/efb_readback.hpp"
+ #include "gfx/render_worker.hpp"
+@@ -345,14 +346,29 @@
+                   imguiDrawData = std::move(imguiDrawData)](wgpu::CommandEncoder& encoder) {
+     // A scheduled present: the frame's passes go to the GPU now, the present blit and the present itself at
+     // the host's time
+-    if (const auto at = std::chrono::steady_clock::time_point{std::chrono::nanoseconds{presentAt}};
+-        presentAt > 0 && at > std::chrono::steady_clock::now()) {
++    // Local (fork), measuring only: AURORA_SUBMIT_BEFORE_ACQUIRE=1 does so for a late frame too, before the wait for a
++    // surface texture (no proven gain on the Pocket 5).
++    static const bool submitFirst = [] {
++      const char* env = std::getenv("AURORA_SUBMIT_BEFORE_ACQUIRE");
++      return env != nullptr && env[0] != '0';
++    }();
++    const auto at = std::chrono::steady_clock::time_point{std::chrono::nanoseconds{presentAt}};
++    const bool scheduled = presentAt > 0 && at > std::chrono::steady_clock::now();
++    if (scheduled || (submitFirst && presentAt >= 0)) {
+       const wgpu::CommandBufferDescriptor framePassesDescriptor{.label = "Frame passes command buffer"};
+       const auto framePasses = encoder.Finish(&framePassesDescriptor);
+-      g_queue.Submit(1, &framePasses);
++      {
++        const gfx::wait_stats::Timer timer{gfx::wait_stats::Submit};
++        g_queue.Submit(1, &framePasses);
++      }
+       static constexpr wgpu::CommandEncoderDescriptor PresentEncoderDescriptor{.label = "Present encoder"};
+       encoder = webgpu::g_device.CreateCommandEncoder(&PresentEncoderDescriptor);
+-      gfx::restore_pacing::wait_until(at);
++      if (scheduled) {
++        const gfx::wait_stats::Timer timer{gfx::wait_stats::PresentTime};
++        gfx::restore_pacing::wait_until(at);
++      } else {
++        gfx::wait_stats::count_early_submit();
++      }
+     }
+     // A negative time: a frame the host doesn't show (more of them than the display takes)
+     const bool unseen = presentAt < 0;
+@@ -364,7 +380,10 @@
+       if (!unseen && window::is_presentable() && g_surface) {
+         ZoneScopedN("Acquire texture");
+         wgpu::SurfaceTexture surfaceTexture;
+-        g_surface.GetCurrentTexture(&surfaceTexture);
++        {
++          const gfx::wait_stats::Timer timer{gfx::wait_stats::Acquire};
++          g_surface.GetCurrentTexture(&surfaceTexture);
++        }
+         surfaceStatus = surfaceTexture.status;
+         if (surfaceStatus == wgpu::SurfaceGetCurrentTextureStatus::SuccessOptimal) {
+           currentTexture = std::move(surfaceTexture.texture);
+@@ -451,6 +470,7 @@
+     const auto buffer = encoder.Finish(&cmdBufDescriptor);
+     {
+       ZoneScopedN("Queue Submit");
++      const gfx::wait_stats::Timer timer{gfx::wait_stats::Submit};
+       g_queue.Submit(1, &buffer);
+     }
+     webgpu::gpu_prof::after_submit();
+@@ -460,6 +480,7 @@
+       {
+         window::SurfaceLock surfaceLock;
+         if (window::is_presentable()) {
++          const gfx::wait_stats::Timer timer{gfx::wait_stats::Present};
+           status = g_surface.Present();
+         }
+       }
+@@ -500,6 +521,7 @@
+       }
+     }
+     gfx::after_submit();
++    gfx::wait_stats::frame();
+ 
+     TracyPlotConfig("aurora: lastVertSize", tracy::PlotFormatType::Memory, false, true, 0);
+     TracyPlotConfig("aurora: lastUniformSize", tracy::PlotFormatType::Memory, false, true, 0);
+--- a/GXRuntime/graphics/aurora/lib/gfx/common.cpp
++++ b/GXRuntime/graphics/aurora/lib/gfx/common.cpp
+@@ -1,4 +1,5 @@
+ #include "common.hpp"
++#include "wait_stats.hpp"
+ 
+ #include "clear.hpp"
+ #include "depth_peek.hpp"
+@@ -638,6 +639,44 @@
+   push_command(CommandType::SetScissor, Command::Data{.setScissor = g_cachedScissor});
+ }
+ 
++bool clear_at_pass_start(bool clearColor, bool clearAlpha, bool clearDepth, const Vec4<float>& color, float depth) {
++  // The display copy's clear in a pass that goes on from another one (frame interpolation: the kept picture and the
++  // context swaps cut the frame before it). While that pass holds no draw, a clear of the whole target is its load
++  // op: nothing is loaded that the clear would overwrite, and no full-screen quad is drawn.
++  static const bool enabled = [] {
++    const char* env = std::getenv("AURORA_CLEAR_AT_PASS_START");
++    return env == nullptr || env[0] != '0';
++  }();
++  if (!enabled || g_currentRenderPass == UINT32_MAX || g_inOffscreen || clearColor != clearAlpha ||
++      (!clearColor && !clearDepth)) {
++    return false;
++  }
++  auto& pass = current_render_passes()[g_currentRenderPass];
++  if (pass.sealed || pass.offscreen || !pass.hasDepth || !pass.paletteConvs.empty() || !pass.deferred.empty() ||
++      pass.colorLoadOp != wgpu::LoadOp::Undefined || pass.depthLoadOp != wgpu::LoadOp::Undefined) {
++    return false;
++  }
++  const ClipRect full{0, 0, static_cast<int32_t>(pass.targetSize.width), static_cast<int32_t>(pass.targetSize.height)};
++  if (g_cachedScissor != full) {
++    return false;
++  }
++  for (const auto& cmd : pass.commands) {
++    if (cmd.type != CommandType::SetViewport && cmd.type != CommandType::SetScissor) {
++      return false;
++    }
++  }
++  if (clearColor) {
++    pass.clearColor = true;
++    pass.clearColorValue = color;
++    ++g_efbEpoch;
++  }
++  if (clearDepth) {
++    pass.clearDepth = true;
++    pass.clearDepthValue = depth;
++  }
++  return true;
++}
++
+ bool clear_at_frame_start(bool clearColor, bool clearAlpha, bool clearDepth, const Vec4<float>& color, float depth) {
+   // The first pass loads with a clear of colour and depth (begin_frame's values). While it holds no draw yet
+   // and the clear would cover the whole target (a clear draw is scissored), the clear's values can be the
+@@ -675,6 +714,26 @@
+ static bool g_continueEfb = false;
+ void continue_efb_next_frame() noexcept { g_continueEfb = true; }
+ 
++void discard_efb_after_pass() noexcept {
++  static const bool on = [] {
++    const char* env = std::getenv("AURORA_DISCARD_BEFORE_CLEAR");
++    return env == nullptr || env[0] != '0';
++  }();
++  if (!on || g_inOffscreen || g_recordingFrame == nullptr || g_currentRenderPass == UINT32_MAX) {
++    return;
++  }
++  auto& pass = current_render_passes()[g_currentRenderPass];
++  // A clear that has to be drawn is scissored: outside it, what is in the EFB stays
++  const ClipRect full{0, 0, static_cast<int32_t>(pass.targetSize.width), static_cast<int32_t>(pass.targetSize.height)};
++  if (pass.sealed || pass.offscreen || !pass.hasDepth || pass.hasStencil || g_cachedScissor != full) {
++    return;
++  }
++  pass.depthStoreOp = wgpu::StoreOp::Discard;
++  if (pass.msaaSamples > 1 && pass.resolveView) {
++    pass.colorStoreOp = wgpu::StoreOp::Discard;
++  }
++}
++
+ void copy_present_source_to(const webgpu::TextureWithSampler& dst) {
+   const auto& src = webgpu::present_source();
+   if (!src.texture || !dst.texture || g_recordingFrame == nullptr) {
+@@ -1304,6 +1363,7 @@
+ 
+ static size_t acquire_frame_slot() {
+   ZoneScopedN("Acquire frame slot");
++  const wait_stats::Timer timer{wait_stats::FrameSlot};
+   const auto waitStart = PresentClock::now();
+   while (true) {
+     if (const auto slot = g_frameSlots.try_acquire()) {
+@@ -1318,6 +1378,7 @@
+ 
+ static std::optional<size_t> acquire_mapped_staging_buffer() {
+   ZoneScopedN("Acquire mapped staging buffer");
++  const wait_stats::Timer timer{wait_stats::StagingMap};
+   while (true) {
+     if (auto slot = g_stagingSlots.try_acquire()) {
+       if (wait_for_staging_buffer(*slot)) {
+@@ -1666,6 +1727,49 @@
+ }
+ } // namespace copy_dump
+ 
++// Local (fork): an EFB pass that keeps what it loads and draws nothing (a copy straight after a copy, the EFB
++// swapped or continued before a draw) leaves colour, depth and the resolved picture as the pass before stored
++// them: every EFB pass resolves, and nothing else writes the resolved texture. A tile-based GPU still reads and
++// writes the whole target for it, with MSAA every sample. AURORA_KEEP_EMPTY_PASSES=1: rendered as before.
++static bool keeps_efb(const RenderPass& pass) {
++  static const bool keep = [] {
++    const char* env = std::getenv("AURORA_KEEP_EMPTY_PASSES");
++    return env != nullptr && std::atoi(env) != 0;
++  }();
++  return !keep && !pass.offscreen && !pass.hasStencil && !pass.clearColor && !pass.clearDepth &&
++         pass.colorLoadOp == wgpu::LoadOp::Undefined && pass.depthLoadOp == wgpu::LoadOp::Undefined &&
++         std::none_of(pass.commands.begin(), pass.commands.end(),
++                      [](const Command& command) { return command.type == CommandType::Draw; });
++}
++
++// Local (fork): AURORA_GPU_PROF_PASSES=1: what a pass is, as its name in the GPU summary
++static std::string prof_pass_name(const RenderPass& pass, uint32_t passIndex, uint32_t draws) {
++  const auto load = [](wgpu::LoadOp op, bool clear) {
++    return op == wgpu::LoadOp::Clear || (op == wgpu::LoadOp::Undefined && clear) ? "clear" : "load";
++  };
++  const auto store = [](wgpu::StoreOp op) { return op == wgpu::StoreOp::Discard ? "discard" : "store"; };
++  std::string_view kind = pass.label;
++  while (!kind.empty() && ((kind.back() >= '0' && kind.back() <= '9') || kind.back() == ' ')) {
++    kind.remove_suffix(1);
++  }
++  std::string name = fmt::format("{} #{} {}x{} {}x color {}/{}{}", kind.empty() ? "Render pass" : kind, passIndex,
++                                 pass.targetSize.width, pass.targetSize.height, pass.msaaSamples,
++                                 load(pass.colorLoadOp, pass.clearColor), store(pass.colorStoreOp),
++                                 pass.resolveView ? "+resolve" : "");
++  if (pass.depthStencilView && pass.hasDepth) {
++    name += fmt::format(" depth {}/{}", load(pass.depthLoadOp, pass.clearDepth), store(pass.depthStoreOp));
++  }
++  if (pass.resolveTarget) {
++    name += fmt::format(", ends: copy {}x{}+{}+{} to {}x{} fmt {}", pass.resolveRect.width, pass.resolveRect.height,
++                        pass.resolveRect.x, pass.resolveRect.y, pass.resolveTarget->size.width,
++                        pass.resolveTarget->size.height, static_cast<unsigned>(pass.resolveFormat));
++  } else {
++    name += pass.offscreen ? ", ends: offscreen done" : pass.observable ? ", ends: EFB goes on" : ", ends: frame";
++  }
++  webgpu::gpu_prof::note_draws(name, draws);
++  return name;
++}
++
+ static void render(wgpu::CommandEncoder& cmd, FramePacket& frame, RenderPass& passInfo, uint32_t passIndex) {
+   ZoneScoped;
+   if (!passInfo.sealed) {
+@@ -1680,53 +1784,61 @@
+     return;
+   }
+ 
+-  const std::array attachments{
+-      wgpu::RenderPassColorAttachment{
+-          .view = passInfo.colorView,
+-          .resolveTarget = passInfo.resolveView,
+-          .loadOp = passInfo.colorLoadOp != wgpu::LoadOp::Undefined
+-                        ? passInfo.colorLoadOp
+-                        : (passInfo.clearColor ? wgpu::LoadOp::Clear : wgpu::LoadOp::Load),
+-          .storeOp = passInfo.colorStoreOp,
+-          .clearValue =
+-              {
+-                  .r = passInfo.clearColorValue.x(),
+-                  .g = passInfo.clearColorValue.y(),
+-                  .b = passInfo.clearColorValue.z(),
+-                  .a = passInfo.clearColorValue.w(),
+-              },
+-      },
+-  };
+-  wgpu::RenderPassDepthStencilAttachment depthStencilAttachment{};
+-  const wgpu::RenderPassDepthStencilAttachment* depthStencilAttachmentPtr = nullptr;
+-  if (passInfo.depthStencilView) {
+-    depthStencilAttachment = {
+-        .view = passInfo.depthStencilView,
+-        .depthLoadOp = passInfo.hasDepth ? (passInfo.depthLoadOp != wgpu::LoadOp::Undefined
+-                                                ? passInfo.depthLoadOp
+-                                                : (passInfo.clearDepth ? wgpu::LoadOp::Clear : wgpu::LoadOp::Load))
+-                                         : wgpu::LoadOp::Undefined,
+-        .depthStoreOp = passInfo.hasDepth ? passInfo.depthStoreOp : wgpu::StoreOp::Undefined,
+-        .depthClearValue = passInfo.clearDepthValue,
+-        .stencilLoadOp = passInfo.hasStencil ? passInfo.stencilLoadOp : wgpu::LoadOp::Undefined,
+-        .stencilStoreOp = passInfo.hasStencil ? passInfo.stencilStoreOp : wgpu::StoreOp::Undefined,
+-        .stencilClearValue = passInfo.stencilClearValue,
++  if (!keeps_efb(passInfo)) {
++    const std::array attachments{
++        wgpu::RenderPassColorAttachment{
++            .view = passInfo.colorView,
++            .resolveTarget = passInfo.resolveView,
++            .loadOp = passInfo.colorLoadOp != wgpu::LoadOp::Undefined
++                          ? passInfo.colorLoadOp
++                          : (passInfo.clearColor ? wgpu::LoadOp::Clear : wgpu::LoadOp::Load),
++            .storeOp = passInfo.colorStoreOp,
++            .clearValue =
++                {
++                    .r = passInfo.clearColorValue.x(),
++                    .g = passInfo.clearColorValue.y(),
++                    .b = passInfo.clearColorValue.z(),
++                    .a = passInfo.clearColorValue.w(),
++                },
++        },
++    };
++    wgpu::RenderPassDepthStencilAttachment depthStencilAttachment{};
++    const wgpu::RenderPassDepthStencilAttachment* depthStencilAttachmentPtr = nullptr;
++    if (passInfo.depthStencilView) {
++      depthStencilAttachment = {
++          .view = passInfo.depthStencilView,
++          .depthLoadOp = passInfo.hasDepth ? (passInfo.depthLoadOp != wgpu::LoadOp::Undefined
++                                                  ? passInfo.depthLoadOp
++                                                  : (passInfo.clearDepth ? wgpu::LoadOp::Clear : wgpu::LoadOp::Load))
++                                           : wgpu::LoadOp::Undefined,
++          .depthStoreOp = passInfo.hasDepth ? passInfo.depthStoreOp : wgpu::StoreOp::Undefined,
++          .depthClearValue = passInfo.clearDepthValue,
++          .stencilLoadOp = passInfo.hasStencil ? passInfo.stencilLoadOp : wgpu::LoadOp::Undefined,
++          .stencilStoreOp = passInfo.hasStencil ? passInfo.stencilStoreOp : wgpu::StoreOp::Undefined,
++          .stencilClearValue = passInfo.stencilClearValue,
++      };
++      depthStencilAttachmentPtr = &depthStencilAttachment;
++    }
++    const auto label = passInfo.label.empty() ? fmt::format("Render pass {}", passIndex)
++                                              : fmt::format("{} {}", passInfo.label, passIndex);
++    std::string profName;
++    if (webgpu::gpu_prof::per_pass()) {
++      const auto draws = std::count_if(passInfo.commands.begin(), passInfo.commands.end(),
++                                       [](const Command& command) { return command.type == CommandType::Draw; });
++      profName = prof_pass_name(passInfo, passIndex, static_cast<uint32_t>(draws));
++    }
++    const wgpu::RenderPassDescriptor renderPassDescriptor{
++        .label = label.c_str(),
++        .colorAttachmentCount = attachments.size(),
++        .colorAttachments = attachments.data(),
++        .depthStencilAttachment = depthStencilAttachmentPtr,
++        .timestampWrites = webgpu::gpu_prof::pass_writes(profName.empty() ? std::string_view{label} : profName),
+     };
+-    depthStencilAttachmentPtr = &depthStencilAttachment;
+-  }
+-  const auto label = passInfo.label.empty() ? fmt::format("Render pass {}", passIndex)
+-                                            : fmt::format("{} {}", passInfo.label, passIndex);
+-  const wgpu::RenderPassDescriptor renderPassDescriptor{
+-      .label = label.c_str(),
+-      .colorAttachmentCount = attachments.size(),
+-      .colorAttachments = attachments.data(),
+-      .depthStencilAttachment = depthStencilAttachmentPtr,
+-      .timestampWrites = webgpu::gpu_prof::pass_writes(label),
+-  };
+ 
+-  auto pass = cmd.BeginRenderPass(&renderPassDescriptor);
+-  render_pass(pass, frame, passInfo);
+-  pass.End();
++    auto pass = cmd.BeginRenderPass(&renderPassDescriptor);
++    render_pass(pass, frame, passInfo);
++    pass.End();
++  }
+ 
+   if (passInfo.captureDepthSnapshot) {
+     depth_peek::encode_frame_snapshot(cmd, passInfo.copySourceDepthView, passInfo.targetSize, passInfo.msaaSamples);
+--- a/GXRuntime/graphics/aurora/lib/gfx/common.hpp
++++ b/GXRuntime/graphics/aurora/lib/gfx/common.hpp
+@@ -275,8 +275,15 @@
+ // Local (fork): a clear made before anything is drawn in the frame's first EFB pass becomes that pass's
+ // load-op clear (it clears the whole target already); false when the caller has to draw it.
+ bool clear_at_frame_start(bool clearColor, bool clearAlpha, bool clearDepth, const Vec4<float>& color, float depth);
++// The same for a pass later in the frame, or the replay context's, that holds no draw yet: true when the clear became
++// its load op.
++bool clear_at_pass_start(bool clearColor, bool clearAlpha, bool clearDepth, const Vec4<float>& color, float depth);
+ // Queue a copy of the whole present source into dst (same size and format), then go on drawing.
+ void copy_present_source_to(const webgpu::TextureWithSampler& dst);
++// Local (fork): the next EFB pass clears colour, alpha and depth all over, so what this one leaves in the EFB is never
++// read: its depth isn't stored, nor with MSAA its samples (the resolved picture still is). A tile-based GPU writes
++// all of it to memory otherwise. AURORA_DISCARD_BEFORE_CLEAR=0: stored as before.
++void discard_efb_after_pass() noexcept;
+ // Local (fork): the next frame's first EFB pass loads the EFB instead of clearing it: a present that
+ // isn't the game's (a kept picture at a retrace) can fall while the game's frame is half drawn.
+ void continue_efb_next_frame() noexcept;
+--- a/GXRuntime/graphics/aurora/lib/gfx/render_worker.cpp
++++ b/GXRuntime/graphics/aurora/lib/gfx/render_worker.cpp
+@@ -1,4 +1,5 @@
+ #include "render_worker.hpp"
++#include "wait_stats.hpp"
+ 
+ #include <algorithm>
+ #include <atomic>
+@@ -45,7 +46,10 @@
+ 
+   while (true) {
+     bool closed = false;
+-    auto item = g_queue.pop_for(IdlePumpInterval, closed);
++    auto item = [&] {
++      const wait_stats::Timer timer{wait_stats::WorkerIdle};
++      return g_queue.pop_for(IdlePumpInterval, closed);
++    }();
+     if (!item) {
+       if (closed) {
+         break;
+diff --git a/GXRuntime/graphics/aurora/lib/gfx/wait_stats.hpp b/GXRuntime/graphics/aurora/lib/gfx/wait_stats.hpp
+new file mode 100644
+--- /dev/null
++++ b/GXRuntime/graphics/aurora/lib/gfx/wait_stats.hpp
+@@ -0,0 +1,76 @@
++#pragma once
++// Local (fork), measuring only: AURORA_WAIT_STATS=N prints, every N frames, how long a frame waited where.
++#include <array>
++#include <atomic>
++#include <chrono>
++#include <cstdint>
++#include <cstdio>
++#include <cstdlib>
++
++namespace aurora::gfx::wait_stats {
++enum Kind : uint32_t { FrameSlot, StagingMap, WorkerIdle, PresentTime, Acquire, Submit, Present, KindCount };
++inline constexpr std::array<const char*, KindCount> Names{
++    "frame slot", "staging map", "worker idle", "present time", "acquire", "submit", "present"};
++inline std::array<std::atomic<uint64_t>, KindCount> g_sum{};
++inline std::array<std::atomic<uint64_t>, KindCount> g_max{};
++
++inline std::atomic<uint32_t> g_earlySubmits{0};
++
++inline uint32_t every() {
++  static const uint32_t n = [] {
++    const char* env = std::getenv("AURORA_WAIT_STATS");
++    return env != nullptr ? static_cast<uint32_t>(std::strtoul(env, nullptr, 0)) : 0u;
++  }();
++  return n;
++}
++
++class Timer {
++public:
++  explicit Timer(Kind kind) : m_kind(kind) {
++    if (every() != 0) {
++      m_start = std::chrono::steady_clock::now();
++    }
++  }
++  ~Timer() {
++    if (every() == 0) {
++      return;
++    }
++    const auto ns = static_cast<uint64_t>(
++        std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - m_start).count());
++    g_sum[m_kind].fetch_add(ns, std::memory_order_relaxed);
++    uint64_t seen = g_max[m_kind].load(std::memory_order_relaxed);
++    while (seen < ns && !g_max[m_kind].compare_exchange_weak(seen, ns, std::memory_order_relaxed)) {
++    }
++  }
++  Timer(const Timer&) = delete;
++  Timer& operator=(const Timer&) = delete;
++
++private:
++  Kind m_kind;
++  std::chrono::steady_clock::time_point m_start;
++};
++
++inline void count_early_submit() {
++  if (every() != 0) {
++    g_earlySubmits.fetch_add(1, std::memory_order_relaxed);
++  }
++}
++
++// Render worker, once a frame
++inline void frame() {
++  static uint32_t frames = 0;
++  static auto last = std::chrono::steady_clock::now();
++  if (every() == 0 || ++frames < every()) {
++    return;
++  }
++  const auto now = std::chrono::steady_clock::now();
++  std::fprintf(stderr, "[waits] ms per frame (longest): wall %.2f",
++               std::chrono::duration<double, std::milli>(now - last).count() / frames);
++  for (uint32_t i = 0; i < KindCount; ++i) {
++    std::fprintf(stderr, ", %s %.2f (%.1f)", Names[i], g_sum[i].exchange(0) / 1e6 / frames, g_max[i].exchange(0) / 1e6);
++  }
++  std::fprintf(stderr, ", early submits %u of %u\n", g_earlySubmits.exchange(0), frames);
++  frames = 0;
++  last = now;
++}
++} // namespace aurora::gfx::wait_stats
+--- a/GXRuntime/graphics/aurora/lib/gx/command_processor.cpp
++++ b/GXRuntime/graphics/aurora/lib/gx/command_processor.cpp
+@@ -1066,10 +1066,7 @@
+       // clear is the frame's EFB clear (Dolphin: ClearScreen for every copy with the clear bit):
+       // without it the next frame starts on the old colour and depth, which a frame
+       // interpolation replay on a second EFB does not have, so its picture differed.
+-      static const bool applyClear = [] {
+-        const char* env = std::getenv("AURORA_DISPLAY_COPY_CLEAR");
+-        return env == nullptr || env[0] != '0';
+-      }();
++      const bool applyClear = display_copy_clear_enabled();
+       static const bool atFrameStart = [] {
+         const char* env = std::getenv("AURORA_CLEAR_AT_FRAME_START");
+         return env == nullptr || env[0] != '0';
+@@ -1081,6 +1078,12 @@
+         if (::aurora_debug_draw_log) {
+           std::fprintf(stderr, "  display copy clear as the frame's load-op clear\n");
+         }
++      } else if (applyClear && clear &&
++                 gfx::clear_at_pass_start(g_gxState.colorUpdate, g_gxState.alphaUpdate, g_gxState.depthUpdate,
++                                          g_gxState.clearColor, clear_depth_value())) {
++        if (::aurora_debug_draw_log) {
++          std::fprintf(stderr, "  display copy clear as a pass's load-op clear\n");
++        }
+       } else if (applyClear && clear && (g_gxState.colorUpdate || g_gxState.alphaUpdate || g_gxState.depthUpdate)) {
+         gfx::push_draw_command(gfx::clear::DrawData{
+             .pipeline = gfx::pipeline_ref(gfx::clear::PipelineConfig{
+--- a/GXRuntime/graphics/aurora/lib/gx/gx.cpp
++++ b/GXRuntime/graphics/aurora/lib/gx/gx.cpp
+@@ -746,6 +746,18 @@
+ 
+ bool in_replay_context() noexcept { return s_replayContext; }
+ 
++bool display_copy_clear_enabled() noexcept {
++  static const bool on = [] {
++    const char* env = std::getenv("AURORA_DISPLAY_COPY_CLEAR");
++    return env == nullptr || env[0] != '0';
++  }();
++  return on;
++}
++
++bool display_copy_clears_all() noexcept {
++  return display_copy_clear_enabled() && g_gxState.colorUpdate && g_gxState.alphaUpdate && g_gxState.depthUpdate;
++}
++
+ // Local (fork): the game's copy textures (handle, revision) as each of its last frames left them, by
+ // texture frame. A copy the game made frames ago and still draws (Skies' screen shatter: one capture of the
+ // screen, drawn on the shards for the next 40 frames) is not made again by the replay of a frame that only
+--- a/GXRuntime/graphics/aurora/lib/gx/gx.hpp
++++ b/GXRuntime/graphics/aurora/lib/gx/gx.hpp
+@@ -432,6 +432,10 @@
+ // textures) the first time.
+ bool swap_replay_context(bool enter) noexcept;
+ bool in_replay_context() noexcept;
++// Local (fork): a display copy's clear bit clears the EFB (AURORA_DISPLAY_COPY_CLEAR, on); and, with the registers as
++// they are now, all of it: colour, alpha and depth.
++bool display_copy_clear_enabled() noexcept;
++bool display_copy_clears_all() noexcept;
+ // Starts a new texture-hash frame (the host's display copy): retail textures are hashed once per
+ // frame (see make_retail_key).
+ void texture_frame_tick() noexcept;
+--- a/GXRuntime/graphics/aurora/lib/webgpu/gpu_prof.cpp
++++ b/GXRuntime/graphics/aurora/lib/webgpu/gpu_prof.cpp
+@@ -102,8 +102,12 @@
+ uint64_t g_summarySpanNs = 0;
+ uint64_t g_summaryIdleNs = 0;
+ uint64_t g_summaryPasses = 0;
++std::map<std::string, uint64_t, std::less<>> g_summaryDraws;  // per_pass(): draws recorded under a name
+ 
+ std::string_view summary_name(std::string_view name) {
++  if (per_pass()) {
++    return name;
++  }
+   size_t end = name.size();
+   while (end > 0 && name[end - 1] >= '0' && name[end - 1] <= '9') {
+     --end;
+@@ -159,11 +163,15 @@
+   for (const auto& [name, entry] : sorted) {
+     lines += fmt::format("\n  {:7.3f} ms  {:6.1f}/frame  {}", static_cast<double>(entry.ns) * 1e-6 / frames,
+                          static_cast<double>(entry.count) / frames, name);
++    if (const auto it = g_summaryDraws.find(name); it != g_summaryDraws.end()) {
++      lines += fmt::format(" | {:.1f} draws/frame", static_cast<double>(it->second) / frames);
++    }
+   }
+   Log.info("GPU per frame over {} frames: span {:.3f} ms, not in a zone {:.3f} ms, {:.1f} passes{}",
+            g_summaryFrames, static_cast<double>(g_summarySpanNs) * 1e-6 / frames,
+            static_cast<double>(g_summaryIdleNs) * 1e-6 / frames, static_cast<double>(g_summaryPasses) / frames, lines);
+   g_summary.clear();
++  g_summaryDraws.clear();
+   g_summaryFrames = 0;
+   g_summarySpanNs = 0;
+   g_summaryIdleNs = 0;
+@@ -388,6 +396,20 @@
+   return every;
+ }
+ 
++bool per_pass() {
++  static const bool on = [] {
++    const char* env = std::getenv("AURORA_GPU_PROF_PASSES");
++    return summary_every() != 0 && env != nullptr && std::atoi(env) != 0;
++  }();
++  return on;
++}
++
++void note_draws(std::string_view name, uint32_t draws) {
++  if (g_enabled && per_pass()) {
++    g_summaryDraws[std::string{name}] += draws;
++  }
++}
++
+ void initialize() {
+   g_summaryEvery = summary_every();
+ #ifndef TRACY_ENABLE
+--- a/GXRuntime/graphics/aurora/lib/webgpu/gpu_prof.hpp
++++ b/GXRuntime/graphics/aurora/lib/webgpu/gpu_prof.hpp
+@@ -9,6 +9,10 @@
+ 
+ // Local (fork): AURORA_GPU_PROF=N (frames per printed summary); 0 when unset.
+ uint32_t summary_every();
++// Local (fork): AURORA_GPU_PROF_PASSES=1 with it: every pass on its own line (common.cpp render()), by its place in
++// the frame, size, samples, load/store and what ended it, with its draws; else passes are summed by label.
++bool per_pass();
++void note_draws(std::string_view name, uint32_t draws);
+ void initialize();
+ void shutdown();
+ 

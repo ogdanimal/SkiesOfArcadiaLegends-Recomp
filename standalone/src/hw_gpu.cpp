@@ -261,6 +261,7 @@ enum class Effect
 
 // The EFB copy registers (source 0x49, size 0x4A, destination 0x4B, stride 0x4D).
 u32 s_copy_size = 0, s_copy_dest = 0, s_copy_stride = 0;
+bool s_xfb_copy_clears = false;  // the latest XFB copy's trigger had the clear bit
 
 // An EFB copy to a texture writes its pixels to RAM on the hardware. Aurora keeps the copy on the GPU
 // and recognises it by the guest address, dropping it once the memory there changes; so the copy
@@ -360,7 +361,10 @@ Effect BpWrite(u8 reg, u32 value)
     return Effect::Sync;
   case 0x52:  // EFB copy; bit 14: to the XFB (the frame's display copy)
     if (value & 0x4000)
+    {
+      s_xfb_copy_clears = (value & 0x800) != 0;
       return Effect::XfbCopy;
+    }
     MarkEfbCopy(value);
     break;
   default:
@@ -943,6 +947,11 @@ u32 EfbRead(u32)
 u32 GpuXfbCopyAddress()
 {
   return ((s_copy_dest & 0xFFFFFF) << 5) & 0x01FFFFFF;
+}
+
+bool GpuXfbCopyClears()
+{
+  return s_xfb_copy_clears;
 }
 
 u64 GpuFrameCount()

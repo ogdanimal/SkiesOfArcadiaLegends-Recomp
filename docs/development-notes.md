@@ -659,6 +659,24 @@ Linux headless (exit 20).
   `SKIES_INTERP_LATE_MS=0`: off. Pocket 5: 1.00x, 0.14 s missing (first seconds after the state load), about 30
   pictures a second there; at Resolution 1x the room holds 60. A Deck with the GPU overloaded (`SKIES_EFB_SCALE=8`,
   MSAA 8x, tuning off): 0.40x -> 1.00x. Normal play on the Deck never triggers it.
+- **Less GPU work per picture with 60 fps** (`recompcore-aurora-efb-passes.patch`; after v0.95, 2026-12-24). Interpolation
+  cuts a frame into more EFB passes, and a tile-based GPU reads and writes the whole EFB for each, every sample with MSAA.
+  Per presented picture on the Pocket 5 (Shrine Island walkway, standing still, save copy, scaled to 670 MHz): Resolution
+  2x + MSAA 18.2 -> 17.35 ms, 2x 13.35 -> 12.35 ms.
+  1. A pass that loads everything and draws nothing isn't rendered; its copy still runs. `AURORA_KEEP_EMPTY_PASSES=1`: as before.
+  2. The display copy's clear is the load op of any EFB pass without a draw yet, not only the frame's first.
+     `AURORA_CLEAR_AT_PASS_START=0`: as before.
+  3. The pass before a display copy that clears all of the EFB doesn't store its depth, nor its samples with MSAA (the
+     resolved picture still is). `AURORA_DISCARD_BEFORE_CLEAR=0`: as before.
+  The pictures are the same with these on and off (Vulkan on the CPU, 1x and 4x MSAA, three discs; Metal, 194 frames).
+  Off by default: `AURORA_SUBMIT_BEFORE_ACQUIRE=1` sends a late frame's passes to the GPU before the wait for a surface
+  texture. No proven gain: at 2x 5 of 9 runs held 60 fps without a drop with it, 2 of 9 without (runs with other settings
+  among them).
+  **Still open:** the walkway at 2x + MSAA needs under 16.7 ms and stays at 30 fps. At 2x it fits at the GPU's top clock, but
+  some runs stay at 30 fps with the clock at 305 MHz. Tried and dropped: a second's grace for the late guard (0.8-1.9 s of
+  sound missing in 45 s at 2x + MSAA, against 0.1), four frame slots, presenting after the next frame's passes.
+  To measure: `AURORA_GPU_PROF_PASSES=1` with `AURORA_GPU_PROF=N` lists every pass; `AURORA_WAIT_STATS=N` prints where a
+  frame waited.
 - **Android drew at the window's size while its launcher said 480p** (since the standalone, 2026-10-25). An unset
   `InternalResolution` was 1 in the Settings panel and 0 (the window's) in `menu.cpp`: 1440x1080 on the Pocket 5, five
   times the pixels, and the 60 fps slowdown above. Unset is 480p in the game too now, and the panel offers Match window

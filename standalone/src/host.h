@@ -227,6 +227,7 @@ u32 ViXfbAddress();  // the frame buffer the VI scans out (top field), physical
 void GpuInit();
 u64 GpuFrameCount();  // XFB copies so far
 u32 GpuXfbCopyAddress();  // the destination of the latest XFB copy, physical
+bool GpuXfbCopyClears();  // it clears the EFB after it (its clear bit)
 // dff.cpp: the GP registers the command stream left (and, debug, SKIES_DFF frame capture as a
 // Dolphin FIFO log)
 void DffInit();
@@ -263,6 +264,7 @@ struct InterpHandoff
   bool wanted = false;    // 60 fps (or the display's rate) on
   bool display = false;   // at the display's refresh rate ([Skies] FrameMode 2): the video thread's timeline
   bool complete = false;  // the whole frame recorded
+  bool copy_clears = false;  // the copy clears the EFB (GpuXfbCopyClears)
   bool real_only = false;  // keep the native frame while the audio producer recovers
   u64 cycles = 0;         // the guest time of the copy
 };
