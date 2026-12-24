@@ -44,7 +44,7 @@
 // colour registers: the Red Alarm's pulsing light and turning beacon),
 // SKIES_INTERP_RIGID (an object that moved as one rigid body, the map with the camera: its draws without a partner of
 // their shape, or that jumped, follow that motion, and a draw that doesn't follow it finds its partner by it).
-// SKIES_INTERP_CUT_ANGLE (degrees, default 18, 0 off: a camera cut has no in-between). SKIES_INTERP_STRICT=1 (a test, with SKIES_INTERP_T=0): what had no partner isn't drawn, so the in-between
+// SKIES_INTERP_CUT_ANGLE (degrees, default 18, 0 off: a camera cut has no in-between) and _CUT_MOVE (percent, 30). SKIES_INTERP_STRICT=1 (a test, with SKIES_INTERP_T=0): what had no partner isn't drawn, so the in-between
 // should equal the previous frame (development notes, "60 fps after v0.93").
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "host.h"
@@ -2414,37 +2414,59 @@ void BuildPlan(const Frame& cur_frame, const Frame& prev_frame, BlendPlan* plan)
       return degrees > 0.0f ? std::cos(degrees * 0.017453293f) : -2.0f;
     }();
     static const float rest_cos = std::cos(2.0f * 0.017453293f);
+    // [Skies] Or it hardly turned but went somewhere else: a close-up of the Empress to the whole throne room, 14.7 and
+    // 5.7 degrees, the draws moved by 60 and 56% of their distance. From rest too (under 5% the pair before), so a fast
+    // ride keeps its in-betweens. SKIES_INTERP_CUT_MOVE=<percent> (30; 0: off).
+    static const double cut_move = [] {
+      const char* env = std::getenv("SKIES_INTERP_CUT_MOVE");
+      const double percent = env ? std::atof(env) : 30.0;
+      return percent > 0.0 ? percent * 0.01 : 1e30;
+    }();
     static u64 s_last_serial = 0;   // the last pair's current frame, and whether its camera was at rest (or not found)
     static bool s_last_rest = false;
+    static double s_last_part = 0.0;
     BlendPlan::Moved c;
     const bool have = rigid_moves && camera_fit(&c);
     const float cos_angle = have ? 0.5f * (c.r[0] + c.r[4] + c.r[8] - 1.0f) : 1.0f;
     const bool rest_before = prev_frame.serial != 0 && prev_frame.serial == s_last_serial && s_last_rest;
-    plan->cut = rest_before && have && cos_angle < cut_cos;
-    if (plan->cut)
+    // How far the picture really moved: the camera object's paired draws (their first vertices; about 256 of them), as a
+    // part of their distance from the camera (cuts and whirls 25-109%; the JP deck standing still while its fit read 27
+    // degrees: 5%)
+    double part = 0.0;
+    if (have)
     {
-      // and the picture really moved: the camera object's paired draws (their first vertices) moved by more than 15% of
-      // their distance from the camera (cuts and whirls 25-109%; the JP deck standing still while its fit read 27
-      // degrees: 5%)
       double moved = 0.0, far = 0.0;
-      for (const auto& [unused, index] : task_run(cur_tasks, camera_task))
-        if (partner[index] && cur_frame.prims[index].pos_count == 3 && layout_matches(cur_frame.prims[index], *partner[index]))
+      const auto run = task_run(cur_tasks, camera_task);
+      const size_t count = static_cast<size_t>(run.end() - run.begin()), step = std::max<size_t>(1, count / 256);
+      for (size_t at = 0; at < count; at += step)
+      {
+        const u32 index = run.begin()[at].second;
+        if (!partner[index] || cur_frame.prims[index].pos_count != 3 || !layout_matches(cur_frame.prims[index], *partner[index]))
+          continue;
+        const u8* cp = cur_frame.stream.data() + cur_frame.prims[index].data_offset + cur_frame.prims[index].pos_offset;
+        const u8* pp = prev_frame.stream.data() + partner[index]->data_offset + partner[index]->pos_offset;
+        double d2 = 0.0, c2 = 0.0;
+        for (int k = 0; k < 3; ++k)
         {
-          const u8* cp = cur_frame.stream.data() + cur_frame.prims[index].data_offset + cur_frame.prims[index].pos_offset;
-          const u8* pp = prev_frame.stream.data() + partner[index]->data_offset + partner[index]->pos_offset;
-          double d2 = 0.0, c2 = 0.0;
-          for (int k = 0; k < 3; ++k)
-          {
-            const double c = ReadFloat(cp + k * 4), p = ReadFloat(pp + k * 4);
-            d2 += (c - p) * (c - p), c2 += c * c;
-          }
-          if (std::isfinite(d2) && std::isfinite(c2))
-            moved += std::sqrt(d2), far += std::sqrt(c2);
+          const double c = ReadFloat(cp + k * 4), p = ReadFloat(pp + k * 4);
+          d2 += (c - p) * (c - p), c2 += c * c;
         }
-      plan->cut = far > 0.0 && moved > 0.15 * far;
+        if (std::isfinite(d2) && std::isfinite(c2))
+          moved += std::sqrt(d2), far += std::sqrt(c2);
+      }
+      part = far > 0.0 ? moved / far : 0.0;
     }
+    plan->cut = rest_before && have &&
+                ((cos_angle < cut_cos && part > 0.15) || (part > cut_move && s_last_part < 0.05));
+    static const bool cut_log = std::getenv("SKIES_INTERP_CUT_LOG") != nullptr;  // (a test)
+    if (cut_log)
+      std::fprintf(stderr, "[cutlog] %llu have %d angle %.2f part %.4f rest %d cut %d prims %zu\n",
+                   static_cast<unsigned long long>(cur_frame.serial), have ? 1 : 0,
+                   std::acos(std::clamp(cos_angle, -1.0f, 1.0f)) * 57.29578f, part, rest_before ? 1 : 0, plan->cut ? 1 : 0,
+                   cur_frame.prims.size());
     s_stat_camera_cuts += plan->cut ? 1 : 0;
     s_last_serial = cur_frame.serial;
+    s_last_part = part;
     s_last_rest = have && cos_angle >= rest_cos;  // (no camera found: not known to be at rest)
   }
   plan->total = cur_frame.prims.size();
