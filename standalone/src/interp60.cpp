@@ -3729,8 +3729,21 @@ InterpHandoff InterpFrameEndGame()
   {
     const auto now = std::chrono::duration_cast<std::chrono::microseconds>(
         Clock::now().time_since_epoch()).count();
+    // SKIES_INTERP_AUDIO_RETRY=N: frames until the first try to bring them back (90: as in v0.95)
+    static const unsigned first_wait = [] {
+      const char* env = std::getenv("SKIES_INTERP_AUDIO_RETRY");
+      const int n = env ? std::atoi(env) : 0;
+      return n > 0 ? static_cast<unsigned>(n) : AudioPressure{}.first_wait;
+    }();
+    s_audio_pressure.first_wait = first_wait;
     limited = s_audio_pressure.Frame(now, std::chrono::duration_cast<std::chrono::microseconds>(
                                                ThrottleIdle()).count());
+    static bool was_limited = false;
+    if (limited != was_limited)
+      Log("[interp] in-betweens %s the sound at %.3f s (%u frames, %lld us to spare)\n",
+          limited ? "off for" : "on again after", static_cast<double>(g_cycles) / CPU_HZ, s_audio_pressure.age,
+          static_cast<long long>(s_audio_pressure.spare_us));
+    was_limited = limited;
   }
   else
   {

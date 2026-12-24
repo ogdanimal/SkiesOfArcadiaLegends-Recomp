@@ -4365,7 +4365,12 @@ three (*The Deck tuning on the European and Japanese discs* below). Every other 
   copies, a million slices). Boss fight at 4x on the Deck, two runs each: 16 and 13 ms of sound missing without it, 12
   and 7 with it, at 2.8x and 2.9x.
 - **The cost:** `SKIES_INTERP_AUDIO` stops the in-between pictures while the sound queue runs low, so 60 fps turns
-  into 30 for a while.
+  into 30 for a while. The log says when: `[interp] in-betweens off for the sound at ...` and `on again after ...`.
+  Without 4 ms a frame to spare it tries again after 30 frames, and after 90 when such a try failed within the
+  last ten seconds (v0.95: always 90, so the one hitch of a map loading cost three seconds of 60 fps). `SKIES_INTERP_AUDIO_RETRY=90`
+  is the old way; `tools/sa-audio-pressure-test.cpp` tests the rule.
+  Deck, Japanese disc, return from a world map battle: off for 3.0 s in seven runs with 90, 1.0-1.1 s in four with
+  30 (one of them at 4x with MSAA 4x), and no sound missing after the timed try in those four.
 - **Window size:** under Gamescope (`GAMESCOPE_WAYLAND_DISPLAY`, or `XDG_CURRENT_DESKTOP=gamescope`) a window opens
   at the screen's size, on any disc. Gamescope scales a window to fit, so the usual 1707x960 one was 16:9 with bars
   and Match screen followed it. `SKIES_WIDTH` / `SKIES_HEIGHT` still win.
