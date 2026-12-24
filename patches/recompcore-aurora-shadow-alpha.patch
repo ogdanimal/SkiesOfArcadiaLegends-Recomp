@@ -1,3 +1,24 @@
+diff --git a/GXRuntime/graphics/aurora/lib/dolphin/gx/GXFrameBuffer.cpp b/GXRuntime/graphics/aurora/lib/dolphin/gx/GXFrameBuffer.cpp
+--- a/GXRuntime/graphics/aurora/lib/dolphin/gx/GXFrameBuffer.cpp
++++ b/GXRuntime/graphics/aurora/lib/dolphin/gx/GXFrameBuffer.cpp
+@@ -32,7 +32,7 @@
+ } // namespace
+ 
+ namespace aurora::gx {
+-void copy_tex(const void* dest, GXBool clear) noexcept {
++void copy_tex(const void* dest, GXBool clear, bool maskInAlpha) noexcept {
+   const auto rect = map_logical_scissor(g_gxState.texCopySrc);
+   const auto [dstWidth, dstHeight] = scale_copy_dst(g_gxState.texCopyDstWidth, g_gxState.texCopyDstHeight);
+   const auto texCopyFmt = g_gxState.texCopyFmt;
+@@ -50,7 +50,7 @@
+   const bool conv = gfx::tex_copy_conv::needs_conversion(texCopyFmt);
+   const bool noAlpha = !conv && (g_gxState.pixelFmt == GX_PF_RGB8_Z24 || g_gxState.pixelFmt == GX_PF_RGB565_Z16) &&
+                        gfx::tex_copy_conv::needs_conversion(GX_TF_RGB565);
+-  const auto resolveFmt = noAlpha ? GX_TF_RGB565 : texCopyFmt;
++  const auto resolveFmt = noAlpha ? GX_TF_RGB565 : maskInAlpha ? GX_CTF_A8 : texCopyFmt;
+   const u32 handleFmt = conv ? static_cast<u32>(texCopyFmt) : noAlpha ? GX_TF_RGB565 : GX_TF_RGBA8;
+   const wgpu::TextureFormat handleWgpuFmt = conv || noAlpha
+                                                 ? gfx::tex_copy_conv::output_format(static_cast<GXTexFmt>(handleFmt))
 diff --git a/GXRuntime/graphics/aurora/lib/gfx/clear.cpp b/GXRuntime/graphics/aurora/lib/gfx/clear.cpp
 --- a/GXRuntime/graphics/aurora/lib/gfx/clear.cpp
 +++ b/GXRuntime/graphics/aurora/lib/gfx/clear.cpp
@@ -115,19 +136,6 @@ diff --git a/GXRuntime/graphics/aurora/lib/gfx/clear.hpp b/GXRuntime/graphics/au
  };
  static_assert(std::has_unique_object_representations_v<PipelineConfig>);
  
-diff --git a/GXRuntime/graphics/aurora/lib/gx/gx.hpp b/GXRuntime/graphics/aurora/lib/gx/gx.hpp
---- a/GXRuntime/graphics/aurora/lib/gx/gx.hpp
-+++ b/GXRuntime/graphics/aurora/lib/gx/gx.hpp
-@@ -457,7 +457,8 @@
- void set_render_viewport(const gfx::Viewport& viewport) noexcept;
- void set_logical_scissor(const gfx::ClipRect& scissor) noexcept;
- void set_render_scissor(const gfx::ClipRect& scissor) noexcept;
--void copy_tex(const void* dest, GXBool clear) noexcept;
-+// maskInAlpha (fork): a red copy (GX_CTF_R8) takes the alpha instead, see ShadowComposite
-+void copy_tex(const void* dest, GXBool clear, bool maskInAlpha = false) noexcept;
- const gfx::TextureBind& get_texture(GXTexMapID id) noexcept;
- void resolve_sampled_textures(const ShaderInfo& info) noexcept;
- // Local (fork): whether the draw just resolved samples a sorted decal (a texture the original hardware
 diff --git a/GXRuntime/graphics/aurora/lib/gx/command_processor.cpp b/GXRuntime/graphics/aurora/lib/gx/command_processor.cpp
 --- a/GXRuntime/graphics/aurora/lib/gx/command_processor.cpp
 +++ b/GXRuntime/graphics/aurora/lib/gx/command_processor.cpp
@@ -212,7 +220,7 @@ diff --git a/GXRuntime/graphics/aurora/lib/gx/command_processor.cpp b/GXRuntime/
    for (int i = 0; i < 4; ++i) {
      const auto& a = p[i];
      const auto& b = p[(i + 1) & 3];
-@@ -2921,6 +2937,262 @@
+@@ -2921,6 +2937,266 @@
    return s_shaderLookup.lookup(config, enabled);
  }
  
@@ -240,15 +248,19 @@ diff --git a/GXRuntime/graphics/aurora/lib/gx/command_processor.cpp b/GXRuntime/
 +static struct ShadowCounts {
 +  u64 done = 0;
 +  std::array<u64, 6> undone{};
-+  ~ShadowCounts() {
-+    if (done != 0 || undone != std::array<u64, 6>{}) {
-+      std::fprintf(stderr, "[shadow] composites in alpha %llu, undone at step 1-5: %llu %llu %llu %llu %llu\n",
-+                   static_cast<unsigned long long>(done), static_cast<unsigned long long>(undone[1]),
-+                   static_cast<unsigned long long>(undone[2]), static_cast<unsigned long long>(undone[3]),
-+                   static_cast<unsigned long long>(undone[4]), static_cast<unsigned long long>(undone[5]));
-+    }
-+  }
 +} s_shadowCounts;
++
++// Called by gx::shutdown: Android ends the process without running destructors
++void log_shadow_counts() noexcept {
++  const auto& [done, undone] = s_shadowCounts;
++  if (done != 0 || undone != std::array<u64, 6>{}) {
++    std::fprintf(stderr, "[shadow] composites in alpha %llu, undone at step 1-5: %llu %llu %llu %llu %llu\n",
++                 static_cast<unsigned long long>(done), static_cast<unsigned long long>(undone[1]),
++                 static_cast<unsigned long long>(undone[2]), static_cast<unsigned long long>(undone[3]),
++                 static_cast<unsigned long long>(undone[4]), static_cast<unsigned long long>(undone[5]));
++  }
++  s_shadowCounts = {};
++}
 +
 +static ShadowComposite& shadow() { return s_shadows[in_replay_context() ? 1 : 0]; }
 +
@@ -475,7 +487,7 @@ diff --git a/GXRuntime/graphics/aurora/lib/gx/command_processor.cpp b/GXRuntime/
  static void push_gx_draw(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, gfx::Range vertRange, gfx::Range idxRange,
                           u32 numIndices, const BindGroupRanges& ranges) {
    // Local debug: AURORA_DRAW_RANGE=a-b draws only draws a..b (0-based, per process);
-@@ -2986,6 +3258,16 @@
+@@ -2986,6 +3262,16 @@
    // Build pipeline, bind groups, and push draw command
    PipelineConfig config{};
    populate_pipeline_config(config, prim, fmt);
@@ -492,7 +504,7 @@ diff --git a/GXRuntime/graphics/aurora/lib/gx/command_processor.cpp b/GXRuntime/
    // WebGPU has no logic ops: snapshot the EFB and do the op in the shader (local prototype;
    // AURORA_LOGIC_OP_BLEND=1 keeps the old blend approximation).
    static const bool logicOpBlend = std::getenv("AURORA_LOGIC_OP_BLEND") != nullptr;
-@@ -3075,6 +3357,7 @@
+@@ -3075,6 +3361,7 @@
        .vaRanges = ranges.vaRanges,
        .sortLast = draws_sorted_decal(info),
    });
@@ -500,24 +512,33 @@ diff --git a/GXRuntime/graphics/aurora/lib/gx/command_processor.cpp b/GXRuntime/
    if (config.minMax != 0) {
      // Nothing merges into it: a merged primitive's destination may be this one's output, no longer 0x00/0xFF
      g_gxState.stateDirty = true;
-diff --git a/GXRuntime/graphics/aurora/lib/dolphin/gx/GXFrameBuffer.cpp b/GXRuntime/graphics/aurora/lib/dolphin/gx/GXFrameBuffer.cpp
---- a/GXRuntime/graphics/aurora/lib/dolphin/gx/GXFrameBuffer.cpp
-+++ b/GXRuntime/graphics/aurora/lib/dolphin/gx/GXFrameBuffer.cpp
-@@ -32,7 +32,7 @@
- } // namespace
+diff --git a/GXRuntime/graphics/aurora/lib/gx/gx.cpp b/GXRuntime/graphics/aurora/lib/gx/gx.cpp
+--- a/GXRuntime/graphics/aurora/lib/gx/gx.cpp
++++ b/GXRuntime/graphics/aurora/lib/gx/gx.cpp
+@@ -1674,11 +1674,13 @@
  
- namespace aurora::gx {
--void copy_tex(const void* dest, GXBool clear) noexcept {
-+void copy_tex(const void* dest, GXBool clear, bool maskInAlpha) noexcept {
-   const auto rect = map_logical_scissor(g_gxState.texCopySrc);
-   const auto [dstWidth, dstHeight] = scale_copy_dst(g_gxState.texCopyDstWidth, g_gxState.texCopyDstHeight);
-   const auto texCopyFmt = g_gxState.texCopyFmt;
-@@ -50,7 +50,7 @@
-   const bool conv = gfx::tex_copy_conv::needs_conversion(texCopyFmt);
-   const bool noAlpha = !conv && (g_gxState.pixelFmt == GX_PF_RGB8_Z24 || g_gxState.pixelFmt == GX_PF_RGB565_Z16) &&
-                        gfx::tex_copy_conv::needs_conversion(GX_TF_RGB565);
--  const auto resolveFmt = noAlpha ? GX_TF_RGB565 : texCopyFmt;
-+  const auto resolveFmt = noAlpha ? GX_TF_RGB565 : maskInAlpha ? GX_CTF_A8 : texCopyFmt;
-   const u32 handleFmt = conv ? static_cast<u32>(texCopyFmt) : noAlpha ? GX_TF_RGB565 : GX_TF_RGBA8;
-   const wgpu::TextureFormat handleWgpuFmt = conv || noAlpha
-                                                 ? gfx::tex_copy_conv::output_format(static_cast<GXTexFmt>(handleFmt))
+ namespace fifo {
+ void release_logic_op_targets() noexcept;
++void log_shadow_counts() noexcept;
+ }
+ 
+ void shutdown() noexcept {
+   // These also own device resources. Global destructors run too late for Vulkan layers.
+   fifo::release_logic_op_targets();
++  fifo::log_shadow_counts();
+   s_replayState = GXState{};
+   s_replayContext = s_replayInit = false;
+   s_liveCopyRevisions = {};
+diff --git a/GXRuntime/graphics/aurora/lib/gx/gx.hpp b/GXRuntime/graphics/aurora/lib/gx/gx.hpp
+--- a/GXRuntime/graphics/aurora/lib/gx/gx.hpp
++++ b/GXRuntime/graphics/aurora/lib/gx/gx.hpp
+@@ -457,7 +457,8 @@
+ void set_render_viewport(const gfx::Viewport& viewport) noexcept;
+ void set_logical_scissor(const gfx::ClipRect& scissor) noexcept;
+ void set_render_scissor(const gfx::ClipRect& scissor) noexcept;
+-void copy_tex(const void* dest, GXBool clear) noexcept;
++// maskInAlpha (fork): a red copy (GX_CTF_R8) takes the alpha instead, see ShadowComposite
++void copy_tex(const void* dest, GXBool clear, bool maskInAlpha = false) noexcept;
+ const gfx::TextureBind& get_texture(GXTexMapID id) noexcept;
+ void resolve_sampled_textures(const ShaderInfo& info) noexcept;
+ // Local (fork): whether the draw just resolved samples a sorted decal (a texture the original hardware

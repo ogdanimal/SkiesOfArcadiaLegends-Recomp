@@ -712,11 +712,14 @@ Linux headless (exit 20).
   - The console's EFB has no alpha in this mode and ours does. So the count goes to alpha, and red, green and blue stay as they are: no
     copy, no pass split, no snapshot for the logic ops.
   - Every step of the game's sequence is checked (state, constants, textures, full-screen corners). At anything else the steps so far are
-    made up for the way the game asked for them, and it is drawn as before. The log's end counts both: `[shadow] composites in alpha N, undone at step 1-5`.
+    made up for the way the game asked for them, and it is drawn as before. The log's end counts both: `[shadow] composites in alpha N, undone at step 1-5`
+    (printed in `gx::shutdown`: Android runs no destructors).
   - Pocket 5, walkway, 2x + MSAA: 18-23 -> 14-15 ms a picture; 3-5 drops to 30 fps in 20 s -> none. RTX 5080, D3D12, 2x: 22-39% less GPU time,
-    7-8 passes -> 3.
+    7-8 passes -> 3. Steam Deck, 2x + 4x MSAA: 9 passes -> 4, the GPU time about the same (9.5 ms; its clock follows the load).
   - Pictures: byte for byte the same without MSAA (Linux, three discs: 28 pairs of runs from the card and save states at 30 and 60 fps, a boss battle,
-    and 24 pairs in eight places of the story, `[warp]` checked in each log; D3D12, 18 pictures; AYN Thor, 44). With MSAA each sample now keeps its own colour and count,
+    and 24 pairs in eight places of the story, `[warp]` checked in each log; D3D12, 18 pictures; AYN Thor, 44). Metal: the walkway and
+    the red alarm the same (171), in the village 7 of 109 pictures differ in 1 to 5 pixels of the save point's glow; that is Metal's own difference between one
+    render pass and three: with a pass break forced where the two copies were, all 63 of a series are the same as the old way. With MSAA each sample now keeps its own colour and count,
     where the old way used the resolved picture: on D3D12 0.1-0.34% of the pixels differ at 2x and 0.65-1.4% at 4x, nearly all by
     a few levels along thin edges.
   - `AURORA_SHADOW_ALPHA=0`: as before.
