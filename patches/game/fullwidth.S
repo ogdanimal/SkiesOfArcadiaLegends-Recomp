@@ -250,6 +250,33 @@ WIDE_PLANE ws_unwide_801CF0F8, fn_801CF0F8
 SQUEEZED ws_squeezed_800A1BA4, fn_800A1BA4
 	.text
 
+/* ws48 (issue #10): only the tutorial's grid page is squeezed. ws30 squeezed every sprite picture of a
+ * ship battle, so textured ones that fill the screen (Bluheim's mist, Raja Embla's rain) stopped at the
+ * 4:3 edges. The page is known by its parameters: textured (+0x24 = 1), corners (0, 0) to (1024, 512),
+ * the only such picture on maps 500-599 on the three discs. fn_800A9D24 has its task in r31 at this
+ * call, the parameters behind it. Touches r0, r11, r12 and cr0 only; no frame. */
+	.pushsection .trkcave_ws48, "ax"
+	.global ws_sprite_800A1BA4
+	.type ws_sprite_800A1BA4, @function
+ws_sprite_800A1BA4:
+	lwz 12, 0x1C8(31)
+	lwz 12, 0x10(12)
+	lwz 0, 0x24(12)
+	cmpwi 0, 1
+	bne 1f
+	lwz 0, 0x6C(12) /* second corner's x */
+	lis 11, 0x4480 /* 1024.0f */
+	cmpw 0, 11
+	bne 1f
+	lwz 0, 0x84(12) /* third corner's y */
+	lis 11, 0x4400 /* 512.0f */
+	cmpw 0, 11
+	bne 1f
+	b ws_squeezed_800A1BA4
+1:	b fn_800A1BA4
+	.size ws_sprite_800A1BA4, . - ws_sprite_800A1BA4
+	.popsection
+
 /* Text anchoring (widescreen.c): call a text function, then pass the node it returns (r3)
  * through ws_text_anchor, which moves it if anchored HUD code queued it. Only for functions with
  * all their arguments in registers. */
