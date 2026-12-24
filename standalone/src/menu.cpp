@@ -286,7 +286,13 @@ constexpr Key VOLUME{SettingFile::Main, "DSP", "Volume", 100};
 // The European disc's language (0 English, 1 Deutsch, 2 Français, 3 Español): the IPL's, which the
 // game reads once at boot (hw_exi.cpp InitSram)
 constexpr Key LANGUAGE{SettingFile::Main, "Skies", "Language", 0};
+// Never set: 480p on Android, as its launcher shows (a phone's window is several times the pixels, more than the
+// Pocket 5 draws at 60 fps); elsewhere config.ini has one from the first start on, else the window's own
+#if defined(__ANDROID__)
+constexpr Key EFB_SCALE{SettingFile::Gfx, "Settings", "InternalResolution", 1};
+#else
 constexpr Key EFB_SCALE{SettingFile::Gfx, "Settings", "InternalResolution", 0};
+#endif
 constexpr Key MSAA{SettingFile::Gfx, "Settings", "MSAA", 1};
 constexpr Key TEXTURE_FILTER{SettingFile::Gfx, "Enhancements", "ForceTextureFiltering", 0};
 constexpr Key ANISOTROPY{SettingFile::Gfx, "Enhancements", "MaxAnisotropy", -1};

@@ -659,6 +659,11 @@ Linux headless (exit 20).
   `SKIES_INTERP_LATE_MS=0`: off. Pocket 5: 1.00x, 0.14 s missing (first seconds after the state load), about 30
   pictures a second there; at Resolution 1x the room holds 60. A Deck with the GPU overloaded (`SKIES_EFB_SCALE=8`,
   MSAA 8x, tuning off): 0.40x -> 1.00x. Normal play on the Deck never triggers it.
+- **Android drew at the window's size while its launcher said 480p** (since the standalone, 2026-10-25). An unset
+  `InternalResolution` was 1 in the Settings panel and 0 (the window's) in `menu.cpp`: 1440x1080 on the Pocket 5, five
+  times the pixels, and the 60 fps slowdown above. Unset is 480p in the game too now, and the panel offers Match window
+  (`recompcore-android-match-window.patch`). Desktop: the first start writes 1920x1080 (3x) to config.ini and the
+  launcher shows it. Open there: Match window chosen in the game lasts until the next start (config.ini can't hold it).
 - **60 fps stayed off after a slow moment** (v0.94 too). `ReplayFits` (interp60.cpp) stops the in-between
   pictures when a frame's work plus their cost doesn't fit, and only making one measures that cost: after one
   slow moment the old cost stood and they never came back. While off, a single one is now made after 1, 2, 4 ..

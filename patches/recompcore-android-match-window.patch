@@ -1,0 +1,13 @@
+diff --git a/Source/Android/app/src/main/java/org/dolphinemu/dolphinemu/skies/SkiesSettingsPanel.kt b/Source/Android/app/src/main/java/org/dolphinemu/dolphinemu/skies/SkiesSettingsPanel.kt
+index 09b2b5f..de79779 100644
+--- a/Source/Android/app/src/main/java/org/dolphinemu/dolphinemu/skies/SkiesSettingsPanel.kt
++++ b/Source/Android/app/src/main/java/org/dolphinemu/dolphinemu/skies/SkiesSettingsPanel.kt
+@@ -80,7 +80,7 @@ class SkiesSettingsPanel(
+         val FRAME_RATE = choices(0 to "30 fps (original)", 1 to "60 fps (interpolated)",
+             2 to "Display refresh")
+         val RESOLUTION = choices(1 to "Native (480p)", 2 to "2x (720p)", 3 to "3x (1080p)",
+-            4 to "4x (1440p)", 6 to "6x (4K)")
++            4 to "4x (1440p)", 6 to "6x (4K)", 0 to "Match window")
+         val MSAA = choices(1 to "Off", 2 to "2x MSAA", 4 to "4x MSAA", 8 to "8x MSAA")
+         // Dolphin's TextureFilteringMode, AnisotropicFilteringMode (-1 = the game's own) and
+         // OutputResamplingMode values, as in the launcher and the in-game menu
