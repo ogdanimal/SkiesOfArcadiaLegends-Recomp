@@ -4658,3 +4658,17 @@ first half, the current one's in the second. At 60 fps the group was a whole fra
 - **To reproduce:** Tenkou Island (`me020a`), camera turned left three times, then Y; the in-between at the default blend
   position. The strict tests (`SKIES_INTERP_T=0` and `=1`) don't show it: both ends are right, only the middle is wrong.
 
+## 60 fps: smoke that flickers (issue #24, 2026-12-24)
+
+Seen over the burning port (Ramirez, the reporter's slot 5): at 60 fps puffs of dark smoke were missing in some in-betweens.
+
+- **Cause:** a puff is a square that turns as it rises, and the puffs of a fire share a middle. Draws of a kind are aligned by
+  distance, and since 2026-11-23 that was the distance between their mean vertices. When one puff went and another came, the
+  count stayed the same, each middle was near its neighbour's, and every puff was paired with the next one. Halfway between two
+  squares turned by different angles the square shrinks to nothing.
+- **Now** shapes of up to four vertices are compared by all their corners. Bigger ones keep the mean vertex.
+- `SKIES_INTERP_CORNERS=0` gives the old rule back (the number is the most vertices a shape may have for the new one).
+- **Measured** on the reporter's state, 173 in-betweens, the brightness of 16x16 blocks outside the range of the two real
+  pictures around them: mean 44.2 -> 11.3, worst 558 -> 50. What is left is a flame that ends between two pictures.
+- **Checked:** 51 places on three discs, real pictures the same everywhere; one in-between changed visibly, for the better (a
+  house's lower floor in `me002a` had been shifted). The pyramid's flames are the same to the pixel. No measurable cost.

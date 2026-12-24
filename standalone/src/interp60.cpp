@@ -1610,9 +1610,49 @@ void BuildPlan(const Frame& cur_frame, const Frame& prev_frame, BlendPlan* plan)
     };
     first_vertices(cur_frame, cur_list, &cur_first);
     first_vertices(prev_frame, prev_list, &prev_first);
+    // [Skies] A sprite by its corners: smoke puffs turn as they rise and share a middle, so when one went and another
+    // came each was paired with its neighbour, and halfway between two turned squares it shrank to nothing (issue #24,
+    // the smoke over the burning port). SKIES_INTERP_CORNERS=0: by the middle.
+    static const u32 max_corners = [] {
+      const char* env = std::getenv("SKIES_INTERP_CORNERS");
+      return env ? static_cast<u32>(std::atoi(env)) : 4u;
+    }();
+    static std::vector<float> cur_corners, prev_corners;
+    const Prim& shape_of = *cur_list[0];
+    const u32 corner_floats = shape_of.num_vertices <= max_corners ? shape_of.num_vertices * u32{shape_of.pos_count} : 0;
+    const auto corners = [&](const Frame& frame, const std::vector<const Prim*>& list, std::vector<float>* out) {
+      out->resize(list.size() * corner_floats);
+      float* f = out->data();
+      for (const Prim* prim : list)
+      {
+        const u8* p = frame.stream.data() + prim->data_offset + prim->pos_offset;
+        for (u32 v = 0; v < prim->num_vertices; ++v)
+          for (u32 k = 0; k < prim->pos_count; ++k)
+            *f++ = ReadFloat(p + v * prim->vertex_size + k * 4);
+      }
+    };
+    bool by_corners = corner_floats != 0;
+    for (const std::vector<const Prim*>* list : {&cur_list, &prev_list})
+      for (const Prim* prim : *list)
+        by_corners = by_corners && prim->num_vertices == shape_of.num_vertices && prim->pos_count == shape_of.pos_count &&
+                     prim->pos_format == FORMAT_FLOAT;
+    if (by_corners)
+    {
+      corners(cur_frame, cur_list, &cur_corners);
+      corners(prev_frame, prev_list, &prev_corners);
+    }
     const auto distance = [&](int i, int j) {
       if (apart(*cur_list[i], *prev_list[j]))
         return 1e30f;
+      if (by_corners)
+      {
+        const float *c = cur_corners.data() + i * corner_floats, *p = prev_corners.data() + j * corner_floats;
+        float all = 0.0f;
+        for (u32 k = 0; k < corner_floats; ++k)
+          all += std::fabs(c[k] - p[k]);
+        all /= static_cast<float>(shape_of.num_vertices);
+        return std::isfinite(all) ? all : 1e30f;
+      }
       const float sum = std::fabs(cur_first[i][0] - prev_first[j][0]) +
                         std::fabs(cur_first[i][1] - prev_first[j][1]) +
                         std::fabs(cur_first[i][2] - prev_first[j][2]);
