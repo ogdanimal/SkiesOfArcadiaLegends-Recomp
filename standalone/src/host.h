@@ -306,6 +306,7 @@ u8* Aram();
 constexpr u32 ARAM_SIZE = 0x01000000;
 
 void DiInit();
+void DiPicture();  // every frame end
 void DiObserveField();
 std::string DiTuningReport();  // how often each part of the Steam Deck tuning in hw_di.cpp acted
 bool DiReturning();  // selective US world-map reload only

@@ -2055,6 +2055,7 @@ void VideoFrameEnd()
   ApplyPokes();
   CheatsApply();
   MenuVideoFrame();
+  DiPicture();
   // SKIES_SOUND_TRACE: the game drew nothing for a while (it waits for the disc)
   static const bool s_trace = std::getenv("SKIES_SOUND_TRACE") != nullptr;
   if (s_trace)

@@ -4628,6 +4628,12 @@ files without the drive's jumps, by kind of file. The log's `[tuning] acted` lin
   this already.
 - **Stops, Deck tuning off** (USA / EU / JP): ship battle `me550a` 1,514 / 1,558 / 1,511 ms before, 1,095 / 1,090 / 1,082 with the game patch,
   366 / 367 / 365 with the rule too. Ordinary battle 553 / 535 / 556 ms before, 178 / 177 / 177 with it.
+- **The way back from a story or dungeon fight** (`BattleReturnRead`, `battle return N`, `SKIES_BATTLE_RETURN=0` off) had the
+  same waits as the way back to the world map (above): the EXP screen's paper, the scene's script, a dungeon's fight tables
+  (`a###?.ect`, `.enp`) and the scene's camera; behind the EXP screen, black again, the sound banks the script asks for in
+  its first pass. The rule ends with the scene's first picture (`DiPicture`: field state 8), so later music keeps the drive's
+  time. After the first story battle 332 + 79 + 80 / 335 + 78 + 87 / 329 + 90 + 80 ms before, one stop of 182 / 202 / 182 with
+  it. A random fight in me111b: one stop of 180 / 203 / 180, then 69 for the music, which took 291 / 294 / 275 before.
 - **Checked:** all module chunks match on the three discs, and a new game (260 s) goes through the first battle and on. All other
   stops stay the same to the millisecond. In 75 s of play with a fight the entry rule touched 9 of 228 reads.
 

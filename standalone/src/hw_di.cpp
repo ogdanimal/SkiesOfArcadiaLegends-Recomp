@@ -136,6 +136,7 @@ bool s_prefetch_pending = false;
 bool s_map_return = false;  // a fight on the world map was seen, and its return isn't over
 u64 s_map_return_end = 0;   // once a bank has been read: when it is over
 u64 s_ship_entry_end = 0;   // a ship battle's entry: over a second after its last read
+int s_battle_return = 0;  // the way back from a fight: 1 the scene's files, 2 its sound banks (BattleReturnRead)
 u64 s_return_start = 0;
 // Native state recovery is music-only. Do not alter drive speed, serialized state,
 // pending DI completion or the live battle/return state machine.
@@ -151,6 +152,7 @@ void ResetDriveTiming()
   s_map_return = false;
   s_map_return_end = 0;
   s_ship_entry_end = 0;
+  s_battle_return = 0;
   s_on_world_map = false;
   s_prefetch_pending = false;
   musicwait::reset();
@@ -384,14 +386,48 @@ bool ShipEntryRead(u64 offset)
   return true;
 }
 
+// The field's state (gModeStates[6], the same place after the map number on the three discs): 8 = its script runs
+constexpr u32 FIELD_STATE = 0x28, FIELD_RUNS = 8;
+
+// On every platform (SKIES_BATTLE_RETURN=0: the drive's own timing): the same way back to any other place, a story or dungeon fight.
+// First the EXP screen's paper, then the scene's script, its random fights' tables (dungeons) and its camera. After the EXP screen,
+// black again, the sound banks the script asks for in its first pass. The game waits for them with nothing else to do.
+// MapReturnRead has the world map. It is over with the scene's first picture (DiPicture)
+bool BattleReturnRead(u64 offset)
+{
+  static const bool enabled = [] {
+    const char* value = std::getenv("SKIES_BATTLE_RETURN");
+    return !value || std::string_view(value) != "0";
+  }();
+  if (!enabled)
+    return false;
+  const u32 mode = Read32(Tuning().mode);
+  if (mode == 7)
+    s_battle_return = 1;
+  if (!s_battle_return || mode != 6)
+    return false;
+  const std::string name = DiscPathAt(offset);
+  const auto matches = [&name](std::string_view pattern) { return NameMatches(name, pattern); };
+  if (s_battle_return == 1)
+  {
+    if (matches("ts000110.gvr") || matches("me###?.sct") || matches("a###?.ect") || matches("a###?_ep.enp") ||
+        matches("a###?_##ep.enp") || matches("hrs_bend.bin"))
+      return true;
+    s_battle_return = 2;  // the scene's own files, behind the EXP screen: the drive's time
+  }
+  return Read32(Tuning().map + FIELD_STATE) == FIELD_RUNS && (name[0] == 'm' || name[0] == 'k') &&
+         (name.ends_with(".info") || name.ends_with(".samp"));
+}
+
 // How many reads each of these made faster: a test that starts from a state with another file table, or anywhere a
 // player doesn't, can pass with a switch that never acts (DiTuningReport)
-u64 s_battle_reads = 0, s_boss_reads = 0, s_info_reads = 0, s_effect_reads = 0, s_return_reads = 0, s_ship_reads = 0, s_entry_reads = 0;
+u64 s_battle_reads = 0, s_boss_reads = 0, s_info_reads = 0, s_effect_reads = 0, s_return_reads = 0, s_ship_reads = 0, s_entry_reads = 0, s_back_reads = 0;
 
 bool WithoutSeek(u64 offset, u32 length)
 {
   const bool map_return = s_fight_files && MapReturnRead(offset);  // sees every read
   const bool ship_entry = s_fight_files && ShipEntryRead(offset);
+  const bool battle_return = s_fight_files && BattleReturnRead(offset);
   u64* const count = s_battle_enabled && BattleRead(offset)               ? &s_battle_reads :
                      s_battle_enabled && AntonioEntryRead(offset, length) ? &s_boss_reads :
                      s_fight_files && EntryInfoRead(offset, length)       ? &s_info_reads :
@@ -399,6 +435,7 @@ bool WithoutSeek(u64 offset, u32 length)
                      map_return                                           ? &s_return_reads :
                      ship_entry                                           ? &s_ship_reads :
                      s_fight_files && BattleEntryRead(offset)             ? &s_entry_reads :
+                     battle_return                                        ? &s_back_reads :
                                                                             nullptr;
   if (count)
     ++*count;
@@ -693,7 +730,7 @@ std::string DiTuningReport()
   std::string text = "reads: battle " + std::to_string(s_battle_reads) + ", first boss " + std::to_string(s_boss_reads) +
                      ", entry info " + std::to_string(s_info_reads) + ", attacks " + std::to_string(s_effect_reads) +
                      ", map return " + std::to_string(s_return_reads) + ", ship entry " + std::to_string(s_ship_reads) +
-                     ", battle entry " + std::to_string(s_entry_reads) + ", unpacked:";
+                     ", battle entry " + std::to_string(s_entry_reads) + ", battle return " + std::to_string(s_back_reads) + ", unpacked:";
   for (const mapdecode::Asset& a : mapdecode::assets)
     text += std::string(" ") + a.name + " " + std::to_string(a.accepted);
   return text;
@@ -702,6 +739,13 @@ std::string DiTuningReport()
 bool DiReturning()
 {
   return s_phase == BattleDrive::Returning;
+}
+
+// The game has finished a picture. One of the running field: the way back from a fight is over
+void DiPicture()
+{
+  if (s_battle_return && Read32(Tuning().mode) == 6 && Read32(Tuning().map + FIELD_STATE) == FIELD_RUNS)
+    s_battle_return = 0;
 }
 
 void DiObserveField()
