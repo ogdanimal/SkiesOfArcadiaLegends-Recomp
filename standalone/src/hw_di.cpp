@@ -127,6 +127,9 @@ bool Fast()
 // loaded mid-battle state must never arm the return path on its own.
 enum class BattleDrive { Normal, Battle, Returning };
 bool s_battle_enabled = false;
+// A disc whose files and addresses tuning_disc.h knows, with the drive's own timing: what a fight stops for is read
+// without seeks (EntryInfoRead, BattleEffectRead), on every platform
+bool s_fight_files = false;
 BattleDrive s_phase = BattleDrive::Normal;
 bool s_on_world_map = false;
 bool s_prefetch_pending = false;
@@ -249,14 +252,14 @@ bool BattleRead(u64 offset)
   return std::find(std::begin(assets), std::end(assets), name) != std::end(assets);
 }
 
-// SKIES_ENTRY_INFO=1 (the Steam Deck tuning): just before a battle's transition the game stands still for the
-// descriptions of the battle music (m0458 to m0465) and the voices (stv##), 20 to 37 KB each, about 0.1 s
-// apiece for the drive's jump back to them. It does nothing else meanwhile, so nothing can overtake them. Without the seek.
+// On every platform (SKIES_ENTRY_INFO=0: the drive's own timing): just before a battle's transition the game stands
+// still for the descriptions of the battle music (m0458 to m0465) and the voices (stv##), 20 to 37 KB each, about
+// 0.1 s apiece for the drive's jump back to them. It does nothing else meanwhile, so nothing can overtake them. Without the seek.
 bool EntryInfoRead(u64 offset, u32 length)
 {
   static const bool enabled = [] {
     const char* value = std::getenv("SKIES_ENTRY_INFO");
-    return value && std::string_view(value) == "1";
+    return !value || std::string_view(value) != "0";
   }();
   if (!enabled || length > 0x20000 || Read32(Tuning().mode) != 6)
     return false;
@@ -266,15 +269,15 @@ bool EntryInfoRead(u64 offset, u32 length)
          ((name.starts_with("stv") && digit(3) && digit(4)) || (name >= "m0458.info" && name <= "m0465.info"));
 }
 
-// SKIES_BATTLE_FILES=1: in a battle on any map, what the game stops drawing for while an attack starts is read
-// without the drive's seeks: spell and attack effects (f0500080.mlk, pcp00.mlk), voices (stv01.samp, .info) and the
+// On every platform (SKIES_BATTLE_FILES=0: the drive's own timing): in a battle on any map, what the game stops
+// drawing for while an attack starts is read without the drive's seeks: spell and attack effects (f0500080.mlk, pcp00.mlk), voices (stv01.samp, .info) and the
 // 96-byte headers of the streamed effects. World map battles read everything like that already. Scripts, models
 // and the rest keep the drive's timing: the USA intro's script stalls when its files come too soon.
 bool BattleEffectRead(u64 offset, u32 length)
 {
   static const bool enabled = [] {
     const char* value = std::getenv("SKIES_BATTLE_FILES");
-    return value && std::string_view(value) == "1";
+    return !value || std::string_view(value) != "0";
   }();
   if (!enabled || Read32(Tuning().mode) != 7)
     return false;
@@ -294,11 +297,11 @@ u64 s_battle_reads = 0, s_boss_reads = 0, s_info_reads = 0, s_effect_reads = 0;
 
 bool WithoutSeek(u64 offset, u32 length)
 {
-  u64* const count = BattleRead(offset)                 ? &s_battle_reads :
-                     AntonioEntryRead(offset, length)   ? &s_boss_reads :
-                     EntryInfoRead(offset, length)      ? &s_info_reads :
-                     BattleEffectRead(offset, length)   ? &s_effect_reads :
-                                                          nullptr;
+  u64* const count = s_battle_enabled && BattleRead(offset)               ? &s_battle_reads :
+                     s_battle_enabled && AntonioEntryRead(offset, length) ? &s_boss_reads :
+                     s_fight_files && EntryInfoRead(offset, length)       ? &s_info_reads :
+                     s_fight_files && BattleEffectRead(offset, length)    ? &s_effect_reads :
+                                                                            nullptr;
   if (count)
     ++*count;
   return count != nullptr;
@@ -308,7 +311,7 @@ bool WithoutSeek(u64 offset, u32 length)
 // (ScheduleReads; Dolphin completes each ECC block apart, but the game sees only the last one's interrupt)
 u64 ReadLatency(u64 offset, u32 length)
 {
-  if (Fast() || (s_battle_enabled && WithoutSeek(offset, length)))
+  if (Fast() || WithoutSeek(offset, length))
     return CPU_HZ / 10000 + static_cast<u64>(length) * (CPU_HZ / 1000000) / 16;
   const u64 now = Now();
   bool seek = false;
@@ -614,10 +617,10 @@ void DiInit()
   s_error = ERR_NONE;
   s_drive_ready = false;
   const char* option = std::getenv("SKIES_DI_BATTLE");
-  s_battle_enabled = option && std::string_view(option) == "1" && !Fast() &&
-                     FindTuningDisc(ModuleGameId()) &&
-                     std::string_view(reinterpret_cast<const char*>(DiscHeader()), 6) == ModuleGameId() &&
-                     DiscHeader()[6] == 0 && DiscHeader()[7] == 0;
+  s_fight_files = !Fast() && FindTuningDisc(ModuleGameId()) &&
+                  std::string_view(reinterpret_cast<const char*>(DiscHeader()), 6) == ModuleGameId() &&
+                  DiscHeader()[6] == 0 && DiscHeader()[7] == 0;
+  s_battle_enabled = option && std::string_view(option) == "1" && s_fight_files;
   if (option && std::getenv("SKIES_DI_TRACE"))
     Log("[battle-di] enabled=%d\n", static_cast<int>(s_battle_enabled));
   ResetDriveTiming();

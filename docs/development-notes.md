@@ -4390,7 +4390,8 @@ damage function for the options (done, `qol.c`), and MusyX's `hw*` layer for nat
 
 `standalone/src/deck_profile.cpp` sets the switches of the v0.95 RC3 Deck profile at the start, when the machine is
 a Steam Deck (DMI vendor `Valve`, product `Jupiter` or `Galileo`). v0.95 had them for the USA disc only; since then all
-three (*The Deck tuning on the European and Japanese discs* below). Every other machine keeps the normal timing.
+three (*The Deck tuning on the European and Japanese discs* below). Every other machine keeps the normal timing, but for
+what attacks wait for (*Attacks without a freeze on every platform*, at the end).
 
 - **Off:** `[Skies] DeckTuning = 0` (in-game menu, Sound, shown only where the tuning applies) or
   `SKIES_DECK_TUNING=0`. `SKIES_DECK_TUNING=1` turns it on on any x86-64 Linux, for tests.
@@ -4433,7 +4434,7 @@ same as before in every scene compared.
 - **`SKIES_BATTLE_FILES=1`** (`hw_di.cpp`): attack effects, voices and 96-byte sound headers load without
   the drive's seeks in battles. 60 of the game's 252 scripted battles, 90 s each with it off and on: none froze, about
   the same number of rounds (405 / 409). Ship battles aren't affected (they run in game mode 6, this acts in mode 7).
-  In the Deck tuning since 2026-12-23.
+  In the Deck tuning since 2026-12-23, on every platform since 2026-12-24 (below).
 - **`SKIES_LATE_TRACE=1`**: how late each step of a picture ran, what each in-between cost and a fingerprint of its data.
 
 A module built for x86-64-v3 (`DOLRECOMP_LLVM_CPU=x86-64-v3`, C parts with `-march=x86-64-v3 -ffp-contract=off`) saves
@@ -4476,7 +4477,7 @@ battle in the Valuan ship from walking to walking again, sound missing before ->
   Deck: 648 -> 9 ms missing, 2.75x on average. `SKIES_BATTLE_GIVE=0`: as before. A device that keeps up never slows.
 - **The picture stood still before the transition**, 0.1 s once or twice: the descriptions of the battle music and the
   voices (`m0458`-`m0465.info`, `stv##.info`), waited for with a jump back of the drive each. `SKIES_ENTRY_INFO=1` (in the
-  Deck tuning) reads them without the seek. The battle starts 0.05-0.1 s sooner, so cycles differ from before.
+  Deck tuning, on every platform since 2026-12-24) reads them without the seek. The battle starts 0.05-0.1 s sooner, so cycles differ from before.
 - **Attacks and victory poses** stopped for 0.17 s for a voice's two 96-byte headers (`152_L.dsp` at an attack, `253_L.dsp`
   at Aika's victory pose), off the world map and in a world map battle loaded from a state. `SKIES_BATTLE_FILES=1` is in
   the Deck tuning now.
@@ -4561,3 +4562,23 @@ and kept the unit's bit in `lbl_80347378` set.
 - **Not the same:** the freeze after changing the battle speed in the middle of a round (the save
   `18-retroid-battle-softlock.sav`). There `lbl_80347378` is 0 and another counter, `lbl_80347374`, is stuck at 3.
 - **Still so:** instant-death effects knock a member out with Invincible on (they set HP to 0 without any damage).
+
+## Attacks without a freeze on every platform (2026-12-24)
+
+Off the Deck most attacks, spells and special attacks stopped the picture for 0.17-0.34 s, a few times a round: the game
+waits, drawing nothing, for the two 96-byte headers of a streamed sound (`b7025300_L.dsp`, `ko0023_r.dsp`), each a jump
+of the emulated drive. Two or three stops of about 0.1 s more came just before a fight and at the end of a round
+(`m0460.info`, `stv##.info`). `SKIES_BATTLE_FILES` and `SKIES_ENTRY_INFO` already took both away, in the Deck tuning only.
+
+- **On by default now**, for the three discs `tuning_disc.h` knows (Rev 0). `=0`: the drive's own timing. They no longer need
+  `SKIES_DI_BATTLE`, which also changes the world map's battles and stays the Deck's (`s_fight_files`, `hw_di.cpp`).
+  The list of files is the same as before: scripts and models keep the drive's timing.
+- **Turning the Deck tuning off** no longer brings these stops back.
+- **Did they act?** The log's last lines have `[tuning] acted: ... entry info 2, attacks 17`, on every platform and with the
+  Deck tuning off too: how many reads each switch made faster (`SKIES_ENTRY_INFO`, `SKIES_BATTLE_FILES`). After a fight
+  both are above 0; 0 with `=0`, or on a disc other than Rev 0. On the Deck a world map battle counts under `battle`.
+- **To measure:** `SKIES_SOUND_TRACE=1` with `SKIES_DI_TRACE=1`: each `[still]` beside the reads in it. It is game time, so a
+  fast PC shows a slow device's stops too. To hold a command: write the party's records every frame, `SKIES_POKE` without
+  a time, type and id at `80309174` + 0x20 a member (USA; 1 = spell, 2 = special attack).
+- **Left:** entering and leaving a battle, 0.3-0.8 s behind a black picture. On the Deck (60 fps, 1x and 3x, seven fights)
+  no stop within an attack was over 72 ms; the longest is Pirates' Wrath, the game's own work.
