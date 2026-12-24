@@ -511,29 +511,43 @@ void LoadCustomGpuDriver()
 {
   // Aurora's held present (present_hold.hpp) goes between Dawn and the driver, the device's own too
   const bool hold = aurora_present_hold_wanted() != 0;
-  const std::string name = host::SettingGetString(host::SettingFile::Gfx, "Settings", "DriverLibName");
+  std::string name = host::SettingGetString(host::SettingFile::Gfx, "Settings", "DriverLibName");
   if (name.empty() && !hold)
     return;
-  const char* const shown = name.empty() ? "(the device's own)" : name.c_str();
   if (const char* api = std::getenv("DOL_AURORA_BACKEND"); api && std::string(api) == "gles")
   {
     if (!name.empty())
-      host::Log("[host] GPU driver %s: not used with OpenGL ES\n", shown);
+      host::Log("[host] GPU driver %s: not used with OpenGL ES\n", name.c_str());
     return;
   }
   const char* lib_dir = std::getenv("SKIES_NATIVE_LIB_DIR");
   const char* driver_dir = std::getenv("SKIES_GPU_DRIVER_DIR");
   if (!lib_dir || !driver_dir)
   {
-    host::Log("[host] GPU driver %s: the app didn't pass its folders, the device's own driver\n", shown);
+    host::Log("[host] GPU driver %s: the app didn't pass its folders, the device's own driver\n", name.c_str());
     return;
   }
   const std::string base = driver_dir, hooks = std::string(lib_dir) + "/";
   const std::string tmp = base + "/Tmp/", extracted = base + "/Extracted/", redirect = base + "/FileRedirect/";
-  void* vulkan = name.empty() ? dlopen("libvulkan.so", RTLD_NOW) :
-                                adrenotools_open_libvulkan(
-                                    RTLD_NOW, ADRENOTOOLS_DRIVER_FILE_REDIRECT | ADRENOTOOLS_DRIVER_CUSTOM, tmp.c_str(),
-                                    hooks.c_str(), extracted.c_str(), name.c_str(), redirect.c_str(), nullptr);
+  void* vulkan = nullptr;
+  if (!name.empty())
+  {
+    vulkan = adrenotools_open_libvulkan(RTLD_NOW, ADRENOTOOLS_DRIVER_FILE_REDIRECT | ADRENOTOOLS_DRIVER_CUSTOM,
+                                        tmp.c_str(), hooks.c_str(), extracted.c_str(), name.c_str(), redirect.c_str(),
+                                        nullptr);
+    if (!vulkan || !dlsym(vulkan, "vkGetInstanceProcAddr"))
+    {
+      host::Log("[host] GPU driver %s didn't load (%s): the device's own driver\n", name.c_str(),
+                !vulkan ? "libadrenotools" : "no vkGetInstanceProcAddr");
+      if (!hold)
+        return;
+      vulkan = nullptr;
+      name.clear();
+    }
+  }
+  if (!vulkan)
+    vulkan = dlopen("libvulkan.so", RTLD_NOW);
+  const char* const shown = name.empty() ? "(the device's own)" : name.c_str();
   void* get_proc = vulkan ? dlsym(vulkan, "vkGetInstanceProcAddr") : nullptr;
   const std::string shim_lib = hooks + "libskiesvk.so";
   void* shim = get_proc ? dlopen(shim_lib.c_str(), RTLD_NOW) : nullptr;
@@ -542,7 +556,7 @@ void LoadCustomGpuDriver()
   if (!set)
   {
     host::Log("[host] GPU driver %s didn't load (%s): the device's own driver\n", shown,
-              !vulkan ? (name.empty() ? "libvulkan" : "libadrenotools") : !get_proc ? "no vkGetInstanceProcAddr" : "no shim");
+              !vulkan ? "libvulkan" : !get_proc ? "no vkGetInstanceProcAddr" : "no shim");
     return;
   }
   set(hold ? aurora_present_hold_install(get_proc) : get_proc);

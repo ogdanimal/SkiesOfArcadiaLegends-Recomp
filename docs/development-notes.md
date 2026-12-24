@@ -685,14 +685,16 @@ Linux headless (exit 20).
     submitted, or 25 ms, or anything else that touches the swapchain (acquire, create, destroy, wait for idle, synchronize).
     `video.cpp` marks which present may wait: the real picture after its own in-between, not at 30 fps, not for dumps.
   - `webgpu/present_hold.hpp` sits between Dawn and the driver through the shim of the custom GPU drivers (`main.cpp`
-    `LoadCustomGpuDriver`), now also with the device's own driver. One mutex guards every use of the queue.
+    `LoadCustomGpuDriver`), now also with the device's own driver, and when a custom one doesn't load. One mutex guards every use of the queue.
   - Pressing Home makes a held present fail with VK_ERROR_SURFACE_LOST_KHR. That error must not reach the new swapchain:
     Dawn would end the device. `tools/sa-present-hold-test.cpp` checks it with a made-up driver. On the Pocket 5 it
     happened four times in two runs (Home, screen off), each logged as "[present hold] error ... dropped", and the game
     came back every time. Resolution, MSAA and V-Sync changes, a state load and quitting while late are fine too.
   - Pocket 5, USA disc, Shrine Island walkway, 2x, late guard on, 35-40 s, in turns: 14 of 14 runs without a drop to 30 fps
     with it, 3 of 14 without (the first five pairs with an earlier version of this). The first battle is the same with and without; one pair in the Valuan red alarm room gained too.
-    2x + MSAA with the guard off: 0.80x -> 0.94x. Not tested: the European and Japanese discs, Turnip, other devices.
+    2x + MSAA with the guard off: 0.80x -> 0.94x. The European disc in the pirate hideout, made late with 3x + MSAA: 0.80x -> 0.89x (one run each); the
+    Japanese one runs the same there with it. Turnip v26: works, but no gain (2x, guard on: 5 drops in 30 s with and
+    without). Not tested: 60 fps on the European and Japanese walkway, other devices.
   - `AURORA_LATE_PRESENT_MS=0`: off; N: at most N ms.
   - Same patch, every platform: a draw sets bind groups, blend constant and index buffer only when they change
     (`AURORA_REBIND_EVERY_DRAW=1`: every draw). Encoding a picture on a PC: 0.21 -> 0.13 ms. Same pictures (three discs).
