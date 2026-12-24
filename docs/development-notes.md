@@ -321,6 +321,10 @@ on the world map with three kept, one A doesn't load and two do, 1.000x througho
 runner boots a recovery file with `--load-state` (what Continue passes). WSL (ws10 module): menu save
 and load. Retroid (`skies-ws13c-states-2026-10-11.apk`): save in battle, load, the 18-row menu fits,
 auto-save costs one second at 0.94-0.99x (a hitch of a few frames, caught up the next second).
+- **The size limit (2026-12-24):** a state holds the EFB copies at the internal resolution, so it grows with it: 57 MB without them,
+  99 MB at 6x at a save point, 142 MB at 6x in the pyramid. v0.95 allowed 256 MiB for a state's buffers on every device, so a save above
+  128 MB was refused ("Couldn't save the state"), and so were big older states (a player's of 268 MB). The limit is now an eighth
+  of the memory, 256 MiB to 1 GiB (`StateBudget`); `SKIES_STATE_BUDGET_MIB` sets it.
 
 ### Camera control (DOL ws11, 2026-10-11)
 

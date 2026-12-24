@@ -84,7 +84,7 @@ public:
     if (!m_reading)
     {
       if (size > m_write_limit - m_buffer->size())
-        throw std::length_error("serialized state exceeds the state memory budget");
+        throw std::length_error("it is too big for the memory; a lower Resolution makes it smaller");
       // Avoid implicit doubling past the payload limit.
       if (m_buffer->size() + size > m_buffer->capacity() && m_buffer->capacity() > m_write_limit / 2)
         m_buffer->reserve(m_write_limit);

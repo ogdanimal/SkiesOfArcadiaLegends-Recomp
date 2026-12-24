@@ -39,6 +39,15 @@
 #include <exception>
 #include <filesystem>
 #include <fstream>
+#if defined(_WIN32)
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#elif defined(__APPLE__)
+#include <sys/sysctl.h>
+#else
+#include <unistd.h>
+#endif
 
 namespace host
 {
@@ -231,6 +240,25 @@ std::thread s_writer;  // joined at the end of the run (a detached one waiting o
 constexpr size_t MIB = 1u << 20;
 constexpr size_t ROLLBACK_BYTES = 64 * MIB;
 
+// The computer's memory in bytes, 0 if it isn't known
+u64 PhysicalMemory()
+{
+#if defined(_WIN32)
+  MEMORYSTATUSEX status{};
+  status.dwLength = sizeof status;
+  return GlobalMemoryStatusEx(&status) ? status.ullTotalPhys : 0;
+#elif defined(__APPLE__)
+  u64 bytes = 0;
+  size_t size = sizeof bytes;
+  return sysctlbyname("hw.memsize", &bytes, &size, nullptr, 0) == 0 ? bytes : 0;
+#else
+  const long pages = sysconf(_SC_PHYS_PAGES), page = sysconf(_SC_PAGESIZE);
+  return pages > 0 && page > 0 ? static_cast<u64>(pages) * static_cast<u64>(page) : 0;
+#endif
+}
+
+// An eighth of the memory, 256 MiB to 1 GiB: a state holds the EFB copies at the internal resolution, 57 MB without them
+// and 142 MB in the pyramid at 6x. With 256 MiB everywhere (v0.95) such a save was refused, and so were older big states.
 size_t StateBudget()
 {
   static const size_t budget = [] {
@@ -241,7 +269,7 @@ size_t StateBudget()
       if (end && !*end && n >= 160 && n <= 1024)
         return static_cast<size_t>(n) * MIB;
     }
-    return 256 * MIB;
+    return static_cast<size_t>(std::clamp<u64>(PhysicalMemory() / 8, 256 * MIB, 1024 * MIB));
   }();
   return budget;
 }
@@ -352,7 +380,7 @@ bool Save(const std::string& path, const std::string& message)
   StateIO p(&job.raw, false, StateBudget() / 2);
   DoAll(p);
   if (sizeof(Header) + ZSTD_compressBound(job.raw.size()) > StateBudget() - job.raw.capacity())
-    throw std::runtime_error("save exceeds the state memory budget");
+    throw std::runtime_error("it is too big for the memory; a lower Resolution makes it smaller");
 
   Header& header = job.header;
   header = {};
