@@ -13,7 +13,8 @@
     "pal60.c",
     "area.c",
     "shatter.c",
-    "texture_list.S"
+    "texture_list.S",
+    "battle_load.S"
   ],
   "symbols": {
     "FontIsReady": "0x801E34AC",
@@ -43,7 +44,11 @@
     "sndSeqContinue": "0x8026DC54",
     "sndSeqStop": "0x8026DBD4",
     "sndSeqMute": "0x8026DC8C",
-    "sndSeqSetMidiCtrl": "0x8026DD4C"
+    "sndSeqSetMidiCtrl": "0x8026DD4C",
+    "TaskCreateAfterCurrent": "0x802268E8",
+    "fn_8006DDBC": "0x8006DDBC",
+    "fn_801C6248": "0x801C6248",
+    "fn_801CBE38": "0x801CBE38"
   },
   "redirect_sites": [
     {
@@ -57,6 +62,12 @@
       "target": "fn_801E1098",
       "to": "texture_named",
       "why": "fn_80227810 (a model's textures): finds a loaded texture by its name four letters at a time instead of a call for each texture in the list, letter by letter (texture_list.S, the start of a ship battle)"
+    },
+    {
+      "site": "0x8006DC30",
+      "target": "TaskCreateAfterCurrent",
+      "to": "battle_load_create",
+      "why": "fn_8006DBDC (the start of a battle): the task that loads the fighters' data takes a file and asks for the next in the same picture (battle_load.S)"
     },
     {
       "site": "0x800D2E0C",

@@ -104,6 +104,8 @@ SECTIONS
     *(.trkcave_ws39)
     /* ws40's qol_ship_hit_ws40 is gone (ws41 replaces it, in the third area); its section stays listed. */
     *(.trkcave_ws40)
+    /* ws47's (battle_load.S). */
+    *(.trkcave_ws47)
   }
   ASSERT(. <= 0x80257AF8, "patch code doesn't fit in the MetroTRK area (0x802548E8-0x80257AF8)")
   /DISCARD/ : { *(.comment) *(.eh_frame) *(.note*) }
