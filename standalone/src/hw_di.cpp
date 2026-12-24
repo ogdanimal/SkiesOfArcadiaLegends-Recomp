@@ -133,6 +133,8 @@ bool s_fight_files = false;
 BattleDrive s_phase = BattleDrive::Normal;
 bool s_on_world_map = false;
 bool s_prefetch_pending = false;
+bool s_map_return = false;  // a fight on the world map was seen, and its return isn't over
+u64 s_map_return_end = 0;   // once a bank has been read: when it is over
 u64 s_return_start = 0;
 // Native state recovery is music-only. Do not alter drive speed, serialized state,
 // pending DI completion or the live battle/return state machine.
@@ -145,6 +147,8 @@ void ResetDriveTiming()
   dspwait::reset();
   ResetReadBuffer();
   s_phase = BattleDrive::Normal;
+  s_map_return = false;
+  s_map_return_end = 0;
   s_on_world_map = false;
   s_prefetch_pending = false;
   musicwait::reset();
@@ -279,8 +283,14 @@ bool BattleEffectRead(u64 offset, u32 length)
     const char* value = std::getenv("SKIES_BATTLE_FILES");
     return !value || std::string_view(value) != "0";
   }();
-  if (!enabled || Read32(Tuning().mode) != 7)
+  if (!enabled)
     return false;
+  if (Read32(Tuning().mode) != 7)
+  {
+    // A ship battle (a map from 500 to 599, in the field's mode) streams only its victory
+    const u32 map = Read32(Tuning().map);
+    return length == 0x60 && map >= 500 && map < 600 && DiscPathAt(offset).ends_with(".dsp");
+  }
   const std::string name = DiscPathAt(offset);
   const auto matches = [&name](std::string_view pattern) {  // # = a digit
     return name.size() == pattern.size() &&
@@ -291,16 +301,61 @@ bool BattleEffectRead(u64 offset, u32 length)
          (length == 0x60 && name.ends_with(".dsp"));
 }
 
+// On every platform (SKIES_MAP_RETURN=0: the drive's own timing): from a fight or a ship battle back to the world map the picture is
+// black while the game waits for the drive, up to 1 s before the EXP screen (its paper, then the map's script, camera, entry and sky
+// files) and 0.5 s after it (the sound banks the script asks for); 2.4 s more after a ship battle (the map's pieces). It does nothing
+// else meanwhile. Without the drive's jumps, for every story stage's files (me099a to me099q, sora00 to 02).
+bool MapReturnRead(u64 offset)
+{
+  static const bool enabled = [] {
+    const char* value = std::getenv("SKIES_MAP_RETURN");
+    return !value || std::string_view(value) != "0";
+  }();
+  if (!enabled)
+    return false;
+  const u32 mode = Read32(Tuning().mode);
+  const u32 map = Read32(Tuning().map);
+  const bool ship = map >= 500 && map < 600 && mode == 6;  // a ship battle is a map of its own
+  if (ship || (map == 99 && mode == 7))
+    s_map_return = true;
+  else if (map != 99 || mode != 6 || (s_map_return_end && Now() > s_map_return_end))
+    s_map_return = false;
+  if (!s_map_return || ship || mode != 6)
+  {
+    s_map_return_end = 0;
+    return false;
+  }
+  const std::string name = DiscPathAt(offset);
+  const auto matches = [&name](std::string_view pattern) {  // # = a digit, ? = a letter
+    return name.size() == pattern.size() &&
+           std::equal(name.begin(), name.end(), pattern.begin(), [](char c, char p) {
+             return p == '#' ? c >= '0' && c <= '9' : p == '?' ? c >= 'a' && c <= 'z' : c == p;
+           });
+  };
+  // The script's sound banks: the stage's music (m5980000), a story tune (m0232), the map's sounds (k8000002), in an order that differs
+  // by stage. It is over a second after the last of them
+  const bool bank = (name[0] == 'm' || name[0] == 'k') && (name.ends_with(".info") || name.ends_with(".samp"));
+  // After a ship battle the map's pieces come after the banks, 2.4 s of them, and the picture stays black. After a fight on deck they
+  // come during the EXP screen, where nothing waits for them
+  const bool piece = s_map_return_end && matches("fiel##?.mld");
+  if (bank || piece)
+    s_map_return_end = Now() + CPU_HZ;
+  return bank || piece || matches("ts000110.gvr") || matches("me099?.sct") || matches("a099a.ect") || matches("a099a_ep.enp") ||
+         matches("a099a_##ep.enp") || matches("sora##.mld") || matches("hrs_bend.bin");
+}
+
 // How many reads each of these made faster: a test that starts from a state with another file table, or anywhere a
 // player doesn't, can pass with a switch that never acts (DiTuningReport)
-u64 s_battle_reads = 0, s_boss_reads = 0, s_info_reads = 0, s_effect_reads = 0;
+u64 s_battle_reads = 0, s_boss_reads = 0, s_info_reads = 0, s_effect_reads = 0, s_return_reads = 0;
 
 bool WithoutSeek(u64 offset, u32 length)
 {
+  const bool map_return = s_fight_files && MapReturnRead(offset);  // sees every read
   u64* const count = s_battle_enabled && BattleRead(offset)               ? &s_battle_reads :
                      s_battle_enabled && AntonioEntryRead(offset, length) ? &s_boss_reads :
                      s_fight_files && EntryInfoRead(offset, length)       ? &s_info_reads :
                      s_fight_files && BattleEffectRead(offset, length)    ? &s_effect_reads :
+                     map_return                                           ? &s_return_reads :
                                                                             nullptr;
   if (count)
     ++*count;
@@ -593,7 +648,8 @@ void Execute()
 std::string DiTuningReport()
 {
   std::string text = "reads: battle " + std::to_string(s_battle_reads) + ", first boss " + std::to_string(s_boss_reads) +
-                     ", entry info " + std::to_string(s_info_reads) + ", attacks " + std::to_string(s_effect_reads) + ", unpacked:";
+                     ", entry info " + std::to_string(s_info_reads) + ", attacks " + std::to_string(s_effect_reads) +
+                     ", map return " + std::to_string(s_return_reads) + ", unpacked:";
   for (const mapdecode::Asset& a : mapdecode::assets)
     text += std::string(" ") + a.name + " " + std::to_string(a.accepted);
   return text;

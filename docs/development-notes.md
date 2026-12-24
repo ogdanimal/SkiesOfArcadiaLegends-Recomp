@@ -4597,3 +4597,20 @@ fix are in `patches/game/shatter.c` and the ws45 row of `patches/game/README.md`
   is gone: with 30 or 38 ms of idle work put back at that moment, all pictures are the same again (640 and 782).
 - **Older save states:** the runner puts the DOL's code back after a load (`CpuRestoreBootDol`), and ws45 moved nothing, so a state
   made with ws44 in the middle of the move gets the fix too (checked on the three discs).
+
+## Back to the world map after a fight: 1.5 s of black for the drive (2026-12-24)
+
+From a fight back to the world map the picture is black twice while the game does nothing but wait for the drive: before the
+EXP screen (its paper, then the map's script, camera, entry and sky files) and after it (the sound banks the script asks
+for). The Deck tuning took little of it away: it knew the files of one story stage (`me099e`), and its window closed before
+the music came. `MapReturnRead` (`hw_di.cpp`) loads these files without the drive's jumps, on every platform, by kind of
+file, so for every story stage. `SKIES_MAP_RETURN=0` gives the drive's own timing back; `map return N` in the log's
+`[tuning] acted` line counts the reads.
+
+- **Stops over 100 ms of one return, stage h, card start, Deck tuning off** (USA / EU / JP): 1,413 / 1,542 / 1,538 ms before,
+  328 / 350 / 327 ms with it. Stage h asks for its banks in another order than the rest, so test there first.
+- **Stages run with a fight and a return:** c to m and o to q on the USA disc, e, h, j and k on the other two. Not covered: a (the
+  forced fight hangs there with the rule off too) and b.
+- **After a ship battle** (a map of its own, 500 to 599) the map's pieces are waited for as well: EU 2,421 ms before, 426 ms with it.
+  The victory music's stream there now starts without the drive's jump too, as after other fights.
+- The map's first pictures are the same with the rule and without.
