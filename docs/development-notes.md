@@ -4614,3 +4614,25 @@ file, so for every story stage. `SKIES_MAP_RETURN=0` gives the drive's own timin
 - **After a ship battle** (a map of its own, 500 to 599) the map's pieces are waited for as well: EU 2,421 ms before, 426 ms with it.
   The victory music's stream there now starts without the drive's jump too, as after other fights.
 - The map's first pictures are the same with the rule and without.
+
+## 60 fps: pieces of the map torn apart in fast camera moves (issue #24, 2026-12-24)
+
+Reported as jumping railings on Tenkou Island. When the camera swings fast (into first person, a quick turn) new pieces of
+the map come into the picture. The map's railings, roof tiles and floor edges are alike, so a new piece was paired with
+another piece. The motion check found no better partner and let the pairing stand. The blend of the two then shrank, which
+counts as a figure turning round (`Collapses`), and that holds the texture's whole group: the previous frame's place in the
+first half, the current one's in the second. At 60 fps the group was a whole frame ahead of the floor beside it.
+
+- **Now** a piece without a true partner moves with its object, if the partner is another piece's by the motion, or is
+  further off than the piece's size, or if the blend would shrink (`strays`, `moving_past` in `interp60.cpp`).
+- **Only truly rigid objects** (`Moved::rigid`: the typical miss of the fitted motion is at most 0.05% of the distance, and
+  the turn less than 20 degrees). Two wider rules were tried and dropped: one squashed Vyse flat when he turned round in a
+  frame, the other moved his hands and boots with his body while he ran.
+- **The fit is sharpened** when it isn't exact: drop the worse half, fit again. In the fastest frame so many pieces had a
+  wrong partner that the map didn't count as rigid.
+  The sharper fit counts only if it stays within the first one's tolerance at every point. Without that, objects of about
+  100 points settled on a motion turned by 180 degrees (a white streak on the ship's bridge, `me035a`; the water of `me019a`).
+- `SKIES_INTERP_NEW_PIECES=0` turns it off; `new pieces` in `SKIES_INTERP_STATS=1` counts them.
+- **To reproduce:** Tenkou Island (`me020a`), camera turned left three times, then Y; the in-between at the default blend
+  position. The strict tests (`SKIES_INTERP_T=0` and `=1`) don't show it: both ends are right, only the middle is wrong.
+

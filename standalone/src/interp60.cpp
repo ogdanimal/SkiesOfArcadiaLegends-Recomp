@@ -36,6 +36,7 @@
 // least cost of leaving a draw or a position matrix unpaired), SKIES_INTERP_ORDINAL (an object's draws paired by number),
 // SKIES_INTERP_LOCAL_SNAP (a jump snaps its object, or nearby object-less draws, not every draw with its texture),
 // SKIES_INTERP_CAMERA_PAIR (an object's alike pieces paired again by its motion or the camera's),
+// SKIES_INTERP_NEW_PIECES (pieces of the map that just came into the picture move with it),
 // SKIES_INTERP_COLOURS (=0 off, or a mask, default 31: 4 direct vertex colours, 8 indexed colours and texture coordinates,
 // 16 direct texture coordinates, of paired draws blended like the positions, a coordinate that jumps (a flipbook cell) taking
 // the previous frame's for the first half of the way: the pyramid's torch glow quads scroll their coordinates through an
@@ -255,6 +256,7 @@ u64 s_stat_repaired = 0;  // draws paired across a texture change (issue #18)
 u64 s_stat_loads_apart = 0;  // matrix pairings refused as two objects' (issue #24)
 u64 s_stat_loads_by_object = 0;  // [Skies] groups of loads paired by object alone, their kinds unmatched (issue #24)
 u64 s_stat_colours_held = 0;    // [Skies] blended draws whose colours stayed: another draw of their object's couldn't blend
+u64 s_stat_new_pieces = 0;  // [Skies] new pieces of an object, paired with an alike one, moved with it instead (issue #24)
 u64 s_stat_jumps_explained = 0;  // [Skies] paired draws past the jump test that their object's motion explains (issue #24)
 u64 s_stat_collapsed = 0, s_stat_matrix_snaps = 0;  // draws and matrices snapped as turning round (issue #35)
 u64 s_stat_camera_paired = 0;  // [Skies] draws re-paired by the camera's motion (issue #24)
@@ -983,6 +985,7 @@ struct BlendPlan
     std::array<float, 9> r;
     std::array<float, 3> from, to;
     float limit = 0.0f;  // the miss a draw that follows the motion stays within
+    bool rigid = false;  // most points follow it as good as exactly: a map or a ship, not a body with limbs
   };
   std::vector<Moved> moved;
   // SKIES_INTERP_STRICT (a test): the loads and draws that had no partner (new in the current frame), hidden
@@ -1865,6 +1868,7 @@ void BuildPlan(const Frame& cur_frame, const Frame& prev_frame, BlendPlan* plan)
       }
     }
     BlendPlan::Moved fit{};
+    float fit_median = 0.0f, fit_spread = 0.0f;
     bool good = pc.size() >= 24;
     if (good)
     {
@@ -1895,7 +1899,44 @@ void BuildPlan(const Frame& cur_frame, const Frame& prev_frame, BlendPlan* plan)
         // A rigid body: after two refits without the far points, most points (70%) follow it closely
         good = kept * 10 >= pc.size() * 7 && (round < 2 ? FitRigid(pc, pp, keep, &fit) : median <= 0.005 * spread);
         fit.limit = limit;
+        fit.rigid = median <= 0.0005f * static_cast<float>(spread);
+        fit_median = median;
+        fit_spread = static_cast<float>(spread);
       }
+      // A map in a fast camera move: enough pieces paired with an alike one beside them pull the fit a little off. Drop
+      // the worse half and fit again while that gets nearer; a rigid object ends up exact, a body with limbs doesn't
+      BlendPlan::Moved closer = fit;
+      for (int round = 0; round < 6 && good && !closer.rigid; ++round)
+      {
+        for (size_t i = 0; i < pc.size(); ++i)
+          keep[i] = residual[i] <= fit_median;
+        if (!FitRigid(pc, pp, keep, &closer))
+          break;
+        for (size_t i = 0; i < pc.size(); ++i)
+        {
+          const std::array<float, 3> m = MoveBack(closer, pc[i].data());
+          const float dx = m[0] - pp[i][0], dy = m[1] - pp[i][1], dz = m[2] - pp[i][2];
+          residual[i] = std::sqrt(dx * dx + dy * dy + dz * dz);
+        }
+        sorted = residual;
+        std::nth_element(sorted.begin(), sorted.begin() + sorted.size() / 2, sorted.end());
+        const float median = sorted[sorted.size() / 2];
+        if (median > 0.7f * fit_median)
+          break;
+        fit_median = median;
+        closer.rigid = median <= 0.0005f * fit_spread;
+      }
+      // (and only a little off: half of a few points, or of flat ones, can fit another motion exactly, a turn of 180
+      // degrees, that throws the rest across the picture)
+      bool near = good && closer.rigid;
+      for (size_t i = 0; i < pc.size() && near; ++i)
+      {
+        const std::array<float, 3> a = MoveBack(fit, pc[i].data()), b = MoveBack(closer, pc[i].data());
+        const float dx = a[0] - b[0], dy = a[1] - b[1], dz = a[2] - b[2];
+        near = dx * dx + dy * dy + dz * dz <= fit.limit * fit.limit;
+      }
+      if (near)
+        fit = closer;
     }
     fits.emplace(task, std::make_pair(good, fit));
     *out = fit;
@@ -2104,6 +2145,93 @@ void BuildPlan(const Frame& cur_frame, const Frame& prev_frame, BlendPlan* plan)
            old.pos_offset == prim.pos_offset && old.pos_format == prim.pos_format &&
            old.pos_count == prim.pos_count;
   };
+  // [Skies] A draw of a rigidly moving object that doesn't follow its motion was paired with another piece (the map's
+  // alike pier planks, issue #24): the previous frame's piece of that object that the motion takes it to is its
+  // partner. None: a piece that just came into the picture, paired with an alike one, moves with the object when that
+  // partner is another piece's by the motion, or when the partner is further off than the piece's size while the object
+  // moves (moving_past). Otherwise it is a part that moves on its own, and the pairing stands. A draw whose blend would
+  // shrink (Collapses) moves with such an object too: it held its texture's whole group, Tenkou Island's railings and
+  // roofs torn from the floor on the way into first person. Only for truly rigid objects: a character's limbs move on
+  // their own, and one turning round in a frame would be squashed by its own motion as by the blend.
+  // SKIES_INTERP_NEW_PIECES=0 turns the moving with the object off.
+  static const bool new_pieces_on = [] {
+    const char* env = std::getenv("SKIES_INTERP_NEW_PIECES");
+    return !env || env[0] != '0';
+  }();
+  static std::vector<const Prim*> better;  // by cur_frame.prims index
+  static std::vector<u8> strays;  // by cur_frame.prims index: doesn't follow its object's motion and no better partner
+  static std::vector<u8> followed;  // by prev_frame.prims index: the partner of a piece that follows its object's motion
+  better.assign(cur_frame.prims.size(), nullptr);
+  strays.assign(cur_frame.prims.size(), 0);
+  followed.assign(prev_frame.prims.size(), 0);
+  for (size_t index = 0; index < cur_frame.prims.size() && rigid_moves; ++index)
+  {
+    const Prim& prim = cur_frame.prims[index];
+    // (only an object of many draws: alike pieces told apart by nothing but their place; a fit costs)
+    if (!partner[index] || prim.task == 0 || prim.pos_format != FORMAT_FLOAT || prim.pos_count != 3 ||
+        !same_layout(prim, *partner[index]) || !repair_object(prim.task))
+      continue;
+    const BlendPlan::Moved& fit = repair_fit;
+    const auto miss = [&](const Prim& candidate) {
+      float sum = 0.0f;
+      for (u32 v = 0; v < prim.num_vertices; ++v)
+      {
+        const u8* c = cur_frame.stream.data() + prim.data_offset + v * prim.vertex_size + prim.pos_offset;
+        const u8* p = prev_frame.stream.data() + candidate.data_offset + v * candidate.vertex_size + candidate.pos_offset;
+        const float cv[3] = {ReadFloat(c), ReadFloat(c + 4), ReadFloat(c + 8)};
+        const std::array<float, 3> m = MoveBack(fit, cv);
+        const float dx = m[0] - ReadFloat(p), dy = m[1] - ReadFloat(p + 4), dz = m[2] - ReadFloat(p + 8);
+        sum += std::sqrt(dx * dx + dy * dy + dz * dz);
+      }
+      return sum;
+    };
+    const float allowed = fit.limit * static_cast<float>(prim.num_vertices);
+    if (miss(*partner[index]) > allowed)
+    {
+      float best = allowed;
+      for (const auto& [unused, j] : task_run(prev_tasks, prim.task))
+      {
+        const Prim& candidate = prev_frame.prims[j];
+        if (candidate.key != prim.key || !same_layout(prim, candidate))
+          continue;
+        const float m = miss(candidate);
+        if (m <= best)
+          best = m, better[index] = &candidate;
+      }
+      s_stat_rigid_repaired += better[index] ? 1 : 0;
+      if (!better[index])
+      {
+        strays[index] = 1;
+        continue;
+      }
+    }
+    const Prim* follows = better[index] ? better[index] : partner[index];
+    followed[static_cast<size_t>(follows - prev_frame.prims.data())] = 1;
+  }
+  const auto rigid_object = [&] {  // (repair_fit's; 20 degrees: the motion's own blend would shrink too)
+    return repair_fit.rigid && 0.5f * (repair_fit.r[0] + repair_fit.r[4] + repair_fit.r[8] - 1.0f) >= 0.94f;
+  };
+  const auto moving_past = [&](const Prim& prim, const Prim& old) {
+    float c[3] = {}, p[3] = {};
+    const u8* cur = cur_frame.stream.data() + prim.data_offset + prim.pos_offset;
+    const u8* prev = prev_frame.stream.data() + old.data_offset + old.pos_offset;
+    const float n = static_cast<float>(prim.num_vertices);
+    for (u32 v = 0; v < prim.num_vertices; ++v)
+      for (u32 k = 0; k < 3; ++k)
+        c[k] += ReadFloat(cur + v * prim.vertex_size + k * 4) / n, p[k] += ReadFloat(prev + v * old.vertex_size + k * 4) / n;
+    float size2 = 0.0f;
+    for (u32 v = 0; v < prim.num_vertices; ++v)
+      for (u32 k = 0; k < 3; ++k)
+      {
+        const float d = ReadFloat(cur + v * prim.vertex_size + k * 4) - c[k];
+        size2 += d * d / n;
+      }
+    const std::array<float, 3> back = MoveBack(repair_fit, c);
+    float miss2 = 0.0f, shift2 = 0.0f;
+    for (u32 k = 0; k < 3; ++k)
+      miss2 += (back[k] - p[k]) * (back[k] - p[k]), shift2 += (back[k] - c[k]) * (back[k] - c[k]);
+    return miss2 > size2 && 4.0f * shift2 > size2;
+  };
   for (size_t index = 0; index < cur_frame.prims.size(); ++index)
   {
     if (!partner[index])
@@ -2111,47 +2239,18 @@ void BuildPlan(const Frame& cur_frame, const Frame& prev_frame, BlendPlan* plan)
     const Prim& prim = cur_frame.prims[index];
     if (!same_layout(prim, *partner[index]))
       continue;
-    // [Skies] A draw of a rigidly moving object that doesn't follow its motion was paired with another piece (the
-    // map's alike pier planks, issue #24): the previous frame's piece of that object that the motion takes it to is
-    // its partner. None (a limb moving on its own): the pairing stands.
-    const Prim* better = nullptr;
-    // (only an object of many draws: alike pieces told apart by nothing but their place; a fit costs)
-    if (rigid_moves && prim.task != 0 && prim.pos_format == FORMAT_FLOAT && prim.pos_count == 3 &&
-        repair_object(prim.task))
+    if (new_pieces_on && rigid_moves && prim.task != 0 && prim.pos_format == FORMAT_FLOAT && prim.pos_count == 3 &&
+        repair_object(prim.task) && rigid_object() &&
+        ((strays[index] && (followed[static_cast<size_t>(partner[index] - prev_frame.prims.data())] ||
+                            moving_past(prim, *partner[index]))) ||
+         Collapses(cur_frame.stream.data() + prim.data_offset,
+                   prev_frame.stream.data() + (better[index] ? better[index] : partner[index])->data_offset, prim, 0.5f)) &&
+        move_with_object(index))
     {
-      const BlendPlan::Moved& fit = repair_fit;
-      {
-        const auto miss = [&](const Prim& candidate) {
-          float sum = 0.0f;
-          for (u32 v = 0; v < prim.num_vertices; ++v)
-          {
-            const u8* c = cur_frame.stream.data() + prim.data_offset + v * prim.vertex_size + prim.pos_offset;
-            const u8* p = prev_frame.stream.data() + candidate.data_offset + v * candidate.vertex_size + candidate.pos_offset;
-            const float cv[3] = {ReadFloat(c), ReadFloat(c + 4), ReadFloat(c + 8)};
-            const std::array<float, 3> m = MoveBack(fit, cv);
-            const float dx = m[0] - ReadFloat(p), dy = m[1] - ReadFloat(p + 4), dz = m[2] - ReadFloat(p + 8);
-            sum += std::sqrt(dx * dx + dy * dy + dz * dz);
-          }
-          return sum;
-        };
-        const float allowed = fit.limit * static_cast<float>(prim.num_vertices);
-        if (miss(*partner[index]) > allowed)
-        {
-          float best = allowed;
-          for (const auto& [unused, j] : task_run(prev_tasks, prim.task))
-          {
-            const Prim& candidate = prev_frame.prims[j];
-            if (candidate.key != prim.key || !same_layout(prim, candidate))
-              continue;
-            const float m = miss(candidate);
-            if (m <= best)
-              best = m, better = &candidate;
-          }
-          s_stat_rigid_repaired += better ? 1 : 0;
-        }
-      }
+      ++s_stat_new_pieces;
+      continue;
     }
-    const Prim& old = better ? *better : *partner[index];
+    const Prim& old = better[index] ? *better[index] : *partner[index];
     bool jump = false;
     if (prim.pos_format == FORMAT_FLOAT)
     {
@@ -3841,17 +3940,17 @@ void LogStats()
   if (s_stats)
   {
     Log("[interp] per blend %.1f draws, %.1f matrix loads (%.1f blended, %.1f changed), %.1f with "
-        "positions (%.1f blended, %.1f changed, %.2f paired across a texture change, %.2f snapped turning, %.2f matrices snapped turning, %.1f with their object, %.1f paired by number, %.2f moved with their object, %.2f re-paired by it, %.2f re-paired by its or the camera's motion, %.2f kept apart, %.2f load groups by object, %.2f colours held, %.2f jumps explained, %.3f camera cuts); ms per frame: keep real %.2f, blend %.2f, enter "
+        "positions (%.1f blended, %.1f changed, %.2f paired across a texture change, %.2f snapped turning, %.2f matrices snapped turning, %.1f with their object, %.1f paired by number, %.2f moved with their object, %.2f re-paired by it, %.2f re-paired by its or the camera's motion, %.2f kept apart, %.2f load groups by object, %.2f colours held, %.2f jumps explained, %.2f new pieces, %.3f camera cuts); ms per frame: keep real %.2f, blend %.2f, enter "
         "%.2f, feed %.2f, keep in-between %.2f, leave %.2f\n",
         s_stat_draws / 600.0, s_stat_loads / 600.0, s_stat_loads_blended / 600.0,
         s_stat_words_changed / 600.0, s_stat_prims / 600.0, s_stat_prims_blended / 600.0,
         s_stat_prims_changed / 600.0, s_stat_repaired / 600.0, s_stat_collapsed / 600.0, s_stat_matrix_snaps / 600.0,
-        s_stat_tasked / 600.0, s_stat_by_number / 600.0, s_stat_moved / 600.0, s_stat_rigid_repaired / 600.0, s_stat_camera_paired / 600.0, s_stat_kept_apart / 600.0, s_stat_loads_by_object / 600.0, s_stat_colours_held / 600.0, s_stat_jumps_explained / 600.0, s_stat_camera_cuts / 600.0, s_ms[0] / 600, s_ms[1] / 600, s_ms[2] / 600, s_ms[3] / 600,
+        s_stat_tasked / 600.0, s_stat_by_number / 600.0, s_stat_moved / 600.0, s_stat_rigid_repaired / 600.0, s_stat_camera_paired / 600.0, s_stat_kept_apart / 600.0, s_stat_loads_by_object / 600.0, s_stat_colours_held / 600.0, s_stat_jumps_explained / 600.0, s_stat_new_pieces / 600.0, s_stat_camera_cuts / 600.0, s_ms[0] / 600, s_ms[1] / 600, s_ms[2] / 600, s_ms[3] / 600,
         s_ms[4] / 600, s_ms[5] / 600);
   }
   s_stat_loads = s_stat_prims = s_stat_loads_blended = s_stat_prims_blended = s_stat_words_changed =
       s_stat_draws = s_stat_prims_changed = s_stat_repaired = s_stat_collapsed = s_stat_matrix_snaps =
-      s_stat_tasked = s_stat_by_number = s_stat_moved = s_stat_rigid_repaired = s_stat_camera_paired = s_stat_kept_apart = s_stat_loads_by_object = s_stat_colours_held = s_stat_jumps_explained = s_stat_camera_cuts = 0;
+      s_stat_tasked = s_stat_by_number = s_stat_moved = s_stat_rigid_repaired = s_stat_camera_paired = s_stat_kept_apart = s_stat_loads_by_object = s_stat_colours_held = s_stat_jumps_explained = s_stat_new_pieces = s_stat_camera_cuts = 0;
   std::fill(std::begin(s_ms), std::end(s_ms), 0.0);
 }
 }  // namespace
