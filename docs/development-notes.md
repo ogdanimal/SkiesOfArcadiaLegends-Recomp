@@ -4581,4 +4581,19 @@ of the emulated drive. Two or three stops of about 0.1 s more came just before a
   fast PC shows a slow device's stops too. To hold a command: write the party's records every frame, `SKIES_POKE` without
   a time, type and id at `80309174` + 0x20 a member (USA; 1 = spell, 2 = special attack).
 - **Left:** entering and leaving a battle, 0.3-0.8 s behind a black picture. On the Deck (60 fps, 1x and 3x, seven fights)
-  no stop within an attack was over 72 ms; the longest is Pirates' Wrath, the game's own work.
+  no stop within an attack was over 72 ms; the longest was Pirates' Wrath, the game's own work (gone with ws45, below).
+
+## Pirates' Wrath stopped the picture for 70 ms (2026-12-24, ws45)
+
+The game's own work, so the console has it too, the same on the three discs. The effect commands `MOVE MODEL` and
+`PUTMODEL EX` can break a model into pieces, and the search for each corner's position started at the beginning of the
+vertex list every time: 3,492 corners, about 561,000 steps, all in one frame (33 ms of console time). The cause and the
+fix are in `patches/game/shatter.c` and the ws45 row of `patches/game/README.md`.
+
+- **To reproduce:** hold special attack `0x26` in Vyse's battle record (`SKIES_POKE`, `80309174=0000000204000026` on the USA
+  disc) with `SKIES_SOUND_TRACE=1`: one `[still]` of 69-70 ms about 14 s into the move. With ws45 there is none.
+- **Same result, less time:** old and new machine code agree on 4,000 random models a disc. In the game every picture up
+  to the end of the move is the same. After it some differ on the USA and European discs, only because the lost time
+  is gone: with 30 or 38 ms of idle work put back at that moment, all pictures are the same again (640 and 782).
+- **Older save states:** the runner puts the DOL's code back after a load (`CpuRestoreBootDol`), and ws45 moved nothing, so a state
+  made with ws44 in the middle of the move gets the fix too (checked on the three discs).

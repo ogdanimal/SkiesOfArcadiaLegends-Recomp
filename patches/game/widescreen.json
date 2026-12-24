@@ -11,7 +11,8 @@
     "cutscene.c",
     "cutscene.S",
     "pal60.c",
-    "area.c"
+    "area.c",
+    "shatter.c"
   ],
   "symbols": {
     "FontIsReady": "0x801E34AC",
@@ -44,6 +45,12 @@
     "sndSeqSetMidiCtrl": "0x8026DD4C"
   },
   "redirect_sites": [
+    {
+      "site": "0x80048828",
+      "target": "fn_80048B08",
+      "to": "model_vertex",
+      "why": "fn_80048654 (a battle effect shatters a model): a corner's position straight from the vertex list instead of a walk from its start for each corner (shatter.c, Pirates' Wrath)"
+    },
     {
       "site": "0x800D2E0C",
       "target": "fn_800D29B4",
