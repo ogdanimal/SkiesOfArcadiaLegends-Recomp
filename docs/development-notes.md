@@ -4496,6 +4496,10 @@ r13, file sizes) is one row per disc in `standalone/src/tuning_disc.h`, matched 
   first boss, with the waits on and off: same cycles, reads and pictures. Memory is the same but for the game's own time
   stamps in some runs, 1-3 timer ticks apart after the music wait (USA too, v0.95 as well). The USA disc's runs are
   the same as before this change. Matrix routine and `memcpy` per module: 100,000 cases and 200,000 copies.
+- **On the Deck** (60 fps, 1x, two runs each; tuning off with the usual module, as v0.95 has these discs, against on with
+  the v3 one). First boss: sound missing 108 and 22 ms -> 0 and 0 (Europe), 576 and 482 -> 0 and 0 (Japan); longest still
+  picture 3.5 -> 0.35 s and 1.07 -> 0.35 s. World map battle and return: sound missing 464 and 380 -> 0 and 0, 742 and 908 ->
+  0 and 1 ms; stills of 100 ms or more add up to 2.4 -> 1.4 s and 2.2 -> 0.9 s; the return comes 5.2 and 5.7 s sooner.
 - **To test a battle anywhere:** `SKIES_POKE=@+3:<event>=<stage><battle>000000010000000100000000`, words, event `803473C8`
   (Europe `8034AAE0`, Japan `80346E48`). Battle 2 on stage 3 is the first boss, which loads `mg000.mld`; `ANTONIO_ENTRY` also
   wants map 101.
