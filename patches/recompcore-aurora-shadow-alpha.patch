@@ -1,0 +1,523 @@
+diff --git a/GXRuntime/graphics/aurora/lib/gfx/clear.cpp b/GXRuntime/graphics/aurora/lib/gfx/clear.cpp
+--- a/GXRuntime/graphics/aurora/lib/gfx/clear.cpp
++++ b/GXRuntime/graphics/aurora/lib/gfx/clear.cpp
+@@ -3,6 +3,8 @@
+ #include "../webgpu/gpu.hpp"
+ #include "tracy/Tracy.hpp"
+ 
++#include <string>
++
+ namespace {
+ wgpu::ColorWriteMask clear_write_mask(bool clearColor, bool clearAlpha) {
+   auto writeMask = wgpu::ColorWriteMask::None;
+@@ -24,7 +26,7 @@
+ wgpu::RenderPipeline create_pipeline(const PipelineConfig& config) {
+   ZoneScoped;
+   wgpu::ShaderSourceWGSL sourceDescriptor{};
+-  sourceDescriptor.code = R"""(
++  std::string source = R"""(
+ struct VertexOutput {
+     @builtin(position) pos: vec4<f32>,
+ };
+@@ -44,9 +46,13 @@
+ 
+ @fragment
+ fn fs_main() -> @location(0) vec4<f32> {
+-    return vec4<f32>(1.0);
++    return vec4<f32>(SOURCE);
+ }
+ )""";
++  const bool one = config.op == Op::Clear || config.op == Op::AlphaDouble || config.op == Op::ColorByAlpha ||
++                   config.op == Op::RedFromAlpha;
++  source.replace(source.find("SOURCE"), 6, one ? "1.0" : fmt::format("{}.0 / 255.0", config.value));
++  sourceDescriptor.code = source.c_str();
+   const wgpu::ShaderModuleDescriptor moduleDescriptor{
+       .nextInChain = &sourceDescriptor,
+       .label = "EFB Clear Module",
+@@ -57,7 +63,7 @@
+       .bindGroupLayouts = nullptr,
+   };
+   auto pipelineLayout = g_device.CreatePipelineLayout(&layoutDescriptor);
+-  constexpr wgpu::BlendState blendState{
++  wgpu::BlendState blendState{
+       .color =
+           wgpu::BlendComponent{
+               .operation = wgpu::BlendOperation::Add,
+@@ -71,10 +77,35 @@
+               .dstFactor = wgpu::BlendFactor::Zero,
+           },
+   };
++  auto writeMask = clear_write_mask(config.clearColor, config.clearAlpha);
++  if (config.op != Op::Clear) {
++    using BF = wgpu::BlendFactor;
++    using BO = wgpu::BlendOperation;
++    writeMask = wgpu::ColorWriteMask::Alpha;
++    switch (config.op) {
++    case Op::AlphaMax: blendState.alpha = {BO::Max, BF::One, BF::One}; break;
++    case Op::AlphaSub: blendState.alpha = {BO::ReverseSubtract, BF::One, BF::One}; break;
++    case Op::AlphaDouble: blendState.alpha = {BO::Add, BF::DstAlpha, BF::One}; break;
++    case Op::AlphaAdd: blendState.alpha = {BO::Add, BF::One, BF::One}; break;
++    case Op::ColorByAlpha:
++      blendState.color = {BO::Add, BF::Zero, BF::DstAlpha};
++      blendState.alpha = {BO::Add, BF::One, BF::Zero};
++      writeMask = wgpu::ColorWriteMask::All;
++      break;
++    case Op::RedFromAlpha:
++      blendState.color = {BO::Add, BF::DstAlpha, BF::Zero};
++      writeMask = wgpu::ColorWriteMask::Red;
++      break;
++    default: // RedSet
++      blendState.color = {BO::Add, BF::One, BF::Zero};
++      writeMask = wgpu::ColorWriteMask::Red;
++      break;
++    }
++  }
+   const wgpu::ColorTargetState colorTarget{
+       .format = g_graphicsConfig.surfaceConfiguration.format,
+       .blend = &blendState,
+-      .writeMask = clear_write_mask(config.clearColor, config.clearAlpha),
++      .writeMask = writeMask,
+   };
+   const wgpu::FragmentState fragmentState{
+       .module = module,
+diff --git a/GXRuntime/graphics/aurora/lib/gfx/clear.hpp b/GXRuntime/graphics/aurora/lib/gfx/clear.hpp
+--- a/GXRuntime/graphics/aurora/lib/gfx/clear.hpp
++++ b/GXRuntime/graphics/aurora/lib/gfx/clear.hpp
+@@ -11,14 +11,29 @@
+   float depth = 0.f;
+ };
+ 
+-constexpr uint32_t ClearPipelineConfigVersion = 2;
++// Local (fork): full-screen steps on the EFB's own contents, sample by sample (the shadow composite, command_processor.cpp).
++// `value` is a byte the step uses; the colour of DrawData isn't used.
++enum class Op : uint8_t {
++  Clear,        // the plain clear
++  AlphaMax,     // alpha = max(alpha, value)
++  AlphaSub,     // alpha = alpha - value, not below 0
++  AlphaDouble,  // alpha = 2 * alpha, not above 1
++  AlphaAdd,     // alpha = alpha + value, not above 1
++  ColorByAlpha, // colour = colour * alpha, then alpha = 1
++  RedFromAlpha, // red = alpha
++  RedSet,       // red = value
++};
++
++constexpr uint32_t ClearPipelineConfigVersion = 3;
+ struct PipelineConfig {
+   uint32_t version = ClearPipelineConfigVersion;
+   uint32_t msaaSamples = 1;
+   bool clearColor = true;
+   bool clearAlpha = true;
+   bool clearDepth = true;
+-  uint8_t _pad = 0;
++  Op op = Op::Clear;
++  uint8_t value = 0;
++  uint8_t _pad[3]{};
+ };
+ static_assert(std::has_unique_object_representations_v<PipelineConfig>);
+ 
+diff --git a/GXRuntime/graphics/aurora/lib/gx/gx.hpp b/GXRuntime/graphics/aurora/lib/gx/gx.hpp
+--- a/GXRuntime/graphics/aurora/lib/gx/gx.hpp
++++ b/GXRuntime/graphics/aurora/lib/gx/gx.hpp
+@@ -457,7 +457,8 @@
+ void set_render_viewport(const gfx::Viewport& viewport) noexcept;
+ void set_logical_scissor(const gfx::ClipRect& scissor) noexcept;
+ void set_render_scissor(const gfx::ClipRect& scissor) noexcept;
+-void copy_tex(const void* dest, GXBool clear) noexcept;
++// maskInAlpha (fork): a red copy (GX_CTF_R8) takes the alpha instead, see ShadowComposite
++void copy_tex(const void* dest, GXBool clear, bool maskInAlpha = false) noexcept;
+ const gfx::TextureBind& get_texture(GXTexMapID id) noexcept;
+ void resolve_sampled_textures(const ShaderInfo& info) noexcept;
+ // Local (fork): whether the draw just resolved samples a sorted decal (a texture the original hardware
+diff --git a/GXRuntime/graphics/aurora/lib/gx/command_processor.cpp b/GXRuntime/graphics/aurora/lib/gx/command_processor.cpp
+--- a/GXRuntime/graphics/aurora/lib/gx/command_processor.cpp
++++ b/GXRuntime/graphics/aurora/lib/gx/command_processor.cpp
+@@ -594,6 +594,9 @@
+   return GXGetTexBufferSize(static_cast<u16>(width), static_cast<u16>(height), format, GX_FALSE, 0);
+ }
+ 
++static void shadow_undo();
++static bool shadow_copy(const void* dest, bool clear);
++
+ static void update_tex_copy_state_from_trigger(u32 value) {
+   g_gxState.texCopyFmt = decode_tex_copy_format(value);
+ 
+@@ -1052,6 +1055,7 @@
+   case 0x52: {
+     const bool clear = bp_get(value, 1, 11) != 0;
+     if (bp_get(value, 1, 14) != 0) {
++      shadow_undo();
+       if (::aurora_debug_draw_log) {
+         std::fprintf(stderr, "xfb copy before draw %llu ctx=%c clear=%d color=%.3f,%.3f,%.3f,%.3f update=%d%d%d\n",
+                      ::aurora_debug_draw_index, in_replay_context() ? 'R' : 'L', clear ? 1 : 0,
+@@ -1119,7 +1123,9 @@
+                      g_gxState.bpRegCache[0x50] & 0xFFFFFF);
+       }
+       if (g_gxState.texCopyDest != nullptr) {
+-        copy_tex(g_gxState.texCopyDest, clear);
++        if (!shadow_copy(g_gxState.texCopyDest, clear)) {
++          copy_tex(g_gxState.texCopyDest, clear);
++        }
+       } else {
+         Log.warn("Skipping GXCopyTex with unresolved destination");
+       }
+@@ -2122,6 +2128,9 @@
+ static bool draw_covers_efb(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, const u8* verts, u32 stride);
+ static void efb_merged_draw();
+ static bool s_drawCoversEfb = false; // draw_prim to push_gx_draw: see efb_binary_channels
++static void shadow_look(GXVtxFmt fmt, u16 vtxCount, const u8* verts, u32 stride);
++static bool shadow_active();
++static bool s_drawCoversSamples = false; // the same for every sample with MSAA
+ 
+ // Draw command handler - parses vertices inline and caches results
+ static ByteBuffer handle_draw_idx_buf;
+@@ -2236,7 +2245,11 @@
+     return;
+   }
+ 
+-  s_drawCoversEfb = draw_covers_efb(prim, fmt, vtxCount, vertexSource, deref ? vtxSize : streamVtxSize);
++  s_drawCoversSamples = draw_covers_efb(prim, fmt, vtxCount, vertexSource, deref ? vtxSize : streamVtxSize);
++  s_drawCoversEfb = s_drawCoversSamples && gfx::get_sample_count() == 1;
++  if (shadow_active()) {
++    shadow_look(fmt, vtxCount, vertexSource, deref ? vtxSize : streamVtxSize);
++  }
+   handle_draw_unmerged(prim, fmt, vtxCount, vertRange, ranges);
+   s_drawCoversEfb = false;
+ }
+@@ -2662,13 +2675,16 @@
+ 
+ // Local (fork): whether a draw's one primitive covers every pixel of the EFB (efb_binary_channels): a quad or a
+ // 4-vertex fan with direct F32 positions, transformed on the CPU as the vertex shader does, convex, holding every
+-// pixel centre of the target with a margin, inside a viewport and scissor that cover the target; nothing culled,
+-// clipped in depth or discarded by the alpha or depth test; one sample per pixel. Positions are big-endian as the
++// sample of the target with a margin, inside a viewport and scissor that cover the target; nothing culled,
++// clipped in depth or discarded by the alpha or depth test. Positions are big-endian as the
+ // shader reads direct attributes.
+ static bool draw_covers_efb(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, const u8* verts, u32 stride) {
++  // How near a pixel's edge its outermost sample lies (the standard positions). 0: not provable (8 samples)
++  const auto samples = gfx::get_sample_count();
++  const double inset = samples == 1 ? 0.5 : samples == 2 ? 0.25 : samples == 4 ? 0.125 : 0.0;
+   if ((prim != GX_QUADS && prim != GX_TRIANGLEFAN) || vtxCount != 4 || gfx::is_offscreen() ||
+       g_gxState.cullMode != GX_CULL_NONE || g_gxState.alphaCompare ||
+-      (g_gxState.depthCompare && g_gxState.depthFunc != GX_ALWAYS) || gfx::get_sample_count() != 1 ||
++      (g_gxState.depthCompare && g_gxState.depthFunc != GX_ALWAYS) || inset == 0.0 ||
+       g_gxState.vtxDesc[GX_VA_POS] != GX_DIRECT) {
+     return false;
+   }
+@@ -2743,7 +2759,7 @@
+   const double sign = area > 0.0 ? 1.0 : -1.0;
+   constexpr double Margin = 1.0 / 16.0; // render pixels: subpixel snapping, float against double
+   const std::array<std::array<double, 2>, 4> corners{{
+-      {0.5, 0.5}, {width - 0.5, 0.5}, {width - 0.5, height - 0.5}, {0.5, height - 0.5}}};
++      {inset, inset}, {width - inset, inset}, {width - inset, height - inset}, {inset, height - inset}}};
+   for (int i = 0; i < 4; ++i) {
+     const auto& a = p[i];
+     const auto& b = p[(i + 1) & 3];
+@@ -2921,6 +2937,262 @@
+   return s_shaderLookup.lookup(config, enabled);
+ }
+ 
++
++// Local (fork): the game's shadows without an EFB copy (Skies of Arcadia, fn_802AB608 to fn_802ABB9C of the USA disc). Its steps:
++//   1 copy red to texture A        2 red = FF (logic op OR)   3 the shadow bodies: front faces - unit, back faces + unit, in red
++//   4 copy red to texture B        5 red = 0 (AND)            6 red = A (OR)     7 colour * (1 - c) where B < threshold
++// Red is only lent out. The console's EFB has no alpha here and ours does, so the mask goes there and red, green and blue stay as they
++// are: no copy, no pass split and no snapshot, and with MSAA every sample keeps its own colour and its own mask. With one sample per
++// pixel the result is the same byte for byte: the mask holds only FF - n * unit, so "B < threshold" is "not FF".
++// Every step is checked. At anything else the steps so far are made up for as the game asked for them (shadow_undo).
++enum class ShadowStep : u8 { None, RedSaved, Mask, MaskSaved, RedCleared, RedBack };
++struct ShadowCopy {
++  const void* dest = nullptr;
++  decltype(g_gxState.texCopySrc) src{};
++  u32 width = 0;
++  u32 height = 0;
++};
++struct ShadowComposite {
++  ShadowStep step = ShadowStep::None;
++  u32 unit = 0;
++  ShadowCopy red, mask;
++};
++static std::array<ShadowComposite, 2> s_shadows; // the live frame's, the replay's
++static struct ShadowCounts {
++  u64 done = 0;
++  std::array<u64, 6> undone{};
++  ~ShadowCounts() {
++    if (done != 0 || undone != std::array<u64, 6>{}) {
++      std::fprintf(stderr, "[shadow] composites in alpha %llu, undone at step 1-5: %llu %llu %llu %llu %llu\n",
++                   static_cast<unsigned long long>(done), static_cast<unsigned long long>(undone[1]),
++                   static_cast<unsigned long long>(undone[2]), static_cast<unsigned long long>(undone[3]),
++                   static_cast<unsigned long long>(undone[4]), static_cast<unsigned long long>(undone[5]));
++    }
++  }
++} s_shadowCounts;
++
++static ShadowComposite& shadow() { return s_shadows[in_replay_context() ? 1 : 0]; }
++
++static void shadow_op(gfx::clear::Op op, u32 value = 0) {
++  gfx::push_draw_command(gfx::clear::DrawData{
++      .pipeline = gfx::pipeline_ref(gfx::clear::PipelineConfig{
++          .msaaSamples = gfx::get_sample_count(),
++          .clearColor = false,
++          .clearAlpha = op == gfx::clear::Op::Clear,
++          .clearDepth = false,
++          .op = op,
++          .value = static_cast<u8>(value),
++      }),
++      .color = wgpu::Color{1.f, 1.f, 1.f, 1.f},
++  });
++}
++
++static void shadow_copy_now(const ShadowCopy& copy, bool maskInAlpha) {
++  const auto src = g_gxState.texCopySrc;
++  const auto width = g_gxState.texCopyDstWidth;
++  const auto height = g_gxState.texCopyDstHeight;
++  const auto format = g_gxState.texCopyFmt;
++  g_gxState.texCopySrc = copy.src;
++  g_gxState.texCopyDstWidth = copy.width;
++  g_gxState.texCopyDstHeight = copy.height;
++  g_gxState.texCopyFmt = GX_CTF_R8;
++  copy_tex(copy.dest, false, maskInAlpha);
++  g_gxState.texCopySrc = src;
++  g_gxState.texCopyDstWidth = width;
++  g_gxState.texCopyDstHeight = height;
++  g_gxState.texCopyFmt = format;
++}
++
++static void shadow_undo() {
++  auto& s = shadow();
++  const auto step = s.step;
++  if (step == ShadowStep::None) {
++    return;
++  }
++  s.step = ShadowStep::None;
++  ++s_shadowCounts.undone[static_cast<size_t>(step)];
++  shadow_copy_now(s.red, false);
++  if (step >= ShadowStep::MaskSaved) {
++    shadow_copy_now(s.mask, true);
++  }
++  if (step == ShadowStep::Mask || step == ShadowStep::MaskSaved) {
++    shadow_op(gfx::clear::Op::RedFromAlpha);
++  } else if (step == ShadowStep::RedCleared) {
++    shadow_op(gfx::clear::Op::RedSet, 0);
++  }
++  gfx::reapply_viewport_scissor();
++  g_gxState.stateDirty = true;
++}
++
++// A copy into a texture: true when it is one of the two above, which then waits
++static bool shadow_copy(const void* dest, bool clear) {
++  static const bool enabled = [] {
++    const char* env = std::getenv("AURORA_SHADOW_ALPHA");
++    return env == nullptr || env[0] != '0';
++  }();
++  auto& s = shadow();
++  const auto surface = webgpu::g_graphicsConfig.surfaceConfiguration.format;
++  const auto [fbWidth, fbHeight] = logical_fb_size();
++  const auto& src = g_gxState.texCopySrc;
++  const bool red = enabled && !clear && g_gxState.texCopyFmt == GX_CTF_R8 && !gfx::is_offscreen() &&
++                   g_gxState.pixelFmt == GX_PF_RGB8_Z24 && g_gxState.dstAlpha == UINT32_MAX &&
++                   (surface == wgpu::TextureFormat::RGBA8Unorm || surface == wgpu::TextureFormat::BGRA8Unorm) && src.x == 0 &&
++                   src.y == 0 && static_cast<u32>(src.width) >= fbWidth && static_cast<u32>(src.height) >= fbHeight &&
++                   g_gxState.texCopyDstWidth == static_cast<u32>(src.width) &&
++                   g_gxState.texCopyDstHeight == static_cast<u32>(src.height);
++  const ShadowCopy copy{dest, src, g_gxState.texCopyDstWidth, g_gxState.texCopyDstHeight};
++  if (red && s.step == ShadowStep::Mask && s.unit != 0 && dest != s.red.dest) {
++    s.mask = copy;
++    s.step = ShadowStep::MaskSaved;
++    return true;
++  }
++  shadow_undo();
++  if (red) {
++    s = {.step = ShadowStep::RedSaved, .red = copy};
++  }
++  return red;
++}
++
++// What draw_prim saw of the draw's vertices
++static bool s_drawFullTexture = false;   // texture coordinate 0 runs from 0 to 1 over it
++static bool s_drawIsNothing = false;     // every vertex byte is 0 (the SDK's flush)
++
++static void shadow_look(GXVtxFmt fmt, u16 vtxCount, const u8* verts, u32 stride) {
++  s_drawIsNothing = std::all_of(verts, verts + static_cast<size_t>(vtxCount) * stride, [](u8 b) { return b == 0; });
++  s_drawFullTexture = false;
++  const auto& vf = g_gxState.vtxFmts[fmt];
++  if (vtxCount != 4 || stride != 20 || g_gxState.vtxDesc[GX_VA_POS] != GX_DIRECT || g_gxState.vtxDesc[GX_VA_TEX0] != GX_DIRECT ||
++      vf.attrs[GX_VA_POS].type != GX_F32 || vf.attrs[GX_VA_TEX0].type != GX_F32) {
++    return;
++  }
++  s_drawFullTexture = true;
++  const float width = static_cast<float>(shadow().red.width);
++  const float height = static_cast<float>(shadow().red.height);
++  for (u32 v = 0; v < 4; ++v) {
++    const u8* p = verts + v * stride;
++    s_drawFullTexture = s_drawFullTexture && read_f32(p + 12, true) * width == read_f32(p, true) &&
++                        read_f32(p + 16, true) * height == read_f32(p + 4, true);
++  }
++}
++
++// A draw between the copies. True: it is done (or not needed). False: draw it, with what this changed in config.
++static bool shadow_draw(PipelineConfig& config) {
++  auto& s = shadow();
++  if (s.step == ShadowStep::None) {
++    return false;
++  }
++  if (s_drawIsNothing) {
++    return true;
++  }
++  const auto& sc = config.shaderConfig;
++  const bool full = s_drawCoversSamples && config.colorUpdate && config.alphaUpdate && config.dstAlpha == UINT32_MAX &&
++                    !(config.depthCompare && config.depthUpdate);
++  const auto constant = [&](std::array<float, 4> value) { return constant_tev_output(sc) == value; };
++  const auto logic = [&](GXLogicOp op) { return config.blendMode == GX_BM_LOGIC && config.blendOp == op; };
++  const auto samples = [&](const ShadowCopy& copy) {
++    if (sc.tevStageCount != 1 || sc.tevStages[0].texMapId >= MaxTextures || !s_drawFullTexture || g_gxState.numTexGens != 1 ||
++        g_gxState.tcgs[0].src != GX_TG_TEX0 || g_gxState.tcgs[0].mtx != GX_IDENTITY || sc.tevStages[0].texCoordId != GX_TEXCOORD0) {
++      return false;
++    }
++    GXTexObj_ obj = g_gxState.loadedTextures[sc.tevStages[0].texMapId];
++    recomp::resolve_texture_data(obj);
++    return obj.data == copy.dest;
++  };
++  const auto byte = [](float v) { return static_cast<u32>(std::lround(std::clamp(v, 0.f, 1.f) * 255.f)); };
++  const auto plain = [](const TevOp& op, GXTevOp want) {
++    return op.op == want && op.bias == GX_TB_ZERO && op.scale == GX_CS_SCALE_1 && op.outReg == GX_TEVPREV;
++  };
++  switch (s.step) {
++  case ShadowStep::RedSaved:
++    if (full && logic(GX_LO_OR) && constant({1.f, 0.f, 0.f, 1.f})) {
++      shadow_op(gfx::clear::Op::Clear);
++      gfx::reapply_viewport_scissor();
++      s.step = ShadowStep::Mask;
++      return true;
++    }
++    break;
++  case ShadowStep::Mask: {
++    const auto& stage = sc.tevStages[0];
++    const auto& c = stage.colorPass;
++    const auto& m = g_gxState.colorChannelState[0].matColor;
++    const auto& cc = sc.colorChannels[0];
++    const auto& ca = sc.colorChannels[GX_ALPHA0];
++    const u32 unit = byte(m.x());
++    const bool subtract = config.blendMode == GX_BM_SUBTRACT;
++    const bool add = config.blendMode == GX_BM_BLEND && config.blendFacSrc == GX_BL_ONE && config.blendFacDst == GX_BL_ONE;
++    const bool material = c.b == GX_CC_ZERO && c.c == GX_CC_ZERO && ((c.a == GX_CC_RASC && c.d == GX_CC_ZERO) || // a + 0 or 0 + d
++                                                                     (c.a == GX_CC_ZERO && c.d == GX_CC_RASC));
++    const auto& swap = sc.tevSwapTable[stage.tevSwapRas];
++    if (config.colorUpdate && config.alphaUpdate && config.dstAlpha == UINT32_MAX && (subtract || add) && sc.tevStageCount == 1 &&
++        sc.fogType == GX_FOG_NONE && !g_gxState.alphaCompare && stage.channelId == GX_COLOR0A0 && material &&
++        plain(stage.colorOp, GX_TEV_ADD) && swap.red == GX_CH_RED && swap.green == GX_CH_GREEN && swap.blue == GX_CH_BLUE &&
++        swap.alpha == GX_CH_ALPHA && !cc.lightingEnabled && !ca.lightingEnabled && cc.matSrc == GX_SRC_REG &&
++        ca.matSrc == GX_SRC_REG && m.y() == 0.f && m.z() == 0.f && unit != 0 && 255 % unit == 0 && (s.unit == 0 || s.unit == unit)) {
++      s.unit = unit;
++      // Alpha only, and the alpha is the material's, which push_gx_draw sets to its red
++      auto& out = config.shaderConfig.tevStages[0];
++      out.alphaPass = {GX_CA_RASA, GX_CA_ZERO, GX_CA_ZERO, GX_CA_ZERO};
++      out.alphaOp = out.colorOp;
++      config.writeMask = 0x10 | 8;
++      return false;
++    }
++    break;
++  }
++  case ShadowStep::MaskSaved:
++    if (full && logic(GX_LO_AND) && constant({0.f, 1.f, 1.f, 1.f})) {
++      s.step = ShadowStep::RedCleared;
++      return true;
++    }
++    break;
++  case ShadowStep::RedCleared: {
++    const auto out = tev_output_channels(sc); // green and blue 0, red the texture's
++    const auto& c = sc.tevStages[0].colorPass;
++    if (full && logic(GX_LO_OR) && samples(s.red) && out[1] == TevValue{0.f} && out[2] == TevValue{0.f} && c.a == GX_CC_ZERO &&
++        c.b == GX_CC_TEXC && c.c == GX_CC_RASC && c.d == GX_CC_ZERO && g_gxState.colorChannelState[0].matColor.x() == 1.f) {
++      s.step = ShadowStep::RedBack;
++      return true;
++    }
++    break;
++  }
++  case ShadowStep::RedBack: {
++    const auto& stage = sc.tevStages[0];
++    const auto& c = stage.colorPass;
++    const u32 threshold = byte(g_gxState.colorRegs[1].x());
++    const auto& dark = g_gxState.colorRegs[2];
++    const u32 keep = 255 - byte(dark.x());
++    if (full && config.blendMode == GX_BM_BLEND && config.blendFacSrc == GX_BL_ZERO && config.blendFacDst == GX_BL_INVSRCCLR &&
++        samples(s.mask) && c.a == GX_CC_C0 && c.b == GX_CC_TEXC && c.c == GX_CC_C1 && c.d == GX_CC_ZERO &&
++        stage.colorOp.op == GX_TEV_COMP_R8_GT && stage.colorOp.outReg == GX_TEVPREV && dark.x() == dark.y() && dark.x() == dark.z() &&
++        threshold > 255 - s.unit) {
++      if (keep >= 255 - s.unit) {
++        shadow_op(gfx::clear::Op::AlphaMax, keep);
++      } else {
++        shadow_op(gfx::clear::Op::AlphaSub, 255 - s.unit);
++        for (u32 lit = s.unit; lit < 255 - keep; lit *= 2) {
++          shadow_op(gfx::clear::Op::AlphaDouble);
++        }
++        shadow_op(gfx::clear::Op::AlphaAdd, keep);
++      }
++      shadow_op(gfx::clear::Op::ColorByAlpha);
++      gfx::reapply_viewport_scissor();
++      s.step = ShadowStep::None;
++      ++s_shadowCounts.done;
++      return true;
++    }
++    break;
++  }
++  default:
++    break;
++  }
++  if (::aurora_debug_draw_log) {
++    std::fprintf(stderr, "  shadow composite: undone at step %u\n", static_cast<unsigned>(s.step));
++  }
++  shadow_undo();
++  return false;
++}
++
++static bool shadow_active() { return shadow().step != ShadowStep::None; }
++
+ static void push_gx_draw(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, gfx::Range vertRange, gfx::Range idxRange,
+                          u32 numIndices, const BindGroupRanges& ranges) {
+   // Local debug: AURORA_DRAW_RANGE=a-b draws only draws a..b (0-based, per process);
+@@ -2986,6 +3258,16 @@
+   // Build pipeline, bind groups, and push draw command
+   PipelineConfig config{};
+   populate_pipeline_config(config, prim, fmt);
++  if (shadow_draw(config)) {
++    g_gxState.stateDirty = true; // nothing merges with the draw before
++    return;
++  }
++  // A shadow body: its alpha is its red
++  auto& bodyAlpha = g_gxState.colorChannelState[GX_ALPHA0].matColor[3];
++  const auto savedAlpha = bodyAlpha;
++  if (shadow_active()) {
++    bodyAlpha = g_gxState.colorChannelState[0].matColor[0];
++  }
+   // WebGPU has no logic ops: snapshot the EFB and do the op in the shader (local prototype;
+   // AURORA_LOGIC_OP_BLEND=1 keeps the old blend approximation).
+   static const bool logicOpBlend = std::getenv("AURORA_LOGIC_OP_BLEND") != nullptr;
+@@ -3075,6 +3357,7 @@
+       .vaRanges = ranges.vaRanges,
+       .sortLast = draws_sorted_decal(info),
+   });
++  bodyAlpha = savedAlpha;
+   if (config.minMax != 0) {
+     // Nothing merges into it: a merged primitive's destination may be this one's output, no longer 0x00/0xFF
+     g_gxState.stateDirty = true;
+diff --git a/GXRuntime/graphics/aurora/lib/dolphin/gx/GXFrameBuffer.cpp b/GXRuntime/graphics/aurora/lib/dolphin/gx/GXFrameBuffer.cpp
+--- a/GXRuntime/graphics/aurora/lib/dolphin/gx/GXFrameBuffer.cpp
++++ b/GXRuntime/graphics/aurora/lib/dolphin/gx/GXFrameBuffer.cpp
+@@ -32,7 +32,7 @@
+ } // namespace
+ 
+ namespace aurora::gx {
+-void copy_tex(const void* dest, GXBool clear) noexcept {
++void copy_tex(const void* dest, GXBool clear, bool maskInAlpha) noexcept {
+   const auto rect = map_logical_scissor(g_gxState.texCopySrc);
+   const auto [dstWidth, dstHeight] = scale_copy_dst(g_gxState.texCopyDstWidth, g_gxState.texCopyDstHeight);
+   const auto texCopyFmt = g_gxState.texCopyFmt;
+@@ -50,7 +50,7 @@
+   const bool conv = gfx::tex_copy_conv::needs_conversion(texCopyFmt);
+   const bool noAlpha = !conv && (g_gxState.pixelFmt == GX_PF_RGB8_Z24 || g_gxState.pixelFmt == GX_PF_RGB565_Z16) &&
+                        gfx::tex_copy_conv::needs_conversion(GX_TF_RGB565);
+-  const auto resolveFmt = noAlpha ? GX_TF_RGB565 : texCopyFmt;
++  const auto resolveFmt = noAlpha ? GX_TF_RGB565 : maskInAlpha ? GX_CTF_A8 : texCopyFmt;
+   const u32 handleFmt = conv ? static_cast<u32>(texCopyFmt) : noAlpha ? GX_TF_RGB565 : GX_TF_RGBA8;
+   const wgpu::TextureFormat handleWgpuFmt = conv || noAlpha
+                                                 ? gfx::tex_copy_conv::output_format(static_cast<GXTexFmt>(handleFmt))

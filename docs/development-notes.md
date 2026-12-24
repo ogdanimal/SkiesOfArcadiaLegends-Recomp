@@ -705,6 +705,21 @@ Linux headless (exit 20).
   - `AURORA_LATE_PRESENT_MS=0`: off; N: at most N ms.
   - Same patch, every platform: a draw sets bind groups, blend constant and index buffer only when they change
     (`AURORA_REBIND_EVERY_DRAW=1`: every draw). Encoding a picture on a PC: 0.21 -> 0.13 ms. Same pictures (three discs).
+- **The shadows without copying the screen** (`recompcore-aurora-shadow-alpha.patch`; after v0.95, 2026-12-24; on everywhere). The game
+  (`fn_802AB608` to `fn_802ABB9C` of the USA disc) saves the picture's red, counts the shadow bodies in red (front faces minus, back
+  faces plus), copies that, puts red back and darkens where the count isn't even. Each copy ends an EFB pass, which a tile-based
+  GPU writes out and reads back, every sample with MSAA.
+  - The console's EFB has no alpha in this mode and ours does. So the count goes to alpha, and red, green and blue stay as they are: no
+    copy, no pass split, no snapshot for the logic ops.
+  - Every step of the game's sequence is checked (state, constants, textures, full-screen corners). At anything else the steps so far are
+    made up for the way the game asked for them, and it is drawn as before. The log's end counts both: `[shadow] composites in alpha N, undone at step 1-5`.
+  - Pocket 5, walkway, 2x + MSAA: 18-23 -> 14-15 ms a picture; 3-5 drops to 30 fps in 20 s -> none. RTX 5080, D3D12, 2x: 22-39% less GPU time,
+    7-8 passes -> 3.
+  - Pictures: byte for byte the same without MSAA (Linux, three discs: 28 pairs of runs from the card and save states at 30 and 60 fps, a boss battle,
+    and 24 pairs in eight places of the story, `[warp]` checked in each log; D3D12, 18 pictures; AYN Thor, 44). With MSAA each sample now keeps its own colour and count,
+    where the old way used the resolved picture: on D3D12 0.1-0.34% of the pixels differ at 2x and 0.65-1.4% at 4x, nearly all by
+    a few levels along thin edges.
+  - `AURORA_SHADOW_ALPHA=0`: as before.
 - **Android drew at the window's size while its launcher said 480p** (since the standalone, 2026-10-25). An unset
   `InternalResolution` was 1 in the Settings panel and 0 (the window's) in `menu.cpp`: 1440x1080 on the Pocket 5, five
   times the pixels, and the 60 fps slowdown above. Unset is 480p in the game too now, and the panel offers Match window
