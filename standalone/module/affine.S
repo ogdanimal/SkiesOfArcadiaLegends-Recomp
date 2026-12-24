@@ -1,14 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The matrix routine of the USA game (0x80238a00) goes through SkiesTryAffine (affine-us.cpp) first; what that
-// declines runs in the recompiled function. Linked with -Wl,--wrap=func_80238A00_budget (tools/module-linux.sh).
+// The game's matrix routine goes through SkiesTryAffine (affine.cpp) first; what that declines runs in the recompiled
+// function, SKIES_AFFINE_PART (func_80238A00_budget on the USA disc). Linked with -Wl,--wrap of it (tools/module-linux.sh).
 // The generated functions are LLVM fastcc (cpu, chain, route), on x86-64 the registers of the C convention, and end
 // in tail calls, so the fallback is a jump. (clang -O2 made this from LLVM IR; assembly, so gcc alone builds it.)
+#define JOIN(a, b) a##b
+#define NAME(a, b) JOIN(a, b)
+#define WRAP NAME(__wrap_, SKIES_AFFINE_PART)
+#define REAL NAME(__real_, SKIES_AFFINE_PART)
 	.text
-	.hidden	__wrap_func_80238A00_budget
-	.globl	__wrap_func_80238A00_budget
+	.hidden	WRAP
+	.globl	WRAP
 	.p2align	4
-	.type	__wrap_func_80238A00_budget,@function
-__wrap_func_80238A00_budget:
+	.type	WRAP,@function
+WRAP:
 	.cfi_startproc
 	pushq	%r15
 	.cfi_def_cfa_offset 16
@@ -43,9 +47,9 @@ __wrap_func_80238A00_budget:
 	.cfi_def_cfa_offset 16
 	popq	%r15
 	.cfi_def_cfa_offset 8
-	jmp	__real_func_80238A00_budget
+	jmp	REAL
 .Lfunc_end0:
-	.size	__wrap_func_80238A00_budget, .Lfunc_end0-__wrap_func_80238A00_budget
+	.size	WRAP, .Lfunc_end0-WRAP
 	.cfi_endproc
-	.hidden	__real_func_80238A00_budget
+	.hidden	REAL
 	.section	".note.GNU-stack","",@progbits

@@ -4350,16 +4350,16 @@ damage function for the options (done, `qol.c`), and MusyX's `hw*` layer for nat
 ## Steam Deck tuning (issue #43, 2026-12-22)
 
 `standalone/src/deck_profile.cpp` sets the switches of the v0.95 RC3 Deck profile at the start, when the machine is
-a Steam Deck (DMI vendor `Valve`, product `Jupiter` or `Galileo`) and the disc is the USA one. The switches were
-tested together only like that; the European and Japanese discs, and every other machine, keep the normal timing.
+a Steam Deck (DMI vendor `Valve`, product `Jupiter` or `Galileo`). v0.95 had them for the USA disc only; since then all
+three (*The Deck tuning on the European and Japanese discs* below). Every other machine keeps the normal timing.
 
 - **Off:** `[Skies] DeckTuning = 0` (in-game menu, Sound, shown only where the tuning applies) or
-  `SKIES_DECK_TUNING=0`. `SKIES_DECK_TUNING=1` turns it on for the USA disc on any x86-64 Linux, for tests.
+  `SKIES_DECK_TUNING=0`. `SKIES_DECK_TUNING=1` turns it on on any x86-64 Linux, for tests.
 - A switch already in the environment is kept, so one can be turned off alone: `SKIES_INTERP_AUDIO=0`.
 - The log says `[host] Steam Deck tuning: on` or `off`; without that line it doesn't apply.
-- `SKIES_AFFINE` is read by the USA module, not the host: `tools/module-linux.sh` links
-  `standalone/module/affine-us.*` around the matrix routine `0x80238a00`. `tools/sa-affine-test.sh` compares the two.
-- `SKIES_COPY` is the module's too: `standalone/module/copy-us.cpp` around the game's `memcpy` (`0x80005520`), which
+- `SKIES_AFFINE` is read by the module, not the host: `tools/module-linux.sh` links `standalone/module/affine.*` around
+  the matrix routine (USA `0x80238b60`; the script has the others). `tools/sa-affine-test.sh` compares the two.
+- `SKIES_COPY` is the module's too: `standalone/module/copy.cpp` around the game's `memcpy` (`0x80005520`), which
   copies byte by byte and was 15% of the work just after a special attack at 4x, 2.5% later. It does up to 62 bytes of a
   time slice at once with the same registers, flags and cycles, and the slices end where they did (the same test: 200,000
   copies, a million slices). Boss fight at 4x on the Deck, two runs each: 16 and 13 ms of sound missing without it, 12
@@ -4393,8 +4393,8 @@ same as before in every scene compared.
 - **`SKIES_LATE_TRACE=1`**: how late each step of a picture ran, what each in-between cost and a fingerprint of its data.
 
 A module built for x86-64-v3 (`DOLRECOMP_LLVM_CPU=x86-64-v3`, C parts with `-march=x86-64-v3 -ffp-contract=off`) saves
-a further 2-6% on the game's thread. The Linux packages carry it as a second USA module, `v3/gGEAE8P_recomp.so`
-(`tools/codegen-targets.txt`'s `linux-v3`, `MODULE_V3` in `tools/build-release-linux.sh`), about 38 MB more to download.
+a further 2-6% on the game's thread. The Linux packages carry it as a second module per game in `v3/` (v0.95: the USA one only;
+`tools/codegen-targets.txt`'s `linux-v3`, `MODULES_V3` in `tools/build-release-linux.sh`), about 38 MB more to download each.
 The runner takes it if the processor has x86-64-v3 (`HostRunsV3Modules`, `frontend.cpp`; `SKIES_MODULE_V3=0`: never), and
 the usual one if it's missing, cut off or doesn't load. The log's `[cpu] module` line says which. Save states work with both:
 `ModuleFingerprint` is made of the game's addresses and code, not the host's. One file with both versions
@@ -4458,7 +4458,7 @@ battle in the Valuan ship from walking to walking again, sound missing before ->
   is light and takes 1-3 s to follow it: after a special attack the game's core went 2.0, 2.8, 3.4 GHz (cycles counted
   with perf). A limit found in the first second and kept for the battle held it at 2x where the round then ran at 2.9x.
 - **Left:** 0.5 s of black while a battle off the world map loads its place, and up to 0.3 s without a new picture on
-  the way out. The European and Japanese discs have none of the Deck tuning.
+  the way out. The European and Japanese discs had none of the Deck tuning then.
 
 ## Six parts of the Deck tuning never acted for a player (2026-12-23)
 
@@ -4475,8 +4475,30 @@ uses the disc's own table, so none of the six ever matched. The tests began with
   reads files where a player's start does. Use it, or a memory card (`--continue N`), for every measurement.
 - The unpacking of the three files (`mapdecode.h`) compared with the game's own code, `SKIES_MAP_DECODE=verify`, with the
   disc's table: 280,358 steps, no difference.
-- Only the USA disc has the Deck tuning. The European and Japanese files have the same names, a few with other sizes
-  (Japan: `a099aa.mld`, `mg000.mld`, `stv00`, `stv01`), and the code is split elsewhere, which changes the cycle counts.
+
+## The Deck tuning on the European and Japanese discs (2026-12-24)
+
+All 26 switches work on the three discs. What they know of the game (addresses, the call before each wait, offsets off
+r13, file sizes) is one row per disc in `standalone/src/tuning_disc.h`, matched with `tools/dolmatch.py`.
+
+- **Same code, other places.** The functions are the same on the three discs, moved. A few files differ in Japan:
+  `a099aa.mld`, `mg000.mld`, `stsicon.mld`, `stv00`, `stv01`.
+- **The generated code is split every 512 bytes of address**, and a dispatch can end only at such an edge or at the head of a
+  loop within a part. The edges fall elsewhere on each disc, inside the unpacker's byte copies too. `mapdecode.h` works them
+  out from how far the function moved (`Chunk`, `Checks`) and can begin and end at each. On the USA disc it left an eighth to
+  a fifth of the steps to the game's code (an edge inside its 8-byte loop); now it does nearly all of them on every disc.
+- **The matrix routine** (`affine.cpp`) has its edge after 40 of its 51 instructions on the USA disc, after 7 on the European,
+  and none on the Japanese.
+- **Sound headers** (`dsp_wait.h`): some of the streams' names end in `_l.dsp` / `_r.dsp`, on the European disc all 620.
+  The wait knew only `_L` and `_R`, so it never acted there, nor for 282 files of the USA disc.
+- **Checked** on the PC, each with its counter: unpacker against the game's code, no difference (`SKIES_MAP_DECODE=verify`,
+  335,000 steps on the European disc, 329,000 on the Japanese, 336,000 on the USA one); world map battle and return, and the
+  first boss, with the waits on and off: same cycles, reads and pictures. Memory is the same but for the game's own time
+  stamps in some runs, 1-3 timer ticks apart after the music wait (USA too, v0.95 as well). The USA disc's runs are
+  the same as before this change. Matrix routine and `memcpy` per module: 100,000 cases and 200,000 copies.
+- **To test a battle anywhere:** `SKIES_POKE=@+3:<event>=<stage><battle>000000010000000100000000`, words, event `803473C8`
+  (Europe `8034AAE0`, Japan `80346E48`). Battle 2 on stage 3 is the first boss, which loads `mg000.mld`; `ANTONIO_ENTRY` also
+  wants map 101.
 
 ## Invincible froze a battle at a knock-out hit (2026-12-22, ws44)
 

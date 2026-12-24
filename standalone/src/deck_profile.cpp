@@ -1,9 +1,10 @@
-// The Steam Deck tuning (issue #43): the timing and audio switches tested together on a Deck with the USA disc, set
+// The Steam Deck tuning (issue #43): the timing and audio switches tested together on a Deck, set
 // at the start when the game runs on one. Each is an environment variable its own code reads on first use; one
 // that's already set is left alone. Off: the in-game menu's Sound tab ([Skies] DeckTuning = 0) or
 // SKIES_DECK_TUNING=0; SKIES_DECK_TUNING=1 turns it on elsewhere, for tests.
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "host.h"
+#include "tuning_disc.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -82,7 +83,7 @@ void DeckTuningApply(std::string_view disc_id)
   }
   const char* const force = std::getenv("SKIES_DECK_TUNING");
   const bool forced_on = force && std::string_view(force) == "1";
-  s_offered = disc_id == "GEAE8P" && (forced_on || IsSteamDeck());
+  s_offered = FindTuningDisc(disc_id) && (forced_on || IsSteamDeck());
   if (!s_offered)
     return;
   if (force ? !forced_on : SettingGet(SettingFile::Main, "Skies", "DeckTuning", 1) == 0)

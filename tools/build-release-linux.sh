@@ -87,10 +87,11 @@ package)
     cp $B/skies-run "$P/"
   fi
   strip --strip-debug -o "$P/gGEAE8P_recomp.so" "$MODULE"
-  # MODULE_V3=USA.so: the USA module compiled for x86-64-v3, which the runner picks on processors that have it
-  if [ -n "${MODULE_V3:-}" ]; then
-    mkdir "$P/v3"; strip --strip-debug -o "$P/v3/gGEAE8P_recomp.so" "$MODULE_V3"
-  fi
+  # MODULES_V3="USA.so EUROPE.so JAPAN.so": the modules compiled for x86-64-v3, which the runner picks on processors
+  # that have it
+  for m in ${MODULES_V3:-}; do
+    mkdir -p "$P/v3"; strip --strip-debug -o "$P/v3/$(basename "$m")" "$m"
+  done
   [ -n "$MODULE_EU" ] && strip --strip-debug -o "$P/gGEAP8P_recomp.so" "$MODULE_EU"
   [ -n "$MODULE_JP" ] && strip --strip-debug -o "$P/gGEAJ8P_recomp.so" "$MODULE_JP"
   cp -r $B/Sys "$P/"

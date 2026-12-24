@@ -6,7 +6,9 @@
 #include <cstring>
 #include <string_view>
 
-// US rev 0, game thread only. Wait for one scheduled event during stereo header polling.
+#include "tuning_disc.h"
+
+// Rev 0 of each disc (tuning_disc.h), game thread only. Wait for one scheduled event during stereo header polling.
 // The drive retains its ordinary deadline, completion and interrupt behavior.
 namespace dspwait
 {
@@ -22,7 +24,8 @@ inline void reset()
 
 inline bool header(std::string_view path)
 {
-  return path.ends_with("_L.dsp") || path.ends_with("_R.dsp");
+  // Some are spelled in lower case, on the European disc all of them
+  return path.ends_with("_L.dsp") || path.ends_with("_R.dsp") || path.ends_with("_l.dsp") || path.ends_with("_r.dsp");
 }
 
 inline bool enabled()
@@ -35,9 +38,9 @@ inline bool enabled()
 }
 
 template <class CPU, class Read>
-inline bool wait(const CPU& c, unsigned pc, U now, U next, Read read)
+inline bool wait(const host::TuningDisc& disc, const CPU& c, unsigned pc, U now, U next, Read read)
 {
-  if (!deadline || now >= deadline || (pc != 0x80215d78 && pc != 0x80215de4) ||
+  if (!deadline || now >= deadline || (pc != disc.dsp_wait[0] && pc != disc.dsp_wait[1]) ||
       c.lr != pc || c.gpr[3] != 0xffffffffu)
     return false;
 
@@ -52,9 +55,9 @@ inline bool wait(const CPU& c, unsigned pc, U now, U next, Read read)
     return false;
 
   // Only while the busy SDK command is exactly the stack-local command we are polling.
-  if (read(base - 27936) != sp + 8 || read(sp + 20) != 1 ||
-      read(base - 27912) || read(base - 27920) ||
-      read(pc - 4) != (pc == 0x80215d78 ? 0x4bfbb919U : 0x4bfbb8adU) ||
+  if (read(base + disc.command) != sp + 8 || read(sp + 20) != 1 ||
+      read(base + disc.fatal) || read(base + disc.pause) ||
+      read(pc - 4) != disc.dsp_call[pc == disc.dsp_wait[0] ? 0 : 1] ||
       read(pc) != 0x2c03ffffU || read(pc + 4) != 0x41820008U)
     return false;
 

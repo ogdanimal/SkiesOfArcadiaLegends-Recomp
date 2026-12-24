@@ -692,6 +692,14 @@ const char* ModuleGameId()
   return s_module ? s_module->game_id : "";
 }
 
+const TuningDisc& Tuning()
+{
+  static const TuningDisc* s_disc = nullptr;
+  if (!s_disc && s_module)
+    s_disc = FindTuningDisc(ModuleGameId());
+  return s_disc ? *s_disc : TUNING_DISCS[0];
+}
+
 static void DecrementerDue(u64);
 
 // Guest MEM1, page-aligned (a static array: MSVC has no std::aligned_alloc)
@@ -952,7 +960,7 @@ void SkipTo(CPUState& c, u64 when)
 // At the frame-end wait with nothing to do: the loop's head, the loader entered from the loop, or
 // the return from it, while the retrace count is the last handled one and the loader's queue is
 // empty. With interrupts off the count can't move, so the loop runs as it is.
-// SKIES_LOAD_WAIT=1 (USA; the Steam Deck tuning): the loops that ask the drive for a file until it is there: its next
+// SKIES_LOAD_WAIT=1 (the Steam Deck tuning; addresses the USA's, tuning_disc.h has the others'): the loops that ask the drive for a file until it is there: its next
 // part (0x801C6578 and 0x801C6EA0; a battle's models and a place's after it), and music and sound banks (music_wait.h
 // has the three calls; it knows a few files and jumps to the event itself, this takes the rest). They only look: a trip that leaves every
 // register as it was and takes as long as the one before is the same again until the next event, so whole trips are
@@ -1001,11 +1009,54 @@ struct LoadWait
     return true;
   }
 };
-constexpr bool IsLoadWait(u32 pc)
+bool IsLoadWait(const TuningDisc& disc, u32 pc)
 {
-  return pc == 0x801c659c || pc == 0x801c6ec4 || pc == 0x80218d9c || pc == 0x80219394 || pc == 0x80219538;
+  return pc == disc.load_wait[0] || pc == disc.load_wait[1] || pc == disc.music_wait[0] || pc == disc.music_wait[1] ||
+         pc == disc.music_wait[2];
 }
-constexpr u32 PAD_NOW = 0x80311A60, RESET_BUTTONS = 0x1600;
+constexpr u32 RESET_BUTTONS = 0x1600;
+
+// mapdecode.h, compared with the game's own code first with SKIES_MAP_DECODE=verify
+template <u32 SHIFT>
+bool MapDecode(CPUState& c, u32 pc)
+{
+  auto& a = *mapdecode::current;
+  ++a.attempts;
+  mapdecode::Step<SHIFT> s;
+  if (!s.run(c, g_ram))
+  {
+    // SKIES_MAP_DECODE_TRACE=1: where the game's code ran instead
+    static const bool trace = std::getenv("SKIES_MAP_DECODE_TRACE") != nullptr;
+    if (trace)
+      Log("[decode-left] %08x\n", pc - SHIFT);
+    return false;
+  }
+  ++a.accepted;
+  a.bytes += s.outCount - s.base;
+  a.bulk += s.groups;
+  if (mapdecode::mode != 2)
+  {
+    s.regs(c);
+    s.commit();
+    return true;
+  }
+  CPUState copy;
+  std::memcpy(&copy, &c, sizeof(copy));
+  s.regs(copy);
+  if (!s_module->dispatch(&c, pc))
+    Fatal("decoder reference dispatch failed");
+  if (!std::memcmp(&copy, &c, sizeof(copy)) && s.matches())
+    ++a.verified;
+  else if (++a.errors <= 4)
+  {
+    unsigned k = 0;
+    while (k < sizeof(c) && reinterpret_cast<u8*>(&copy)[k] == reinterpret_cast<u8*>(&c)[k])
+      ++k;
+    Log("[decode-diff] %s pc=%08x predicted=%08x/%u actual=%08x/%d byte=%u mem=%d groups=%u cr=%x/%x\n", a.name, pc, s.pc,
+        s.cycles, c.pc, -c.downcount, k, s.matches(), s.groups, s.cr, c.cr >> 28);
+  }
+  return true;
+}
 
 bool InFrameWait(const CPUState& c, u32 pc)
 {
@@ -1027,7 +1078,13 @@ void RunCpu()
   mapdecode::mode=flag && !std::strcmp(flag,"verify") ? 2 : flag && !std::strcmp(flag,"1");
   static LoadWait s_load_wait;
   const char* load_option = std::getenv("SKIES_LOAD_WAIT");
-  const bool load_wait = load_option && !std::strcmp(load_option, "1") && std::string_view(ModuleGameId()) == "GEAE8P";
+  const TuningDisc& disc = Tuning();
+  mapdecode::setup(disc);
+  const bool load_wait = load_option && !std::strcmp(load_option, "1") && FindTuningDisc(ModuleGameId());
+  const auto map_decode = disc.decoder_shift == TUNING_DISCS[1].decoder_shift ? MapDecode<TUNING_DISCS[1].decoder_shift> :
+                          disc.decoder_shift == TUNING_DISCS[2].decoder_shift ? MapDecode<TUNING_DISCS[2].decoder_shift> :
+                                                                                MapDecode<0>;
+  const u32 decoder = 0x801c6f34 + disc.decoder_shift;
   const bool foldModel=std::getenv("SKIES_MODEL_FOLD") && !std::strcmp(std::getenv("SKIES_MODEL_FOLD"),"1");
   u64 dispatches = 0;
   while (!s_quit)
@@ -1059,7 +1116,7 @@ void RunCpu()
     }
 
     if (dspwait::deadline &&
-        dspwait::wait(c, pc, g_cycles, g_next_event, [](u32 a) { return Read32(a); }))
+        dspwait::wait(disc, c, pc, g_cycles, g_next_event, [](u32 a) { return Read32(a); }))
     {
       SkipTo(c, g_next_event);
       continue;
@@ -1075,21 +1132,21 @@ void RunCpu()
       continue;
     }
 
-    if ((pc == 0x80219394 || pc == 0x80219538 || pc == 0x80218d9c) &&
+    if ((pc == disc.music_wait[0] || pc == disc.music_wait[1] || pc == disc.music_wait[2]) &&
         (!musicwait::voice || (g_overclock == 1.0f && !s_watch_address)) &&
-        musicwait::wait(c, pc, g_cycles, g_next_event, [](u32 a) { return Read32(a); }, dispatches))
+        musicwait::wait(disc, c, pc, g_cycles, g_next_event, [](u32 a) { return Read32(a); }, dispatches))
     {
-      SkipTo(c, musicwait::target(g_cycles, g_next_event));
+      SkipTo(c, musicwait::target(g_cycles, g_next_event, disc));
       continue;
     }
 
-    if (load_wait && IsLoadWait(pc) && c.lr == pc && c.gpr[3] != 0 &&
+    if (load_wait && IsLoadWait(disc, pc) && c.lr == pc && c.gpr[3] != 0 &&
         !s_watch_address && (c.msr & PPC_MSR_EE) && g_next_event > g_cycles && g_next_event != ~0ull &&
-        Read32(Read32(PAD_NOW)) != RESET_BUTTONS)
+        Read32(Read32(disc.pad_now)) != RESET_BUTTONS)
       s_load_wait.Skip(c, pc, dispatches);
 
-    // US test only. Fold whole repeat trips and stop strictly before the next event.
-    if (pc == 0x801dc498 && s_wait.after_loader == pc && c.lr == pc &&
+    // Fold whole repeat trips and stop strictly before the next event.
+    if (pc == disc.poll && s_wait.after_loader == pc && c.lr == pc &&
         g_overclock == 1.0f && !s_watch_address && (c.msr & PPC_MSR_EE) &&
         g_next_event > g_cycles && g_next_event != ~0ull &&
         Read32(s_wait.counter) == Read32(s_wait.last))
@@ -1102,8 +1159,12 @@ void RunCpu()
       {
         const auto key = q | (Read8(q+92) >> 1);
         const auto step = g_cycles - pollTick;
+        static const bool poll_trace = std::getenv("SKIES_POLL_TRACE") != nullptr;
+        if (poll_trace && key == pollKey)
+          Log("[poll] %u: %llu dispatches, %llu cycles\n", Read8(q+92), static_cast<unsigned long long>(dispatches - pollRuns),
+              static_cast<unsigned long long>(step));
         const bool same = key == pollKey && pollEnd == g_next_event &&
-                          (Read8(q+92) == 7 ? (dispatches == pollRuns+6 && step == 115) : (dispatches == pollRuns+7 && step >= 90 && step <= 160));
+                          (Read8(q+92) == 7 ? (dispatches == pollRuns+disc.unpack_runs && step == disc.unpack_cycles) : (dispatches == pollRuns+disc.drive_runs && step >= 90 && step <= 160));
         if (same && pollStride == step)
         {
           const auto turns = (g_next_event-g_cycles-1)/step;
@@ -1120,34 +1181,7 @@ void RunCpu()
         pollKey = key;
       }
     }
-    bool decoded=false;
-    if (pc>=0x801c6f34u && pc<=0x801c7450u && mapdecode::current && !s_watch_address) {
-      auto& a=*mapdecode::current;
-      ++a.attempts;
-      mapdecode::Step s;
-      if(s.run(c,g_ram)){
-        ++a.accepted;
-        a.bytes+=s.outCount-s.base;
-        a.bulk+=s.groups;
-        if(mapdecode::mode==2){
-          CPUState copy;
-          std::memcpy(&copy,&c,sizeof(copy));
-          s.regs(copy);
-          if(!s_module->dispatch(&c,pc))Fatal("decoder reference dispatch failed");
-          if (std::memcmp(&copy,&c,sizeof(copy)) || !s.matches()){
-            if(++a.errors<=4){
-              unsigned k=0;
-              while(k<sizeof(c)&&reinterpret_cast<u8*>(&copy)[k]==reinterpret_cast<u8*>(&c)[k])++k;
-              Log("[decode-diff] %s pc=%08x predicted=%08x/%u actual=%08x/%d byte=%u mem=%d groups=%u cr=%x/%x\n",a.name,pc,s.pc,s.cycles,c.pc,-c.downcount,k,s.matches(),s.groups,s.cr,c.cr>>28);
-            }
-          }else ++a.verified;
-        }else{
-          s.regs(c);
-          s.commit();
-        }
-        decoded=true;
-      }
-    }
+    const bool decoded = pc - decoder <= 0x54c && mapdecode::current && !s_watch_address && map_decode(c, pc);
     if (!decoded && !s_module->dispatch(&c, pc))
       Fatal("no recompiled code at %08x\n", pc);
     ++dispatches;

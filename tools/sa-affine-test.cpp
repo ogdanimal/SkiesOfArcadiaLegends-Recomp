@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The USA module's matrix path (standalone/module/affine-us.cpp) against the recompiled routine it stands in for:
+// The module's matrix path (standalone/module/affine.cpp) against the recompiled routine it stands in for:
 // 100,000 random cases (in place, overlapping, signed zeros), the whole CPU state, the call chain and the memory
 // around it compared; and the cases it must leave to the routine. tools/sa-affine-test.sh builds and runs it.
 #undef NDEBUG
-#include "../standalone/module/affine-us.cpp"
+#include "../standalone/module/affine.cpp"
 #include <array>
 #include <cassert>
 #include <cstdio>
@@ -15,7 +15,7 @@ B* ptr(U x){return host::g_ram+(x-0x80000000u);}
 void save32(B* p,U v){v=__builtin_bswap32(v);std::memcpy(p,&v,4);}
 
 extern "C" void original(CPUState*,Q*,Q);
-constexpr Q route=0x80292c5c80238b60ull;
+constexpr Q route=0x80292c5cull<<32|SKIES_AFFINE_ENTRY;
 constexpr U A=0x80011000, D=A+0x100, S=0x80012000;
 CPUState fixture(){
  CPUState c{};
@@ -32,7 +32,7 @@ void reject(){
    assert(!std::memcmp(&copy,&c,sizeof(c)));
  };
  auto c=fixture();
- bad(c,216);
+ bad(c,MOST_CYCLES+1);
  g_mem_write_journal=[](uint32_t,uint32_t,void*){};bad(c);g_mem_write_journal=nullptr;
  c.gpr[1]=A+64;bad(c);
  c=fixture();c.gpr[4]=0x817fffd4;bad(c);
@@ -56,7 +56,7 @@ int main(){
  if(CopyTest())return 1;
  std::vector<B> mem(24*1024*1024);
  host::g_ram=mem.data();
- save32(ptr(0x8034689c),0x3f800000);
+ save32(ptr(SKIES_AFFINE_CONSTANT+4),0x3f800000);
  setenv("SKIES_AFFINE","1",1);
  assert(enabled());reject();
  unsigned applied=0,verified=0,errors=0;
@@ -73,7 +73,7 @@ int main(){
      else u=(u&0x807fffff)|((87+rng()%80)<<23);
      save32(ptr(A+4*j),u);
    }
-   Q x[8]={0,0,0,0,0,0,i%100,1+i%213};
+   Q x[8]={0,0,0,0,0,0,i%100,1+i%(MOST_CYCLES-2)};
    CPUState fast;std::memcpy(&fast,&c,sizeof(c));
    Q y[8];std::memcpy(y,x,sizeof(x));
    std::array<B,0x1100> before,after;

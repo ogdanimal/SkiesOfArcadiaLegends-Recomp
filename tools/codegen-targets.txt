@@ -5,7 +5,7 @@
 #   TRIPLE   DOLRECOMP_LLVM_TARGET
 # CI generates and caches each target and region on its own (validate.yml's codegen matrix, which
 # lists the names too), under a key with the target's line: a line added or changed here
-# regenerates only that target. linux-v3 is the USA game only: the second module of the Linux packages (v3/), which
+# regenerates only that target. linux-v3 is the second module per game of the Linux packages (v3/), which
 # the runner picks on processors with x86-64-v3 (standalone/src/frontend.cpp).
 windows  windows  -           x86_64-pc-windows-msvc
 linux    windows  -           x86_64-pc-linux-gnu

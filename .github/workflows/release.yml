@@ -184,6 +184,10 @@ jobs:
                    '-x86_64\.AppImage/squashfs-root/usr/bin/gGEAE8P_recomp\.so' \
                    '-linux\.tar\.gz/[^/]+/v3/gGEAE8P_recomp\.so' \
                    '-x86_64\.AppImage/squashfs-root/usr/bin/v3/gGEAE8P_recomp\.so' \
+                   '-linux\.tar\.gz/[^/]+/v3/gGEAP8P_recomp\.so' \
+                   '-x86_64\.AppImage/squashfs-root/usr/bin/v3/gGEAP8P_recomp\.so' \
+                   '-linux\.tar\.gz/[^/]+/v3/gGEAJ8P_recomp\.so' \
+                   '-x86_64\.AppImage/squashfs-root/usr/bin/v3/gGEAJ8P_recomp\.so' \
                    '-macos\.zip/[^/]+/Skies of Arcadia Legends\.app/Contents/MacOS/gGEAE8P_recomp\.dylib' \
                    '-windows\.zip/[^/]+/gGEAP8P_recomp\.dll' '-linux\.tar\.gz/[^/]+/gGEAP8P_recomp\.so' \
                    '-android\.apk/lib/arm64-v8a/libgGEAP8P_recomp\.so' \

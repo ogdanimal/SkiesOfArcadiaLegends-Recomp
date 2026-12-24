@@ -10,6 +10,7 @@ extern "C" int restore_disposable(const void*, unsigned, void*, unsigned);
 #include "dolphin_state.h"
 #include "host.h"
 #include "state.h"
+#include "tuning_disc.h"
 
 #include <algorithm>
 #include <atomic>
@@ -2731,9 +2732,9 @@ void SoundTrace(int queue_ms)
 #endif
   const double guest = static_cast<double>(Now()) / CPU_HZ;
   const double wall = std::chrono::duration<double, std::milli>(now - s_last).count();
-  const u32 mode = Read32(0x803475CC);  // the USA disc's
+  const u32 mode = Read32(Tuning().mode);
   static u32 s_phase = 0;
-  const u32 phase = mode == 7 ? Read32(0x8034733C) : 0;
+  const u32 phase = mode == 7 ? Read32(Tuning().phase) : 0;
   if (phase != s_phase)
     Log("[sound] battle phase %u at %.3f s\n", s_phase = phase, guest);
   if (mode != s_mode)

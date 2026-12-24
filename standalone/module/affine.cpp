@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The USA game's 3x4 matrix product (0x80238b60) with SSE, in the Linux x86-64 module only: SKIES_AFFINE=1, which
+// The game's 3x4 matrix product (PSMTXConcat; USA 0x80238b60) with SSE, in the Linux x86-64 module only: SKIES_AFFINE=1, which
 // the Steam Deck tuning sets (standalone/src/deck_profile.cpp). Registers, memory, flags and cycles come out as the
-// recompiled routine leaves them; anything out of the ordinary is declined and runs there (affine-us.S).
-// tools/sa-affine-test.sh compares the two.
+// recompiled routine leaves them; anything out of the ordinary is declined and runs there (affine.S).
+// tools/sa-affine-test.sh compares the two. tools/module-linux.sh gives the disc's addresses: SKIES_AFFINE_ENTRY and
+// SKIES_AFFINE_CONSTANT (its 0.0, 1.0).
 #include "moderngekko/cpu_state.h"
 #include <bit>
 #include <cstdint>
@@ -17,6 +18,14 @@ using Word = uint32_t;
 using Chain = uint64_t;
 using Byte = uint8_t;
 static_assert(sizeof(CPUState) == 3560);
+
+constexpr Word ENTRY = SKIES_AFFINE_ENTRY, CONSTANT = SKIES_AFFINE_CONSTANT;
+// The generated code is split every 512 bytes: 40 of the 51 instructions before the edge on the USA disc, 7 on the
+// European; on the Japanese all of them are in one part. A dispatch may end at the edge (256 cycles), so there must be
+// room to get past it.
+constexpr Word COUNT = 51, BEFORE = ((ENTRY | 511) + 1 - ENTRY) / 4;
+constexpr bool SPLIT = BEFORE < COUNT;
+constexpr Chain MOST_CYCLES = SPLIT ? 255 - BEFORE : 255;
 
 bool enabled()
 {
@@ -53,13 +62,13 @@ int concatenate(CPUState& c, Chain* chain, Word link)
   if (g_mem_write_journal || c.host_call || !c.ram || c.ram_size != 24u * 1024 * 1024 ||
       (c.hid2 & 0xa0000000u) != 0xa0000000u || !(c.msr & 0x2000) || (c.fpscr & 3) ||
       c.gqr[0] || c.reserve_valid || c.exception || c.lr != link || (link & 3) ||
-      chain[5] > 215 || chain[7] > 215 - chain[5] || chain[6] >= 2047 ||
+      chain[5] > MOST_CYCLES || chain[7] > MOST_CYCLES - chain[5] || (SPLIT && chain[6] >= 2047) ||
       !valid(a) || !valid(b) || !valid(out) || !valid(sp) || sp > 0x817fffc0 ||
       overlaps_stack(a) || overlaps_stack(b) || overlaps_stack(out) || (_mm_getcsr() & 0x6000))
     return 0;
   const auto ptr = [&c](Word p) { return c.ram + (p - 0x80000000); };
   Chain constant;
-  std::memcpy(&constant, ptr(0x80346898), 8);
+  std::memcpy(&constant, ptr(CONSTANT), 8);
   if (constant != 0x0000803f00000000ull)
     return 0;
 
@@ -119,11 +128,11 @@ int concatenate(CPUState& c, Chain* chain, Word link)
   const Word classification = (bits & 0x7fffffff) ? ((bits >> 31) ? 8 : 4) : ((bits >> 31) ? 18 : 2);
   c.fpscr = (c.fpscr & ~0x1f000u) | (classification << 12);
   c.pc = link;
-  c.gpr[6] = 0x80346898;
-  // 40 instructions before the block edge, then 11 to return.
-  c.downcount -= static_cast<int64_t>(51 + chain[7]);
+  c.gpr[6] = CONSTANT;
+  c.downcount -= static_cast<int64_t>(COUNT + chain[7]);
   chain[7] = 0;
-  ++chain[6];
+  if (SPLIT)
+    ++chain[6];
   return 1;
 }
 }  // namespace
@@ -131,7 +140,7 @@ int concatenate(CPUState& c, Chain* chain, Word link)
 extern "C" int SkiesTryAffine(CPUState* cpu, uint64_t* chain, uint64_t route)
 {
   static const bool use = enabled();
-  if (!use || uint32_t(route) != 0x80238b60u)
+  if (!use || uint32_t(route) != ENTRY)
     return 0;
   return concatenate(*cpu, chain, uint32_t(route >> 32));
 }

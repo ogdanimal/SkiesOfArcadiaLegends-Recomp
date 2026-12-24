@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The USA game's memcpy (0x80005520) copies byte by byte. This does a time slice's bytes at once (but the copy's last
+// The game's memcpy (0x80005520 on every disc) copies byte by byte. This does a time slice's bytes at once (but the copy's last
 // one) and lets the recompiled routine go on from there, with the registers, flags and cycles of the bytes done; so the
 // slices end where they did. In the Linux x86-64 module only: SKIES_COPY=1, which the Steam Deck tuning sets
 // (standalone/src/deck_profile.cpp). Anything out of the ordinary is left to the routine. Linked with
@@ -11,7 +11,7 @@
 #include <cstring>
 
 extern "C" void (*g_mem_write_journal)(uint32_t, uint32_t, void*);
-// The generated functions are LLVM fastcc, on x86-64 the registers of the C convention (as in affine-us.S)
+// The generated functions are LLVM fastcc, on x86-64 the registers of the C convention (as in affine.S)
 extern "C" __attribute__((visibility("hidden"))) void __real_func_80005500_budget(CPUState*, uint64_t*, uint64_t);
 
 namespace

@@ -163,7 +163,7 @@ press Start**), or in the launcher's **Settings** window.
   up, it steps down by itself to what that device holds (a Retroid Pocket 5: about 1.25x-1.5x).
 - **Options:** random encounter rate (off to 4x), Hold B for no random battles, EXP / gold / magic
   EXP (off to 4x), and Invincible.
-- **Steam Deck tuning** (USA disc, on by itself on a Steam Deck): steadier sound and shorter loading into and
+- **Steam Deck tuning** (every disc, on by itself on a Steam Deck): steadier sound and shorter loading into and
   out of battles. When the Deck can't keep up, 60 fps drops to 30 for a while to keep the sound going. To turn
   it off: in-game menu, **Sound → Steam Deck tuning**, then start the game again.
 - **Romhacks** that change the game's data, such as Maeson's rebalance (see [Romhacks](#romhacks)).

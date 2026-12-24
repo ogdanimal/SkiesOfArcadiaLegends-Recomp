@@ -6,7 +6,9 @@
 #include <cstring>
 #include <string_view>
 
-// Experiment for GEAE8P rev 0 only. Game thread only. The drive owns completion and IRQ timing.
+#include "tuning_disc.h"
+
+// Rev 0 of each disc (tuning_disc.h). Game thread only. The drive owns completion and IRQ timing.
 // Forget the optimization on any restore. Never serialize the optimization state.
 namespace musicwait
 {
@@ -35,7 +37,7 @@ inline void arm(bool ok, std::string_view file, U at, unsigned length, U until)
   if (!enabled || !ok)
     return;
 
-  // The five observed requests for m5980000 and k8000002 on the US map-99 return.
+  // The five observed requests for m5980000 and k8000002 on the map-99 return, the same on every disc.
   static constexpr struct Request { const char* name; U at; unsigned size; } requests[] = {
       {"m5980000.info", 0, 0x6080}, {"m5980000.samp", 0, 0x80000}, {"m5980000.samp", 0x80000, 0x2ba0},
       {"k8000002.info", 0, 0x6c0}, {"k8000002.samp", 0, 0xf940}};
@@ -46,30 +48,31 @@ inline void arm(bool ok, std::string_view file, U at, unsigned length, U until)
 
 // Called only after wait() validates the deadline and room for a full trip.
 // Leave the dispatch that crosses the event to the regular interpreter.
-inline U target(U now, U next)
+inline U target(U now, U next, const host::TuningDisc& disc)
 {
-  return voice ? now + ((next - now - 1) / 105) * 105 : next;
+  return voice ? now + ((next - now - 1) / disc.voice_cycles) * disc.voice_cycles : next;
 }
 
 template <class CPU, class Read>
-inline bool wait(const CPU& c, unsigned pc, U now, U next, Read read, U dispatch = 0)
+inline bool wait(const host::TuningDisc& disc, const CPU& c, unsigned pc, U now, U next, Read read, U dispatch = 0)
 {
-  if (!deadline || (entry ? pc != 0x80218d9c : (pc != 0x80219394 && pc != 0x80219538)) || c.lr != pc || c.gpr[3] != 0xffffffffu)
+  const auto& at = disc.music_wait;
+  if (!deadline || (entry ? pc != at[0] : (pc != at[1] && pc != at[2])) || c.lr != pc || c.gpr[3] != 0xffffffffu)
     return false;
   const auto sp = c.gpr[1], base = c.gpr[13];
   const bool again = last && now > last && now - last < 12000 && site == pc && stack == sp;
-  // GEAE8P stv00.info only. Require two consecutive full five-block trips
+  // stv00.info only. Require two consecutive full five-block trips
   // with the same next event. A restore, IRQ detour or a different cost
   // must requalify. Other music waits retain their original behavior.
   if (voice)
   {
-    const bool stable = again && now - last == 105 && dispatch - voice_dispatch == 5 &&
+    const bool stable = again && now - last == disc.voice_cycles && dispatch - voice_dispatch == disc.voice_runs &&
                         voice_next == next;
-    const bool ready = stable && voice_step == 105;
-    voice_step = stable ? 105 : 0;
+    const bool ready = stable && voice_step == disc.voice_cycles;
+    voice_step = stable ? disc.voice_cycles : 0;
     voice_dispatch = dispatch;
     voice_next = next;
-    if (!ready || next <= now || next - now <= 105)
+    if (!ready || next <= now || next - now <= disc.voice_cycles)
     {
       last = now;
       site = pc;
@@ -85,12 +88,12 @@ inline bool wait(const CPU& c, unsigned pc, U now, U next, Read read, U dispatch
   if (!again || !(c.msr & 0x8000) || next <= now || next > deadline || next - now > 121500 ||
       base < 0x80008000 || base >= 0x81800000 || (base & 3))
     return false;
-  const auto obj = read(base - 28472), cmd = read(base - 27936);
+  const auto obj = read(base + disc.job), cmd = read(base + disc.command);
   auto valid = [](unsigned v) { return v >= 0x80003000 && v < 0x817fffc0 && (v & 3) == 0; };
   // SDK command must be busy and the audio job incomplete. Exclude drive errors and pauses.
-  if (!valid(obj) || !valid(cmd) || cmd == 0x803180e0 || read(base - 27912) || read(base - 27920) ||
+  if (!valid(obj) || !valid(cmd) || cmd == disc.idle_command || read(base + disc.fatal) || read(base + disc.pause) ||
       read(cmd + 12) != 1 || (read(obj + 52) & 3) == 3 ||
-      read(pc - 4) != (entry ? 0x4bfb88f5U : (pc == 0x80219394 ? 0x4bfb82fdU : 0x4bfb8159U)) ||
+      read(pc - 4) != disc.music_call[entry ? 0 : (pc == at[1] ? 1 : 2)] ||
       (entry && (read(pc) != 0x2c03ffffU || read(pc + 4) != 0x41820008U)))
     return false;
   ++(entry ? entry_skips : return_skips);

@@ -154,8 +154,8 @@ void ObserveBattle()
 {
   if (!s_battle_enabled)
     return;
-  const u32 mode = Read32(0x803475cc);
-  const bool map99 = Read32(0x80311ac4) == 99;
+  const u32 mode = Read32(Tuning().mode);
+  const bool map99 = Read32(Tuning().map) == 99;
   const bool field = map99 && mode == 6;
   // A native battle restore has no prior field observation. Re-enter only the
   // existing allowlisted return phase on the first confirmed map transition.
@@ -197,15 +197,15 @@ void ObserveBattle()
         next == BattleDrive::Battle ? "battle" : next == BattleDrive::Returning ? "return" : "normal");
 }
 
-// Experimental US battle entry. Reject other assets and layouts, even on the same map.
+// The first boss's battle. Reject other assets and layouts, even on the same map.
 bool AntonioEntryRead(u64 offset, u32 length)
 {
   static const bool enabled = [] {
     const char* value = std::getenv("SKIES_ANTONIO_ENTRY");
     return value && std::string_view(value) == "1";
   }();
-  if (!enabled || std::string_view(ModuleGameId()) != "GEAE8P" || Read32(0x80311ac4) != 101 ||
-      Read32(0x803475cc) != 7)
+  if (!enabled || !FindTuningDisc(ModuleGameId()) || Read32(Tuning().map) != 101 ||
+      Read32(Tuning().mode) != 7)
     return false;
 
   // By name and place in the file: where a file is on the disc differs between the disc's own table and the one in
@@ -216,7 +216,7 @@ bool AntonioEntryRead(u64 offset, u32 length)
   if (file == "epevent.evp")
     return header_or(0x50e0);
   if (file == "stsicon.mld")
-    return header_or(0x1880);
+    return header_or(Tuning().icons);
   if (file == "s003.sml")
     return (at == 0 && length == 0x20) ||
            (at >= 0x10 && at < 0x120010 && (at - 0x10) % 0x20000 == 0 && length == 0x20000) ||
@@ -249,7 +249,7 @@ bool BattleRead(u64 offset)
   return std::find(std::begin(assets), std::end(assets), name) != std::end(assets);
 }
 
-// SKIES_ENTRY_INFO=1 (USA; the Steam Deck tuning): just before a battle's transition the game stands still for the
+// SKIES_ENTRY_INFO=1 (the Steam Deck tuning): just before a battle's transition the game stands still for the
 // descriptions of the battle music (m0458 to m0465) and the voices (stv##), 20 to 37 KB each, about 0.1 s
 // apiece for the drive's jump back to them. It does nothing else meanwhile, so nothing can overtake them. Without the seek.
 bool EntryInfoRead(u64 offset, u32 length)
@@ -258,7 +258,7 @@ bool EntryInfoRead(u64 offset, u32 length)
     const char* value = std::getenv("SKIES_ENTRY_INFO");
     return value && std::string_view(value) == "1";
   }();
-  if (!enabled || length > 0x20000 || Read32(0x803475cc) != 6)
+  if (!enabled || length > 0x20000 || Read32(Tuning().mode) != 6)
     return false;
   const std::string name = DiscPathAt(offset);
   const auto digit = [&name](size_t at) { return name[at] >= '0' && name[at] <= '9'; };
@@ -266,7 +266,7 @@ bool EntryInfoRead(u64 offset, u32 length)
          ((name.starts_with("stv") && digit(3) && digit(4)) || (name >= "m0458.info" && name <= "m0465.info"));
 }
 
-// SKIES_BATTLE_FILES=1 (USA): in a battle on any map, what the game stops drawing for while an attack starts is read
+// SKIES_BATTLE_FILES=1: in a battle on any map, what the game stops drawing for while an attack starts is read
 // without the drive's seeks: spell and attack effects (f0500080.mlk, pcp00.mlk), voices (stv01.samp, .info) and the
 // 96-byte headers of the streamed effects. World map battles read everything like that already. Scripts, models
 // and the rest keep the drive's timing: the USA intro's script stalls when its files come too soon.
@@ -276,7 +276,7 @@ bool BattleEffectRead(u64 offset, u32 length)
     const char* value = std::getenv("SKIES_BATTLE_FILES");
     return value && std::string_view(value) == "1";
   }();
-  if (!enabled || Read32(0x803475cc) != 7)
+  if (!enabled || Read32(Tuning().mode) != 7)
     return false;
   const std::string name = DiscPathAt(offset);
   const auto matches = [&name](std::string_view pattern) {  // # = a digit
@@ -545,17 +545,17 @@ void Execute()
     return option && std::string_view(option) == "1";
   }();
   if (entry_wait && !error && command == 0xa8 && (s_cmd[0] & 255) != 0x40 &&
-      s_battle_enabled && std::string_view(ModuleGameId()) == "GEAE8P" && !musicwait::deadline)
+      s_battle_enabled && !musicwait::deadline)
   {
     const u32 length = std::min(s_dilength, s_cmd[2]);
     // The alternate voice bank uses the same SDK status query. Only arm
-    // this experiment for the exact pending US transfer. The existing PC,
+    // this experiment for the exact pending transfer. The existing PC,
     // command state, interrupt and next-event checks in musicwait still apply.
     static const bool voice_wait = [] {
       const char* option = std::getenv("SKIES_VOICE_WAIT");
       return option && std::string_view(option) == "1";
     }();
-    if (voice_wait && file_at == 0 && length == 0x53e0 && file == "stv00.info")
+    if (voice_wait && file_at == 0 && length == Tuning().voice_info && file == "stv00.info")
     {
       musicwait::voice = true;
       musicwait::deadline = Now() + latency;
@@ -563,10 +563,10 @@ void Execute()
     }
 
     struct EntryRead { u64 at; u32 bytes; const char* name; };
-    static constexpr EntryRead reads[] = {
+    static const EntryRead reads[] = {
         {0, 0x80000, "m0459.samp"}, {0x80000, 0x16a0, "m0459.samp"}, {0, 0x79a0, "m0459.info"},
         {0, 0x80000, "m0460.samp"}, {0x80000, 0x1f240, "m0460.samp"}, {0, 0x168c0, "m0460.info"},
-        {0, 0x40140, "stv01.samp"}, {0, 0x53e0, "stv01.info"}};
+        {0, Tuning().voice_samples, "stv01.samp"}, {0, Tuning().voice_info, "stv01.info"}};
     for (const auto& read : reads)
     {
       if (read.at == file_at && read.bytes == length && file == read.name)
@@ -615,8 +615,8 @@ void DiInit()
   s_drive_ready = false;
   const char* option = std::getenv("SKIES_DI_BATTLE");
   s_battle_enabled = option && std::string_view(option) == "1" && !Fast() &&
-                     std::string_view(ModuleGameId()) == "GEAE8P" &&
-                     std::string_view(reinterpret_cast<const char*>(DiscHeader()), 6) == "GEAE8P" &&
+                     FindTuningDisc(ModuleGameId()) &&
+                     std::string_view(reinterpret_cast<const char*>(DiscHeader()), 6) == ModuleGameId() &&
                      DiscHeader()[6] == 0 && DiscHeader()[7] == 0;
   if (option && std::getenv("SKIES_DI_TRACE"))
     Log("[battle-di] enabled=%d\n", static_cast<int>(s_battle_enabled));
@@ -643,7 +643,7 @@ void DiDoState(StateIO& p)
     ResetDriveTiming();
     mapdecode::reset();
     // Native DoAll has already restored RAM. Never reuse a pre-load deadline.
-    s_music_restored_battle = s_battle_enabled && Read32(0x80311ac4) == 99 && Read32(0x803475cc) == 7;
+    s_music_restored_battle = s_battle_enabled && Read32(Tuning().map) == 99 && Read32(Tuning().mode) == 7;
   }
 }
 

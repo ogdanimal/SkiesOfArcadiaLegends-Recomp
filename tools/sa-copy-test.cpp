@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The USA module's faster memcpy (standalone/module/copy-us.cpp) against the recompiled routine: random copies (up, down,
+// The module's faster memcpy (standalone/module/copy.cpp) against the recompiled routine: random copies (up, down,
 // overlapping, across the end of memory, through the uncached mirror), entered at the start or mid-copy, slice by slice;
 // the whole CPU state, the call chain and all the memory around compared after each. Part of tools/sa-affine-test.sh.
 #undef NDEBUG
-#include "../standalone/module/copy-us.cpp"
+#include "../standalone/module/copy.cpp"
 #include <cassert>
 #include <cstdio>
 #include <random>

@@ -89,10 +89,8 @@ jobs:
     strategy:
       fail-fast: false  # the others still finish and are cached for the rerun
       matrix:
-        target: [windows, linux, android, macos]  # tools/codegen-targets.txt
+        target: [windows, linux, linux-v3, android, macos]  # tools/codegen-targets.txt
         region: [us, eu, jp]                      # env.REGIONS
-        include:
-          - {target: linux-v3, region: us}
     env:
       # The output's name (codegen/NAME/generated) and the region's DOL patch
       NAME: ${{ matrix.target }}${{ matrix.region != 'us' && format('-{0}', matrix.region) || '' }}
@@ -495,9 +493,13 @@ jobs:
           MODULE_TABLES_INC=codegen/linux/generated/module_tables.inc \
             tools/module-linux.sh codegen/linux/generated build/module-linux
           # The same for x86-64-v3 (no contraction: the results must stay the same)
-          CFLAGS="-march=x86-64-v3 -ffp-contract=off" CXXFLAGS="-march=x86-64-v3 -ffp-contract=off" \
-            MODULE_TABLES_INC=codegen/linux-v3/generated/module_tables.inc \
+          V3="-march=x86-64-v3 -ffp-contract=off"
+          CFLAGS=$V3 CXXFLAGS=$V3 MODULE_TABLES_INC=codegen/linux-v3/generated/module_tables.inc \
             tools/module-linux.sh codegen/linux-v3/generated build/module-linux-v3
+          CFLAGS=$V3 CXXFLAGS=$V3 GAME_ID=GEAP8P MODULE_TABLES_INC=codegen/linux-v3-eu/generated/module_tables.inc \
+            tools/module-linux.sh codegen/linux-v3-eu/generated build/module-linux-v3-eu
+          CFLAGS=$V3 CXXFLAGS=$V3 GAME_ID=GEAJ8P MODULE_TABLES_INC=codegen/linux-v3-jp/generated/module_tables.inc \
+            tools/module-linux.sh codegen/linux-v3-jp/generated build/module-linux-v3-jp
           GAME_ID=GEAP8P MODULE_TABLES_INC=codegen/linux-eu/generated/module_tables.inc \
             tools/module-linux.sh codegen/linux-eu/generated build/module-linux-eu
           GAME_ID=GEAJ8P MODULE_TABLES_INC=codegen/linux-jp/generated/module_tables.inc \
@@ -507,7 +509,10 @@ jobs:
         env:
           VNAME: ${{ inputs.vname }}
           STANDALONE: build/standalone-release
-          MODULE_V3: build/module-linux-v3/gGEAE8P_recomp.so
+          MODULES_V3: >-
+            build/module-linux-v3/gGEAE8P_recomp.so
+            build/module-linux-v3-eu/gGEAP8P_recomp.so
+            build/module-linux-v3-jp/gGEAJ8P_recomp.so
         run: |
           if [ -z "$VNAME" ]; then VERSION=dev-${GITHUB_SHA::7}; else VERSION=v$VNAME; fi
           tools/build-release-linux.sh configure
