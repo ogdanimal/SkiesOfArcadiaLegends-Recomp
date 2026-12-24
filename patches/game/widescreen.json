@@ -12,7 +12,8 @@
     "cutscene.S",
     "pal60.c",
     "area.c",
-    "shatter.c"
+    "shatter.c",
+    "texture_list.S"
   ],
   "symbols": {
     "FontIsReady": "0x801E34AC",
@@ -50,6 +51,12 @@
       "target": "fn_80048B08",
       "to": "model_vertex",
       "why": "fn_80048654 (a battle effect shatters a model): a corner's position straight from the vertex list instead of a walk from its start for each corner (shatter.c, Pirates' Wrath)"
+    },
+    {
+      "site": "0x80227874",
+      "target": "fn_801E1098",
+      "to": "texture_named",
+      "why": "fn_80227810 (a model's textures): finds a loaded texture by its name four letters at a time instead of a call for each texture in the list, letter by letter (texture_list.S, the start of a ship battle)"
     },
     {
       "site": "0x800D2E0C",

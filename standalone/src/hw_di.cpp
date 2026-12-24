@@ -135,6 +135,7 @@ bool s_on_world_map = false;
 bool s_prefetch_pending = false;
 bool s_map_return = false;  // a fight on the world map was seen, and its return isn't over
 u64 s_map_return_end = 0;   // once a bank has been read: when it is over
+u64 s_ship_entry_end = 0;   // a ship battle's entry: over a second after its last read
 u64 s_return_start = 0;
 // Native state recovery is music-only. Do not alter drive speed, serialized state,
 // pending DI completion or the live battle/return state machine.
@@ -149,6 +150,7 @@ void ResetDriveTiming()
   s_phase = BattleDrive::Normal;
   s_map_return = false;
   s_map_return_end = 0;
+  s_ship_entry_end = 0;
   s_on_world_map = false;
   s_prefetch_pending = false;
   musicwait::reset();
@@ -301,6 +303,14 @@ bool BattleEffectRead(u64 offset, u32 length)
          (length == 0x60 && name.ends_with(".dsp"));
 }
 
+// A file name against a pattern: # = a digit, ? = a letter
+bool NameMatches(std::string_view name, std::string_view pattern)
+{
+  return name.size() == pattern.size() && std::equal(name.begin(), name.end(), pattern.begin(), [](char c, char p) {
+    return p == '#' ? c >= '0' && c <= '9' : p == '?' ? c >= 'a' && c <= 'z' : c == p;
+  });
+}
+
 // On every platform (SKIES_MAP_RETURN=0: the drive's own timing): from a fight or a ship battle back to the world map the picture is
 // black while the game waits for the drive, up to 1 s before the EXP screen (its paper, then the map's script, camera, entry and sky
 // files) and 0.5 s after it (the sound banks the script asks for); 2.4 s more after a ship battle (the map's pieces). It does nothing
@@ -326,12 +336,7 @@ bool MapReturnRead(u64 offset)
     return false;
   }
   const std::string name = DiscPathAt(offset);
-  const auto matches = [&name](std::string_view pattern) {  // # = a digit, ? = a letter
-    return name.size() == pattern.size() &&
-           std::equal(name.begin(), name.end(), pattern.begin(), [](char c, char p) {
-             return p == '#' ? c >= '0' && c <= '9' : p == '?' ? c >= 'a' && c <= 'z' : c == p;
-           });
-  };
+  const auto matches = [&name](std::string_view pattern) { return NameMatches(name, pattern); };
   // The script's sound banks: the stage's music (m5980000), a story tune (m0232), the map's sounds (k8000002), in an order that differs
   // by stage. It is over a second after the last of them
   const bool bank = (name[0] == 'm' || name[0] == 'k') && (name.ends_with(".info") || name.ends_with(".samp"));
@@ -344,18 +349,56 @@ bool MapReturnRead(u64 offset)
          matches("a099a_##ep.enp") || matches("sora##.mld") || matches("hrs_bend.bin");
 }
 
+// The start of an ordinary battle: while the picture is black the drive jumps to the icons and to the arena, 0.4 s. Without the
+// jumps. The fighters' own files load behind the camera's opening move and keep the drive's time.
+bool BattleEntryRead(u64 offset)
+{
+  static const bool enabled = [] {
+    const char* value = std::getenv("SKIES_BATTLE_ENTRY");
+    return !value || std::string_view(value) != "0";
+  }();
+  if (!enabled || Read32(Tuning().mode) != 7)
+    return false;
+  const std::string name = DiscPathAt(offset);
+  return name == "stsicon.mld" || NameMatches(name, "s###.sml") || NameMatches(name, "s###.sst");
+}
+
+// The start of a ship battle (maps 500-599): from the read of its script until the last file of the entry, the picture is black
+// and the drive jumps between eight places for about 0.8 s. Without the jumps. The entry's own files only.
+bool ShipEntryRead(u64 offset)
+{
+  static const bool enabled = [] {
+    const char* value = std::getenv("SKIES_SHIP_ENTRY");
+    return !value || std::string_view(value) != "0";
+  }();
+  if (!enabled || Read32(Tuning().mode) != 6)
+    return false;
+  const std::string name = DiscPathAt(offset);
+  const auto matches = [&name](std::string_view pattern) { return NameMatches(name, pattern); };
+  const bool entry = Now() < s_ship_entry_end &&
+                     (matches("r5##?.tec") || matches("a5##?.mld") || matches("sbek####.mld") || matches("stsicon.mld") ||
+                      matches("HrsBin_sbp.mll") || matches("m####.info") || matches("m####.samp"));
+  if (!entry && !matches("me5##?.sct"))
+    return false;
+  s_ship_entry_end = Now() + CPU_HZ;
+  return true;
+}
+
 // How many reads each of these made faster: a test that starts from a state with another file table, or anywhere a
 // player doesn't, can pass with a switch that never acts (DiTuningReport)
-u64 s_battle_reads = 0, s_boss_reads = 0, s_info_reads = 0, s_effect_reads = 0, s_return_reads = 0;
+u64 s_battle_reads = 0, s_boss_reads = 0, s_info_reads = 0, s_effect_reads = 0, s_return_reads = 0, s_ship_reads = 0, s_entry_reads = 0;
 
 bool WithoutSeek(u64 offset, u32 length)
 {
   const bool map_return = s_fight_files && MapReturnRead(offset);  // sees every read
+  const bool ship_entry = s_fight_files && ShipEntryRead(offset);
   u64* const count = s_battle_enabled && BattleRead(offset)               ? &s_battle_reads :
                      s_battle_enabled && AntonioEntryRead(offset, length) ? &s_boss_reads :
                      s_fight_files && EntryInfoRead(offset, length)       ? &s_info_reads :
                      s_fight_files && BattleEffectRead(offset, length)    ? &s_effect_reads :
                      map_return                                           ? &s_return_reads :
+                     ship_entry                                           ? &s_ship_reads :
+                     s_fight_files && BattleEntryRead(offset)             ? &s_entry_reads :
                                                                             nullptr;
   if (count)
     ++*count;
@@ -649,7 +692,8 @@ std::string DiTuningReport()
 {
   std::string text = "reads: battle " + std::to_string(s_battle_reads) + ", first boss " + std::to_string(s_boss_reads) +
                      ", entry info " + std::to_string(s_info_reads) + ", attacks " + std::to_string(s_effect_reads) +
-                     ", map return " + std::to_string(s_return_reads) + ", unpacked:";
+                     ", map return " + std::to_string(s_return_reads) + ", ship entry " + std::to_string(s_ship_reads) +
+                     ", battle entry " + std::to_string(s_entry_reads) + ", unpacked:";
   for (const mapdecode::Asset& a : mapdecode::assets)
     text += std::string(" ") + a.name + " " + std::to_string(a.accepted);
   return text;

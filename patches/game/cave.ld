@@ -76,6 +76,8 @@ SECTIONS
     *(.trkcave_ws44)
     /* ws45's (shatter.c). */
     *(.trkcave_ws45)
+    /* ws46's (texture_list.S). */
+    *(.trkcave_ws46)
   }
   ASSERT(. <= 0x802548E8, "ws41 code doesn't fit in the third area (0x80254228-0x802548E8)")
   .trkcave 0x802548E8 : {

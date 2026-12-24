@@ -4615,6 +4615,22 @@ file, so for every story stage. `SKIES_MAP_RETURN=0` gives the drive's own timin
   The victory music's stream there now starts without the drive's jump too, as after other fights.
 - The map's first pictures are the same with the rule and without.
 
+## The start of a battle: black while the drive jumps (2026-12-24, ws46)
+
+The picture is black while the game loads a battle. On every platform two rules in `hw_di.cpp` now load the entry's own
+files without the drive's jumps, by kind of file. The log's `[tuning] acted` line counts both.
+
+- **Ship battles** (`ShipEntryRead`, `ship entry N`, `SKIES_SHIP_ENTRY=0` off): maps 500 to 599, from the read of the map's script
+  to the last file of the entry. Part of the wait was the game's own work, a slow search for textures by name: game patch ws46
+  (`patches/game/texture_list.S`, the ws46 row of `patches/game/README.md`).
+- **Ordinary battles** (`BattleEntryRead`, `battle entry N`, `SKIES_BATTLE_ENTRY=0` off): only the icons (`stsicon.mld`) and the arena
+  (`s###.sml`, `s###.sst`). The fighters load behind the camera's opening move and keep the drive's time. The Deck tuning did
+  this already.
+- **Stops, Deck tuning off** (USA / EU / JP): ship battle `me550a` 1,514 / 1,558 / 1,511 ms before, 1,095 / 1,090 / 1,082 with the game patch,
+  366 / 367 / 365 with the rule too. Ordinary battle 553 / 535 / 556 ms before, 178 / 177 / 177 with it.
+- **Checked:** all module chunks match on the three discs, and a new game (260 s) goes through the first battle and on. All other
+  stops stay the same to the millisecond. In 75 s of play with a fight the entry rule touched 9 of 228 reads.
+
 ## 60 fps: pieces of the map torn apart in fast camera moves (issue #24, 2026-12-24)
 
 Reported as jumping railings on Tenkou Island. When the camera swings fast (into first person, a quick turn) new pieces of
