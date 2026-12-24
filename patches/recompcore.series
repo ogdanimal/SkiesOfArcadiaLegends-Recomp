@@ -87,3 +87,4 @@ gxruntime-apple-render-qos
 gxruntime-unseen-frames
 android-match-window
 aurora-efb-passes
+aurora-held-present

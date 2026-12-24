@@ -66,6 +66,7 @@ void aurora_backend_set_guest_address_resolver(DolPlatformGuestAddressResolverFn
 int aurora_backend_surface_size(unsigned* width, unsigned* height);
 void aurora_backend_set_present_rect(int left, int top, int width, int height);
 void aurora_backend_set_present_time(long long steady_ns);
+void aurora_backend_set_present_may_wait(int may_wait);
 void aurora_backend_set_present_callback(void (*callback)(void));
 void aurora_backend_set_frame_buffer_aspect_fit(int fit);
 void aurora_backend_set_frame_buffer_cover_auto(int cover);
@@ -2350,7 +2351,10 @@ void RetraceVideo(std::chrono::steady_clock::time_point wall)
   }
 #endif
   current->delay = SchedulePresent(wall);
+  // The real picture after its in-between: nothing else of this frame comes, so a late one needn't hold up the next
+  aurora_backend_set_present_may_wait(!interp && current->interp && !dump);
   Present(RealSlot(current->frame) + (interp ? 1 : 0));
+  aurora_backend_set_present_may_wait(0);  // when that present didn't happen
   CountPicture();
   if (dump)
     DumpFrame(current->frame, interp ? "-interp" : "");

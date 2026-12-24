@@ -1,0 +1,733 @@
+diff --git a/GXRuntime/backends/aurora/aurora_graphics.cpp b/GXRuntime/backends/aurora/aurora_graphics.cpp
+--- a/GXRuntime/backends/aurora/aurora_graphics.cpp
++++ b/GXRuntime/backends/aurora/aurora_graphics.cpp
+@@ -1013,6 +1013,12 @@
+         aurora::gfx::set_present_time(steady_ns);
+ }
+ 
++// The next present is the last of a game frame's pictures: a late one may go out after the next frame's passes.
++void aurora_backend_set_present_may_wait(int may_wait) {
++    if (gx_aurora::g_initialized)
++        aurora::gfx::set_present_may_wait(may_wait != 0);
++}
++
+ void aurora_backend_set_present_callback(void (*callback)(void)) {
+     aurora::gfx::set_present_callback(callback);
+ }
+diff --git a/GXRuntime/graphics/aurora/lib/aurora.cpp b/GXRuntime/graphics/aurora/lib/aurora.cpp
+--- a/GXRuntime/graphics/aurora/lib/aurora.cpp
++++ b/GXRuntime/graphics/aurora/lib/aurora.cpp
+@@ -7,6 +7,7 @@
+ #ifdef AURORA_ENABLE_GX
+ #include "gfx/common.hpp"
+ #include "gfx/wait_stats.hpp"
++#include "webgpu/present_hold.hpp"
+ #include "gfx/overlay.hpp"
+ #include "gfx/efb_readback.hpp"
+ #include "gfx/render_worker.hpp"
+@@ -289,6 +290,49 @@
+   return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+ }
+ 
++#ifdef AURORA_ENABLE_GX
++// The render worker's present of the acquired surface texture
++static void present_surface() {
++  ZoneScopedN("Present");
++  wgpu::ConvertibleStatus status = wgpu::Status::Error;
++  {
++    window::SurfaceLock surfaceLock;
++    if (g_surface && window::is_presentable()) {
++      const gfx::wait_stats::Timer timer{gfx::wait_stats::Present};
++      webgpu::gpu_prof::mark(webgpu::gpu_prof::Mark::PresentBegin);
++      status = g_surface.Present();
++      webgpu::gpu_prof::mark(webgpu::gpu_prof::Mark::PresentEnd);
++    }
++  }
++  if (status) {
++    if (const auto callback = gfx::present_callback()) {
++      callback();
++    }
++    gfx::after_present();
++  } else {
++    Log.warn("Surface present failed");
++    webgpu::release_surface();
++  }
++}
++
++// Local (fork), Android: a late picture that may wait (set_present_may_wait) goes to the driver once the next frame's
++// passes are submitted, or after AURORA_LATE_PRESENT_MS (25; 0: at once) without one. Its present waits until the GPU is
++// done with the scenes before it; the worker then encoded the next frame while the GPU stood idle (5-6 ms a pair of
++// pictures, Pocket 5), and the GPU's clock stayed low.
++static bool holds_late_presents() {
++  return webgpu::present_hold::available() && webgpu::present_hold::limit_ms() > 0;
++}
++static std::chrono::steady_clock::time_point s_presentDeadline;  // render worker only
++static void present_pending(gfx::wait_stats::Late how) {
++  if (webgpu::present_hold::held()) {
++    gfx::wait_stats::count_late(how);
++    window::SurfaceLock surfaceLock;  // as every present
++    const gfx::wait_stats::Timer timer{gfx::wait_stats::Present};
++    webgpu::present_hold::flush();
++  }
++}
++#endif
++
+ void end_frame() noexcept {
+   ZoneScoped;
+ #ifdef AURORA_ENABLE_GX
+@@ -341,7 +385,8 @@
+ #endif
+ 
+   const int64_t presentAt = gfx::take_present_time();
+-  gfx::end_frame([rmlBindGroup = std::move(rmlBindGroup), rmlOverlay, viewport, presentSource, presentAt,
++  const bool mayWait = gfx::take_present_may_wait();
++  gfx::end_frame([rmlBindGroup = std::move(rmlBindGroup), rmlOverlay, viewport, presentSource, presentAt, mayWait,
+                   hostOverlay = std::move(hostOverlay),
+                   imguiDrawData = std::move(imguiDrawData)](wgpu::CommandEncoder& encoder) {
+     // A scheduled present: the frame's passes go to the GPU now, the present blit and the present itself at
+@@ -354,15 +399,18 @@
+     }();
+     const auto at = std::chrono::steady_clock::time_point{std::chrono::nanoseconds{presentAt}};
+     const bool scheduled = presentAt > 0 && at > std::chrono::steady_clock::now();
+-    if (scheduled || (submitFirst && presentAt >= 0)) {
++    gfx::wait_stats::count_may_wait(mayWait, !scheduled);
++    if (scheduled || ((submitFirst || holds_late_presents()) && presentAt >= 0)) {
+       const wgpu::CommandBufferDescriptor framePassesDescriptor{.label = "Frame passes command buffer"};
+       const auto framePasses = encoder.Finish(&framePassesDescriptor);
+       {
+         const gfx::wait_stats::Timer timer{gfx::wait_stats::Submit};
+         g_queue.Submit(1, &framePasses);
+       }
++      webgpu::gpu_prof::mark(webgpu::gpu_prof::Mark::PassesSubmitted);
+       static constexpr wgpu::CommandEncoderDescriptor PresentEncoderDescriptor{.label = "Present encoder"};
+       encoder = webgpu::g_device.CreateCommandEncoder(&PresentEncoderDescriptor);
++      present_pending(gfx::wait_stats::AfterSubmit);
+       if (scheduled) {
+         const gfx::wait_stats::Timer timer{gfx::wait_stats::PresentTime};
+         gfx::restore_pacing::wait_until(at);
+@@ -384,6 +432,7 @@
+           const gfx::wait_stats::Timer timer{gfx::wait_stats::Acquire};
+           g_surface.GetCurrentTexture(&surfaceTexture);
+         }
++        webgpu::gpu_prof::mark(webgpu::gpu_prof::Mark::Acquired);
+         surfaceStatus = surfaceTexture.status;
+         if (surfaceStatus == wgpu::SurfaceGetCurrentTextureStatus::SuccessOptimal) {
+           currentTexture = std::move(surfaceTexture.texture);
+@@ -473,25 +522,28 @@
+       const gfx::wait_stats::Timer timer{gfx::wait_stats::Submit};
+       g_queue.Submit(1, &buffer);
+     }
++    webgpu::gpu_prof::mark(webgpu::gpu_prof::Mark::Submitted);
+     webgpu::gpu_prof::after_submit();
++    if (unseen) {
++      present_pending(gfx::wait_stats::AfterSubmit);
++    }
+     if (canPresent && g_surface) {
+-      ZoneScopedN("Present");
+-      wgpu::ConvertibleStatus status = wgpu::Status::Error;
+-      {
+-        window::SurfaceLock surfaceLock;
+-        if (window::is_presentable()) {
+-          const gfx::wait_stats::Timer timer{gfx::wait_stats::Present};
+-          status = g_surface.Present();
+-        }
+-      }
+-      if (status) {
+-        if (const auto callback = gfx::present_callback()) {
+-          callback();
+-        }
+-        gfx::after_present();
++      // Only one the host marked (60 fps: the pair's second picture, drawn with the first). A present is taken at once
++      // when what came before the previous one is done: the first's is, the second's waits for the pair's scenes.
++      if (holds_late_presents() && !scheduled && mayWait) {
++#if defined(__ANDROID__)
++        s_presentDeadline = std::chrono::steady_clock::now() + std::chrono::milliseconds{webgpu::present_hold::limit_ms()};
++        gfx::render_worker::set_idle_hook([](bool flush) {
++          if (flush || std::chrono::steady_clock::now() >= s_presentDeadline) {
++            present_pending(flush ? gfx::wait_stats::Flushed : gfx::wait_stats::TimedOut);
++          }
++        });
++        webgpu::present_hold::g_holdNext = true;
++        present_surface();
++        webgpu::present_hold::g_holdNext = false;
++#endif
+       } else {
+-        Log.warn("Surface present failed");
+-        webgpu::release_surface();
++        present_surface();
+       }
+     } else if (g_surface && !unseen) {
+       switch (surfaceStatus) {
+diff --git a/GXRuntime/graphics/aurora/lib/gfx/common.cpp b/GXRuntime/graphics/aurora/lib/gfx/common.cpp
+--- a/GXRuntime/graphics/aurora/lib/gfx/common.cpp
++++ b/GXRuntime/graphics/aurora/lib/gfx/common.cpp
+@@ -598,6 +598,9 @@
+ static int64_t g_presentTimeNs = 0;
+ void set_present_time(int64_t steadyNs) noexcept { g_presentTimeNs = steadyNs; }
+ int64_t take_present_time() noexcept { return std::exchange(g_presentTimeNs, 0); }
++static bool g_presentMayWait = false;
++void set_present_may_wait(bool mayWait) noexcept { g_presentMayWait = mayWait; }
++bool take_present_may_wait() noexcept { return std::exchange(g_presentMayWait, false); }
+ static void (*g_presentCallback)() = nullptr;
+ void set_present_callback(void (*callback)()) noexcept { g_presentCallback = callback; }
+ void (*present_callback() noexcept)() { return g_presentCallback; }
+@@ -1835,6 +1838,7 @@
+         .timestampWrites = webgpu::gpu_prof::pass_writes(profName.empty() ? std::string_view{label} : profName),
+     };
+ 
++    const wait_stats::Timer timer{wait_stats::Encode};
+     auto pass = cmd.BeginRenderPass(&renderPassDescriptor);
+     render_pass(pass, frame, passInfo);
+     pass.End();
+@@ -1938,6 +1942,7 @@
+ static void render_pass(const wgpu::RenderPassEncoder& pass, FramePacket& frame, const RenderPass& passInfo) {
+   ZoneScoped;
+   g_currentPipeline = UINTPTR_MAX;
++  gx::forget_bindings();
+ #ifdef AURORA_GFX_DEBUG_GROUPS
+   std::vector<std::string> lastDebugGroupStack;
+ #endif
+@@ -1983,6 +1988,9 @@
+     } break;
+     case CommandType::Draw: {
+       const auto& draw = cmd.data.draw;
++      if (draw.type != ShaderType::GX) {
++        gx::forget_bindings();
++      }
+       switch (draw.type) {
+       case ShaderType::Clear:
+         clear::render(draw.clear, pass, passInfo.targetSize);
+diff --git a/GXRuntime/graphics/aurora/lib/gfx/common.hpp b/GXRuntime/graphics/aurora/lib/gfx/common.hpp
+--- a/GXRuntime/graphics/aurora/lib/gfx/common.hpp
++++ b/GXRuntime/graphics/aurora/lib/gfx/common.hpp
+@@ -299,6 +299,10 @@
+ // before presenting, so presents follow the host's clock instead of when the frame's commands ended.
+ void set_present_time(int64_t steadyNs) noexcept;
+ int64_t take_present_time() noexcept;
++// Local (fork): the next present is the last of a game frame's pictures (60 fps: the real one after its in-between), so
++// when it is late it may go out after the next frame's passes. One present only.
++void set_present_may_wait(bool mayWait) noexcept;
++bool take_present_may_wait() noexcept;
+ // Called on the render worker right after each successful present (a host's frame-pacing log)
+ void set_present_callback(void (*callback)()) noexcept;
+ void (*present_callback() noexcept)();
+diff --git a/GXRuntime/graphics/aurora/lib/gfx/render_worker.cpp b/GXRuntime/graphics/aurora/lib/gfx/render_worker.cpp
+--- a/GXRuntime/graphics/aurora/lib/gfx/render_worker.cpp
++++ b/GXRuntime/graphics/aurora/lib/gfx/render_worker.cpp
+@@ -20,6 +20,7 @@
+ std::thread g_thread;
+ std::atomic_bool g_running = false;
+ std::atomic_size_t g_pendingItems = 0;
++std::atomic<void (*)(bool)> g_idleHook = nullptr;
+ std::thread::id g_workerThreadId;
+ 
+ void complete_sync(const std::shared_ptr<SyncState>& sync) {
+@@ -54,6 +55,9 @@
+       if (closed) {
+         break;
+       }
++      if (const auto hook = g_idleHook.load(std::memory_order_acquire)) {
++        hook(false);
++      }
+       continue;
+     }
+ 
+@@ -61,6 +65,9 @@
+       ZoneScopedN("QueueItem work");
+       item->work();
+     }
++    if (const auto hook = g_idleHook.load(std::memory_order_acquire)) {
++      hook(item->sync != nullptr || item->type == ItemType::Shutdown);
++    }
+     complete_sync(item->sync);
+     g_pendingItems.fetch_sub(1, std::memory_order_acq_rel);
+     if (item->type == ItemType::Shutdown) {
+@@ -277,6 +284,8 @@
+ 
+ bool is_worker_thread() noexcept { return g_workerThreadId == std::this_thread::get_id(); }
+ 
++void set_idle_hook(void (*hook)(bool flush)) noexcept { g_idleHook.store(hook, std::memory_order_release); }
++
+ bool is_idle() noexcept { return g_pendingItems.load(std::memory_order_acquire) == 0; }
+ 
+ } // namespace aurora::gfx::render_worker
+diff --git a/GXRuntime/graphics/aurora/lib/gfx/render_worker.hpp b/GXRuntime/graphics/aurora/lib/gfx/render_worker.hpp
+--- a/GXRuntime/graphics/aurora/lib/gfx/render_worker.hpp
++++ b/GXRuntime/graphics/aurora/lib/gfx/render_worker.hpp
+@@ -84,5 +84,8 @@
+ 
+ bool is_worker_thread() noexcept;
+ bool is_idle() noexcept;
++// Local (fork): called on the worker after each item and when its queue stays empty (false), and before it answers a
++// synchronize() or shuts down (true)
++void set_idle_hook(void (*hook)(bool flush)) noexcept;
+ 
+ } // namespace aurora::gfx::render_worker
+diff --git a/GXRuntime/graphics/aurora/lib/gfx/wait_stats.hpp b/GXRuntime/graphics/aurora/lib/gfx/wait_stats.hpp
+--- a/GXRuntime/graphics/aurora/lib/gfx/wait_stats.hpp
++++ b/GXRuntime/graphics/aurora/lib/gfx/wait_stats.hpp
+@@ -8,9 +8,9 @@
+ #include <cstdlib>
+ 
+ namespace aurora::gfx::wait_stats {
+-enum Kind : uint32_t { FrameSlot, StagingMap, WorkerIdle, PresentTime, Acquire, Submit, Present, KindCount };
++enum Kind : uint32_t { FrameSlot, StagingMap, WorkerIdle, PresentTime, Acquire, Submit, Present, Encode, KindCount };
+ inline constexpr std::array<const char*, KindCount> Names{
+-    "frame slot", "staging map", "worker idle", "present time", "acquire", "submit", "present"};
++    "frame slot", "staging map", "worker idle", "present time", "acquire", "submit", "present", "encode passes"};
+ inline std::array<std::atomic<uint64_t>, KindCount> g_sum{};
+ inline std::array<std::atomic<uint64_t>, KindCount> g_max{};
+ 
+@@ -50,6 +50,25 @@
+   std::chrono::steady_clock::time_point m_start;
+ };
+ 
++// How a late present that was held back went out: after the next submit, by its time, by a synchronize()
++enum Late : uint32_t { AfterSubmit, TimedOut, Flushed, LateCount };
++inline std::array<std::atomic<uint32_t>, LateCount> g_late{};
++inline void count_late(Late how) {
++  if (every() != 0) {
++    g_late[how].fetch_add(1, std::memory_order_relaxed);
++  }
++}
++
++// The presents a host marked (set_present_may_wait), and those of them that came late
++inline std::atomic<uint32_t> g_mayWait{0};
++inline std::atomic<uint32_t> g_mayWaitLate{0};
++inline void count_may_wait(bool mayWait, bool late) {
++  if (every() != 0 && mayWait) {
++    g_mayWait.fetch_add(1, std::memory_order_relaxed);
++    g_mayWaitLate.fetch_add(late ? 1 : 0, std::memory_order_relaxed);
++  }
++}
++
+ inline void count_early_submit() {
+   if (every() != 0) {
+     g_earlySubmits.fetch_add(1, std::memory_order_relaxed);
+@@ -69,7 +88,10 @@
+   for (uint32_t i = 0; i < KindCount; ++i) {
+     std::fprintf(stderr, ", %s %.2f (%.1f)", Names[i], g_sum[i].exchange(0) / 1e6 / frames, g_max[i].exchange(0) / 1e6);
+   }
+-  std::fprintf(stderr, ", early submits %u of %u\n", g_earlySubmits.exchange(0), frames);
++  std::fprintf(stderr,
++               ", early submits %u of %u, may wait %u (%u late), held presents %u after a submit %u timed out %u flushed\n",
++               g_earlySubmits.exchange(0), frames, g_mayWait.exchange(0), g_mayWaitLate.exchange(0),
++               g_late[AfterSubmit].exchange(0), g_late[TimedOut].exchange(0), g_late[Flushed].exchange(0));
+   frames = 0;
+   last = now;
+ }
+diff --git a/GXRuntime/graphics/aurora/lib/gx/pipeline.cpp b/GXRuntime/graphics/aurora/lib/gx/pipeline.cpp
+--- a/GXRuntime/graphics/aurora/lib/gx/pipeline.cpp
++++ b/GXRuntime/graphics/aurora/lib/gx/pipeline.cpp
+@@ -5,6 +5,8 @@
+ #include "shader_info.hpp"
+ #include "tracy/Tracy.hpp"
+ 
++#include <cstdlib>
++
+ namespace aurora::gx {
+ static Module Log("aurora::gx");
+ 
+@@ -17,6 +19,28 @@
+   return build_pipeline(config, {}, shader, label.c_str());
+ }
+ 
++namespace {
++// Local (fork): what the pass has bound (render worker only). A draw sets only what differs from the one before, and
++// its first index in the whole index buffer instead of binding its part of it. AURORA_REBIND_EVERY_DRAW=1: as before.
++struct Bound {
++  uint32_t uniformOffset = UINT32_MAX;
++  uint32_t dstAlpha = UINT32_MAX;
++  gfx::BindGroupRef textures = 0;
++  bool indexBuffer = false;
++};
++Bound g_bound;
++
++bool rebind_every_draw() {
++  static const bool on = [] {
++    const char* env = std::getenv("AURORA_REBIND_EVERY_DRAW");
++    return env != nullptr && env[0] != '0';
++  }();
++  return on;
++}
++} // namespace
++
++void forget_bindings() { g_bound = {}; }
++
+ void render(const DrawData& data, const wgpu::RenderPassEncoder& pass) {
+   if (data.cullMode == GX_CULL_ALL) {
+     return;
+@@ -25,20 +49,35 @@
+     return;
+   }
+ 
+-  const std::array offsets{data.uniformRange.offset};
+-  pass.SetBindGroup(1, gfx::g_uniformBindGroup, offsets.size(), offsets.data());
+-  if (data.bindGroups.textureBindGroup) {
++  if (rebind_every_draw()) {
++    forget_bindings();
++  }
++  if (g_bound.uniformOffset != data.uniformRange.offset) {
++    const std::array offsets{data.uniformRange.offset};
++    pass.SetBindGroup(1, gfx::g_uniformBindGroup, offsets.size(), offsets.data());
++    g_bound.uniformOffset = data.uniformRange.offset;
++  }
++  if (data.bindGroups.textureBindGroup && g_bound.textures != data.bindGroups.textureBindGroup) {
+     pass.SetBindGroup(2, gfx::find_bind_group(data.bindGroups.textureBindGroup));
++    g_bound.textures = data.bindGroups.textureBindGroup;
+   }
+-  pass.SetIndexBuffer(gfx::g_indexBuffer, wgpu::IndexFormat::Uint16, data.idxRange.offset, data.idxRange.size);
+-  if (data.dstAlpha != UINT32_MAX) {
++  if (data.dstAlpha != UINT32_MAX && g_bound.dstAlpha != data.dstAlpha) {
+     const wgpu::Color color{0.f, 0.f, 0.f, data.dstAlpha / 255.f};
+     pass.SetBlendConstant(&color);
++    g_bound.dstAlpha = data.dstAlpha;
+   }
+   if (data.indexCount == 0) {
+     pass.Draw(data.vtxCount, data.instanceCount);
+-  } else {
++  } else if (rebind_every_draw()) {
++    pass.SetIndexBuffer(gfx::g_indexBuffer, wgpu::IndexFormat::Uint16, data.idxRange.offset, data.idxRange.size);
+     pass.DrawIndexed(data.indexCount, data.instanceCount);
++  } else {
++    if (!g_bound.indexBuffer) {
++      pass.SetIndexBuffer(gfx::g_indexBuffer, wgpu::IndexFormat::Uint16);
++      g_bound.indexBuffer = true;
++    }
++    // Index ranges start at multiples of 4 (push_indices)
++    pass.DrawIndexed(data.indexCount, data.instanceCount, data.idxRange.offset / sizeof(uint16_t));
+   }
+ }
+ } // namespace aurora::gx
+diff --git a/GXRuntime/graphics/aurora/lib/gx/pipeline.hpp b/GXRuntime/graphics/aurora/lib/gx/pipeline.hpp
+--- a/GXRuntime/graphics/aurora/lib/gx/pipeline.hpp
++++ b/GXRuntime/graphics/aurora/lib/gx/pipeline.hpp
+@@ -53,6 +53,8 @@
+ 
+ wgpu::RenderPipeline create_pipeline([[maybe_unused]] const PipelineConfig& config);
+ void render(const DrawData& data, const wgpu::RenderPassEncoder& pass);
++// Local (fork): what render() bound last is unknown (a new pass, or another kind of draw in between)
++void forget_bindings();
+ 
+ void queue_surface(const u8* dlStart, uint32_t dlSize, bool bigEndian) noexcept;
+ } // namespace aurora::gx
+diff --git a/GXRuntime/graphics/aurora/lib/webgpu/gpu_prof.cpp b/GXRuntime/graphics/aurora/lib/webgpu/gpu_prof.cpp
+--- a/GXRuntime/graphics/aurora/lib/webgpu/gpu_prof.cpp
++++ b/GXRuntime/graphics/aurora/lib/webgpu/gpu_prof.cpp
+@@ -64,6 +64,7 @@
+   std::vector<Event> events;
+   uint32_t passCount = 0;
+   int64_t submitNs = 0;
++  std::array<int64_t, static_cast<size_t>(Mark::Count)> marks{};
+   std::atomic<SlotState> state{SlotState::Free};
+ };
+ 
+@@ -81,6 +82,7 @@
+ std::array<Slot, RingDepth> g_slots;
+ size_t g_recordSlot = 0;
+ size_t g_emitSlot = 0;
++Slot* g_markSlot = nullptr;  // the frame the render worker is on
+ bool g_frameActive = false;
+ bool g_framePending = false;
+ uint32_t g_zoneCount = 0;
+@@ -178,6 +180,14 @@
+   g_summaryPasses = 0;
+ }
+ 
++bool trace_enabled() {
++  static const bool on = [] {
++    const char* env = std::getenv("AURORA_GPU_TRACE");
++    return env != nullptr && std::atoi(env) != 0;
++  }();
++  return on;
++}
++
+ int64_t now_ns() {
+   return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch())
+       .count();
+@@ -307,6 +317,21 @@
+     }
+   }
+ 
++  if (trace_enabled()) {
++    uint64_t blit = 0;
++    for (const auto& event : slot.events) {
++      if (event.name != nullptr && std::string_view{event.name} == "Present blit") {
++        blit = ts[event.query];
++      }
++    }
++    std::string line = "[gputrace]";
++    for (const int64_t t : slot.marks) {
++      line += fmt::format(" {}", t / 1000);
++    }
++    std::fprintf(stderr, "%s | %llu %llu %llu\n", line.c_str(), static_cast<unsigned long long>(frameBegin / 1000),
++                 static_cast<unsigned long long>(blit / 1000), static_cast<unsigned long long>(frameEnd / 1000));
++  }
++
+   if (g_summaryEvery != 0) {
+     summary_frame(slot, ts, frameBegin, frameEnd);
+   }
+@@ -477,12 +502,16 @@
+   }
+   auto& slot = record_slot();
+   if (slot.state != SlotState::Free) {
++    g_markSlot = nullptr;
+     g_frameActive = false;
+     return;
+   }
+   slot.state = SlotState::Recording;
+   slot.events.clear();
+   slot.passCount = 0;
++  slot.marks = {};
++  g_markSlot = &slot;
++  mark(Mark::Begin);
+   g_zoneCount = 0;
+   g_frameActive = true;
+   if (g_timestampsEnabled) {
+@@ -508,6 +537,12 @@
+   g_framePending = true;
+ }
+ 
++void mark(Mark mark) {
++  if (g_enabled && g_markSlot != nullptr && trace_enabled()) {
++    g_markSlot->marks[static_cast<size_t>(mark)] = now_ns();
++  }
++}
++
+ void after_submit() {
+   if (!g_enabled) {
+     return;
+diff --git a/GXRuntime/graphics/aurora/lib/webgpu/gpu_prof.hpp b/GXRuntime/graphics/aurora/lib/webgpu/gpu_prof.hpp
+--- a/GXRuntime/graphics/aurora/lib/webgpu/gpu_prof.hpp
++++ b/GXRuntime/graphics/aurora/lib/webgpu/gpu_prof.hpp
+@@ -19,6 +19,10 @@
+ void frame_begin(const wgpu::CommandEncoder& encoder);
+ void frame_end(const wgpu::CommandEncoder& encoder);
+ void after_submit();
++// Local (fork), measuring only: AURORA_GPU_TRACE=1 (with AURORA_GPU_PROF) prints a line per frame: when the render
++// worker reached each step (steady clock) and when the GPU worked on it (its own clock), both in us.
++enum class Mark : uint8_t { Begin, PassesSubmitted, Acquired, Submitted, PresentBegin, PresentEnd, Count };
++void mark(Mark mark);
+ const wgpu::PassTimestampWrites* pass_writes(std::string_view name);
+ 
+ class Zone {
+diff --git a/GXRuntime/graphics/aurora/lib/webgpu/present_hold.hpp b/GXRuntime/graphics/aurora/lib/webgpu/present_hold.hpp
+new file mode 100644
+--- /dev/null
++++ b/GXRuntime/graphics/aurora/lib/webgpu/present_hold.hpp
+@@ -0,0 +1,215 @@
++#pragma once
++// Local (fork), Android/Vulkan: a held vkQueuePresentKHR. Android's queue takes a present only once the picture of the
++// one before it is done; the worker then can't encode, and the GPU stands idle. Dawn's Present() ends the picture's own
++// work (layout, semaphore), which has to stay ahead of the next frame's passes; only the driver's call waits, until
++// flush() or anything else that touches the swapchain. aurora.cpp includes this once.
++#if defined(__ANDROID__)
++#include <vulkan/vulkan.h>
++
++#include <atomic>
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
++#include <mutex>
++#include <type_traits>
++
++namespace aurora::webgpu::present_hold {
++inline PFN_vkGetInstanceProcAddr g_getInstanceProc = nullptr;
++inline PFN_vkGetDeviceProcAddr g_getDeviceProc = nullptr;
++inline PFN_vkQueuePresentKHR g_queuePresent = nullptr;
++inline PFN_vkAcquireNextImageKHR g_acquire = nullptr;
++inline PFN_vkDestroySwapchainKHR g_destroySwapchain = nullptr;
++inline PFN_vkCreateSwapchainKHR g_createSwapchain = nullptr;
++inline PFN_vkDeviceWaitIdle g_waitIdle = nullptr;
++inline PFN_vkQueueSubmit g_queueSubmit = nullptr;
++inline PFN_vkQueueSubmit2 g_queueSubmit2 = nullptr;
++inline PFN_vkQueueWaitIdle g_queueWaitIdle = nullptr;
++
++inline std::mutex g_mutex;  // also the queue's: flush() uses it outside Dawn, and Vulkan allows one thread at a time
++inline std::atomic_bool g_holdNext{false};
++inline bool g_held = false;
++inline VkQueue g_queue = VK_NULL_HANDLE;
++inline VkSemaphore g_semaphore = VK_NULL_HANDLE;
++inline VkSwapchainKHR g_swapchain = VK_NULL_HANDLE;
++inline uint32_t g_image = 0;
++// A held present's failure, for the next one to return: only of the same swapchain. Left for a new one (back from the
++// home screen), a lost surface would end Dawn's device.
++inline VkResult g_result = VK_SUCCESS;
++inline void drop_result(const char* why) {
++  if (g_result != VK_SUCCESS) {
++    std::fprintf(stderr, "[present hold] error %d dropped: %s\n", static_cast<int>(g_result), why);
++    g_result = VK_SUCCESS;
++  }
++}
++
++inline bool available() { return g_queuePresent != nullptr; }
++
++// How long a present is held at most, ms. AURORA_LATE_PRESENT_MS=0: none is
++inline int limit_ms() {
++  static const int ms = [] {
++    const char* env = std::getenv("AURORA_LATE_PRESENT_MS");
++    return env != nullptr ? std::atoi(env) : 25;
++  }();
++  return ms;
++}
++
++inline void flush_locked() {
++  if (!g_held) {
++    return;
++  }
++  g_held = false;
++  const VkPresentInfoKHR info{
++      .sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR,
++      .pNext = nullptr,
++      .waitSemaphoreCount = 1,
++      .pWaitSemaphores = &g_semaphore,
++      .swapchainCount = 1,
++      .pSwapchains = &g_swapchain,
++      .pImageIndices = &g_image,
++      .pResults = nullptr,
++  };
++  const VkResult result = g_queuePresent(g_queue, &info);
++  if (result != VK_SUCCESS && result != VK_SUBOPTIMAL_KHR) {
++    std::fprintf(stderr, "[present hold] a held present returned %d\n", static_cast<int>(result));
++    g_result = result;
++  }
++}
++inline void flush() {
++  std::lock_guard lock{g_mutex};
++  flush_locked();
++}
++inline bool held() {
++  std::lock_guard lock{g_mutex};
++  return g_held;
++}
++
++inline VKAPI_ATTR VkResult VKAPI_CALL queue_present(VkQueue queue, const VkPresentInfoKHR* info) {
++  std::lock_guard lock{g_mutex};
++  flush_locked();
++  if (g_result != VK_SUCCESS) {
++    const VkResult result = g_result;
++    g_result = VK_SUCCESS;
++    std::fprintf(stderr, "[present hold] error %d passed on with the next present\n", static_cast<int>(result));
++    return result;
++  }
++  if (g_holdNext.exchange(false) && info->pNext == nullptr && info->waitSemaphoreCount == 1 &&
++      info->swapchainCount == 1 && info->pResults == nullptr) {
++    g_queue = queue;
++    g_semaphore = info->pWaitSemaphores[0];
++    g_swapchain = info->pSwapchains[0];
++    g_image = info->pImageIndices[0];
++    g_held = true;
++    return VK_SUCCESS;
++  }
++  return g_queuePresent(queue, info);
++}
++inline VKAPI_ATTR VkResult VKAPI_CALL acquire(VkDevice device, VkSwapchainKHR swapchain, uint64_t timeout,
++                                              VkSemaphore semaphore, VkFence fence, uint32_t* image) {
++  flush();
++  return g_acquire(device, swapchain, timeout, semaphore, fence, image);
++}
++inline VKAPI_ATTR void VKAPI_CALL destroy_swapchain(VkDevice device, VkSwapchainKHR swapchain,
++                                                    const VkAllocationCallbacks* callbacks) {
++  std::lock_guard lock{g_mutex};
++  if (g_swapchain == swapchain) {
++    flush_locked();
++    drop_result("its swapchain is gone");
++    g_swapchain = VK_NULL_HANDLE;
++  }
++  g_destroySwapchain(device, swapchain, callbacks);
++}
++inline VKAPI_ATTR VkResult VKAPI_CALL create_swapchain(VkDevice device, const VkSwapchainCreateInfoKHR* info,
++                                                       const VkAllocationCallbacks* callbacks, VkSwapchainKHR* out) {
++  std::lock_guard lock{g_mutex};
++  flush_locked();
++  drop_result("a new swapchain");
++  return g_createSwapchain(device, info, callbacks, out);
++}
++inline VKAPI_ATTR VkResult VKAPI_CALL wait_idle(VkDevice device) {
++  std::lock_guard lock{g_mutex};
++  flush_locked();
++  return g_waitIdle(device);
++}
++
++inline VKAPI_ATTR VkResult VKAPI_CALL queue_submit(VkQueue queue, uint32_t count, const VkSubmitInfo* submits,
++                                                   VkFence fence) {
++  std::lock_guard lock{g_mutex};
++  return g_queueSubmit(queue, count, submits, fence);
++}
++inline VKAPI_ATTR VkResult VKAPI_CALL queue_submit2(VkQueue queue, uint32_t count, const VkSubmitInfo2* submits,
++                                                    VkFence fence) {
++  std::lock_guard lock{g_mutex};
++  return g_queueSubmit2(queue, count, submits, fence);
++}
++inline VKAPI_ATTR VkResult VKAPI_CALL queue_wait_idle(VkQueue queue) {
++  std::lock_guard lock{g_mutex};
++  flush_locked();
++  return g_queueWaitIdle(queue);
++}
++
++inline PFN_vkVoidFunction wrap(const char* name, PFN_vkVoidFunction real) {
++  if (real == nullptr || name == nullptr) {
++    return real;
++  }
++  const auto take = [&](const char* own, auto& slot, auto* mine) -> PFN_vkVoidFunction {
++    if (std::strcmp(name, own) != 0) {
++      return nullptr;
++    }
++    slot = reinterpret_cast<std::remove_reference_t<decltype(slot)>>(real);
++    return reinterpret_cast<PFN_vkVoidFunction>(mine);
++  };
++  if (auto f = take("vkQueuePresentKHR", g_queuePresent, &queue_present)) {
++    return f;
++  }
++  if (auto f = take("vkAcquireNextImageKHR", g_acquire, &acquire)) {
++    return f;
++  }
++  if (auto f = take("vkDestroySwapchainKHR", g_destroySwapchain, &destroy_swapchain)) {
++    return f;
++  }
++  if (auto f = take("vkCreateSwapchainKHR", g_createSwapchain, &create_swapchain)) {
++    return f;
++  }
++  if (auto f = take("vkDeviceWaitIdle", g_waitIdle, &wait_idle)) {
++    return f;
++  }
++  if (auto f = take("vkQueueSubmit", g_queueSubmit, &queue_submit)) {
++    return f;
++  }
++  if (std::strcmp(name, "vkQueueSubmit2") == 0 || std::strcmp(name, "vkQueueSubmit2KHR") == 0) {
++    g_queueSubmit2 = reinterpret_cast<PFN_vkQueueSubmit2>(real);
++    return reinterpret_cast<PFN_vkVoidFunction>(&queue_submit2);
++  }
++  if (auto f = take("vkQueueWaitIdle", g_queueWaitIdle, &queue_wait_idle)) {
++    return f;
++  }
++  return real;
++}
++inline VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL get_device_proc(VkDevice device, const char* name) {
++  return wrap(name, g_getDeviceProc(device, name));
++}
++inline VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL get_instance_proc(VkInstance instance, const char* name) {
++  const PFN_vkVoidFunction real = g_getInstanceProc(instance, name);
++  if (real != nullptr && std::strcmp(name, "vkGetDeviceProcAddr") == 0) {
++    g_getDeviceProc = reinterpret_cast<PFN_vkGetDeviceProcAddr>(real);
++    return reinterpret_cast<PFN_vkVoidFunction>(&get_device_proc);
++  }
++  return wrap(name, real);
++}
++} // namespace aurora::webgpu::present_hold
++
++// The host puts this between Dawn and the driver: the driver's vkGetInstanceProcAddr in, the one for Dawn out
++extern "C" int aurora_present_hold_wanted() { return aurora::webgpu::present_hold::limit_ms() > 0 ? 1 : 0; }
++extern "C" void* aurora_present_hold_install(void* get_instance_proc) {
++  using namespace aurora::webgpu::present_hold;
++  g_getInstanceProc = reinterpret_cast<PFN_vkGetInstanceProcAddr>(get_instance_proc);
++  return reinterpret_cast<void*>(&aurora::webgpu::present_hold::get_instance_proc);
++}
++#else
++namespace aurora::webgpu::present_hold {
++inline bool available() { return false; }
++inline int limit_ms() { return 0; }
++inline void flush() {}
++inline bool held() { return false; }
++} // namespace aurora::webgpu::present_hold
++#endif

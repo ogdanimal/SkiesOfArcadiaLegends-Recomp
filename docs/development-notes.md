@@ -672,11 +672,30 @@ Linux headless (exit 20).
   Off by default: `AURORA_SUBMIT_BEFORE_ACQUIRE=1` sends a late frame's passes to the GPU before the wait for a surface
   texture. No proven gain: at 2x 5 of 9 runs held 60 fps without a drop with it, 2 of 9 without (runs with other settings
   among them).
-  **Still open:** the walkway at 2x + MSAA needs under 16.7 ms and stays at 30 fps. At 2x it fits at the GPU's top clock, but
-  some runs stay at 30 fps with the clock at 305 MHz. Tried and dropped: a second's grace for the late guard (0.8-1.9 s of
-  sound missing in 45 s at 2x + MSAA, against 0.1), four frame slots, presenting after the next frame's passes.
+  The walkway at 2x + MSAA needs under 16.7 ms and stays at 30 fps. At 2x it fits at the GPU's top clock, but some runs
+  stayed at 30 fps with the clock at 305 MHz: the next entry. Tried and dropped: a second's grace for the late guard
+  (0.8-1.9 s of sound missing in 45 s at 2x + MSAA, against 0.1), four frame slots, more swapchain images.
   To measure: `AURORA_GPU_PROF_PASSES=1` with `AURORA_GPU_PROF=N` lists every pass; `AURORA_WAIT_STATS=N` prints where a
   frame waited.
+- **A late picture no longer holds up the next frame on Android** (`recompcore-aurora-held-present.patch`; after v0.95,
+  2026-12-24). A present on the Pocket 5 waits for the work submitted before the present ahead of it. With 60 fps on, the
+  pair's second present waited for the pair's scenes, and the render worker encoded the next frame only then, with the GPU
+  idle: 3.5 ms a picture. That lost 60 fps and kept the GPU's clock low.
+  - Dawn's `Present()` runs as before; only the driver's `vkQueuePresentKHR` waits, until the next frame's passes are
+    submitted, or 25 ms, or anything else that touches the swapchain (acquire, create, destroy, wait for idle, synchronize).
+    `video.cpp` marks which present may wait: the real picture after its own in-between, not at 30 fps, not for dumps.
+  - `webgpu/present_hold.hpp` sits between Dawn and the driver through the shim of the custom GPU drivers (`main.cpp`
+    `LoadCustomGpuDriver`), now also with the device's own driver. One mutex guards every use of the queue.
+  - Pressing Home makes a held present fail with VK_ERROR_SURFACE_LOST_KHR. That error must not reach the new swapchain:
+    Dawn would end the device. `tools/sa-present-hold-test.cpp` checks it with a made-up driver. On the Pocket 5 it
+    happened four times in two runs (Home, screen off), each logged as "[present hold] error ... dropped", and the game
+    came back every time. Resolution, MSAA and V-Sync changes, a state load and quitting while late are fine too.
+  - Pocket 5, USA disc, Shrine Island walkway, 2x, late guard on, 35-40 s, in turns: 14 of 14 runs without a drop to 30 fps
+    with it, 3 of 14 without (the first five pairs with an earlier version of this). The first battle is the same with and without; one pair in the Valuan red alarm room gained too.
+    2x + MSAA with the guard off: 0.80x -> 0.94x. Not tested: the European and Japanese discs, Turnip, other devices.
+  - `AURORA_LATE_PRESENT_MS=0`: off; N: at most N ms.
+  - Same patch, every platform: a draw sets bind groups, blend constant and index buffer only when they change
+    (`AURORA_REBIND_EVERY_DRAW=1`: every draw). Encoding a picture on a PC: 0.21 -> 0.13 ms. Same pictures (three discs).
 - **Android drew at the window's size while its launcher said 480p** (since the standalone, 2026-10-25). An unset
   `InternalResolution` was 1 in the Settings panel and 0 (the window's) in `menu.cpp`: 1440x1080 on the Pocket 5, five
   times the pixels, and the 60 fps slowdown above. Unset is 480p in the game too now, and the panel offers Match window
