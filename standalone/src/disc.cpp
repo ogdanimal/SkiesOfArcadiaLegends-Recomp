@@ -5,6 +5,7 @@
 // copy, an uncensored model), as the Dolphin build's DirectoryBlob does.
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "host.h"
+#include "worker_cores.h"
 
 #include <algorithm>
 #include <cstdlib>
@@ -372,6 +373,7 @@ void DiscPrefetchReturn()
   try
   {
     worker = std::async(std::launch::async, [files = std::move(paths)] {
+      skies::worker_cores::LeaveGameCores();
       for (const auto& path : files)
       {
         const int fd = open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NONBLOCK);

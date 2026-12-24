@@ -24,6 +24,7 @@
 #include "Common/IOFile.h"
 #include "Common/Logging/Log.h"
 #include "Common/StringUtil.h"
+#include "worker_cores.h"
 
 namespace DiscIO::SkiesStreams
 {
@@ -37,7 +38,11 @@ std::atomic<int> s_workers{0};
 
 struct Worker
 {
-  Worker() { s_workers.fetch_add(1); }
+  Worker()
+  {
+    s_workers.fetch_add(1);
+    skies::worker_cores::LeaveGameCores();
+  }
   ~Worker() { s_workers.fetch_sub(1); }
   Worker(const Worker&) = delete;
   Worker& operator=(const Worker&) = delete;

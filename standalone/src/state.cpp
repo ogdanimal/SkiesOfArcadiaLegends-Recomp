@@ -20,6 +20,7 @@
 #include "dolphin_state.h"
 #include "host.h"
 #include "state.h"
+#include "worker_cores.h"
 
 #include <zstd.h>
 
@@ -398,7 +399,10 @@ bool Save(const std::string& path, const std::string& message)
 
   std::lock_guard lk(s_write_lock);
   if (!s_writer.joinable())
-    s_writer = std::thread(WriterThread);
+    s_writer = std::thread([] {
+      skies::worker_cores::LeaveGameCores();
+      WriterThread();
+    });
   s_write_jobs.push_back(std::move(job));
   s_write_cv.notify_all();
   return true;
@@ -693,7 +697,10 @@ void StateRun()
       if (!s_read.valid())
       {
         const std::string game_id(reinterpret_cast<const char*>(DiscHeader()), 6);
-        s_read = std::async(std::launch::async, Prepare, s_request.path, game_id);
+        s_read = std::async(std::launch::async, [path = s_request.path, game_id] {
+          skies::worker_cores::LeaveGameCores();
+          return Prepare(path, game_id);
+        });
       }
       // Boot must not run past the first frame. In play, continue producing
       // audio and drawing frames until a complete snapshot is available.

@@ -25,6 +25,7 @@
 #include "Common/StringUtil.h"
 #include "Core/Config/SkiesSettings.h"
 #include "DiscIO/SkiesUncensorConvert.h"
+#include "worker_cores.h"
 
 namespace DiscIO::SkiesUncensor
 {
@@ -38,7 +39,11 @@ std::atomic<int> s_workers{0};
 
 struct Worker
 {
-  Worker() { s_workers.fetch_add(1); }
+  Worker()
+  {
+    s_workers.fetch_add(1);
+    skies::worker_cores::LeaveGameCores();
+  }
   ~Worker() { s_workers.fetch_sub(1); }
   Worker(const Worker&) = delete;
   Worker& operator=(const Worker&) = delete;

@@ -29,6 +29,7 @@ extern "C" bool RestoreAudioActive();
 #include "host.h"
 #include "renderer_recovery.h"
 #include "return_pacing.h"
+#include "worker_cores.h"
 
 #include "dsphle/ax.h"
 #include "dsphle/dsp_hle.h"
@@ -312,6 +313,8 @@ void PinThread(const char* env, const char* default_pin, size_t tier, const char
   for (int cpu = 0; cpu < CPU_SETSIZE; ++cpu)
     if (CPU_ISSET(cpu, &set))
       cpus += (cpus.empty() ? "" : ",") + std::to_string(cpu);
+  if (std::strcmp(env, "SKIES_PIN_CPU") == 0)
+    skies::worker_cores::NoteGameCores(set);
   const int rc = sched_setaffinity(0, sizeof(set), &set);
   Log("[host] %s on cpu %s: %s\n", name, cpus.c_str(), rc == 0 ? "ok" : "failed");
 #elif defined(__APPLE__)

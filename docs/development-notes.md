@@ -2655,6 +2655,13 @@ Platforms (2026-10-21, a fresh cache each, the European disc booted without a st
 
 On Android the copies go to the app's external cache (`Android/data/<app>/cache/SkiesPal60`).
 
+**Slow first start on phones (2026-12-24).** The pass runs on a thread the game's thread starts, and a thread inherits its parent's
+cores. On Android the game's thread is kept on the fastest core, so both shared it: 0.82x for the first 5 s and about 120 sound gaps on
+an AYN Thor, at every start until all 726 files were made. `worker_cores.h` (`LeaveGameCores`) moves such a thread to the process's other
+cores: this pass, the Dreamcast streams, the uncensored files, the save states' writer and reader, and the two-file read-ahead.
+Desktops don't pin the game's thread, so nothing changes there. `SKIES_WORKER_CORES=0` turns it off. Checked on Linux with the game kept
+on one core (`SKIES_PIN_CPU=4`): 0.83x and 92 gaps without, 1.00x and 3 to 5 gaps in the first second with it (2 with nothing pinned).
+
 ### Cutscene shots framed for widescreen (2026-10-21, branch `cutscene`, issue #10)
 
 Issue #10 (Renatodep): in the opening "you see the Valuan ship on the side". The cutscenes are
