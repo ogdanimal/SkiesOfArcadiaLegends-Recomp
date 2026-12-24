@@ -4628,6 +4628,8 @@ files without the drive's jumps, by kind of file. The log's `[tuning] acted` lin
   this already.
 - **Stops, Deck tuning off** (USA / EU / JP): ship battle `me550a` 1,514 / 1,558 / 1,511 ms before, 1,095 / 1,090 / 1,082 with the game patch,
   366 / 367 / 365 with the rule too. Ordinary battle 553 / 535 / 556 ms before, 178 / 177 / 177 with it.
+- **Fights a script starts** first read the story fights' table (`epevent.evp`), a jump of 157 to 159 ms; it is in the ordinary
+  rule now. Longest stop at the start of a boss fight: 343 / 356 / 345 -> 187 / 186 / 186 ms.
 - **The fighters' files** cost five pictures each however fast they were read: game patch ws47 (`patches/game/battle_load.S`, the
   ws47 row) takes a file and asks for the next in the same picture. World map 53 / 58 / 58 black pictures before, 29 / 32 / 32 with it.
 - **The way back from a story or dungeon fight** (`BattleReturnRead`, `battle return N`, `SKIES_BATTLE_RETURN=0` off) had the

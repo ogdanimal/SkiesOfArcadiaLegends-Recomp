@@ -351,8 +351,9 @@ bool MapReturnRead(u64 offset)
          matches("a099a_##ep.enp") || matches("sora##.mld") || matches("hrs_bend.bin");
 }
 
-// The start of an ordinary battle: while the picture is black the drive jumps to the icons and to the arena, 0.4 s. Without the
-// jumps. The fighters' own files load behind the camera's opening move and keep the drive's time.
+// The start of an ordinary battle: around the last picture of the transition the game waits while the drive jumps to the story fights'
+// table (epevent.evp, 0.16 s, only in those), to the icons and to the arena, 0.4 s. Without the jumps. The fighters' own files load
+// behind the camera's opening move and keep the drive's time.
 bool BattleEntryRead(u64 offset)
 {
   static const bool enabled = [] {
@@ -362,7 +363,7 @@ bool BattleEntryRead(u64 offset)
   if (!enabled || Read32(Tuning().mode) != 7)
     return false;
   const std::string name = DiscPathAt(offset);
-  return name == "stsicon.mld" || NameMatches(name, "s###.sml") || NameMatches(name, "s###.sst");
+  return name == "epevent.evp" || name == "stsicon.mld" || NameMatches(name, "s###.sml") || NameMatches(name, "s###.sst");
 }
 
 // The start of a ship battle (maps 500-599): from the read of its script until the last file of the entry, the picture is black
