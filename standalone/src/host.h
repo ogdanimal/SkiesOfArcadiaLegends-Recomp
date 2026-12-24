@@ -308,6 +308,7 @@ constexpr u32 ARAM_SIZE = 0x01000000;
 void DiInit();
 void DiPicture();  // every frame end
 void DiObserveField();
+std::string DspTuningReport();  // copies out of sound memory the game stood still for (hw_dsp.cpp)
 std::string DiTuningReport();  // how often each part of the Steam Deck tuning in hw_di.cpp acted
 bool DiReturning();  // selective US world-map reload only
 u32 DiRead32(u32 offset);

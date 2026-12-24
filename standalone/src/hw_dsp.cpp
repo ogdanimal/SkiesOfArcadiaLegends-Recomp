@@ -5,11 +5,13 @@
 #include "dolphin_state.h"
 #include "host.h"
 #include "state.h"
+#include "tuning_disc.h"
 
 #include "dsphle/dsp_hle.h"
 
 #include <cstdlib>
 #include <cstring>
+#include <string>
 #include <vector>
 
 namespace host
@@ -126,13 +128,33 @@ void AramDmaDone(u64)
   GenerateInterrupt(INT_ARAM);
 }
 
+// [Skies] A battle's start fetches up to 16 files back from sound memory, one by one (USA fn_8022ACA8), and the game stands
+// still for each until this copy's interrupt: 38 ms for the largest, 106 ms for all. The bytes are there at once, so while
+// it stands still (its flag is 0) the interrupt comes after a sixteenth of the time. The mixer's own copies keep theirs.
+// SKIES_ARAM_FAST=0: the console's time.
+u64 s_copies_waited_for = 0;
+
+bool GameStandsStillForCopy()
+{
+  static const bool on = [] {
+    const char* v = std::getenv("SKIES_ARAM_FAST");
+    return !v || v[0] != '0';
+  }();
+  return on && FindTuningDisc(ModuleGameId()) && Read32(Tuning().sound_copy_done) == 0;
+}
+
 void AramDma()
 {
   s_control |= 0x200;  // DMAState
   u32 count = s_aram_cnt & 0x7FFFFFFF;
   const bool to_ram = s_aram_cnt & 0x80000000u;
   u32 ar = s_aram_ar & 0x3FFFFFF, mm = s_aram_mm & 0x3FFFFFF;
-  const u64 ticks = static_cast<u64>(count / 32) * 246;
+  u64 ticks = static_cast<u64>(count / 32) * 246;
+  if (to_ram && GameStandsStillForCopy())
+  {
+    ticks /= 16;
+    ++s_copies_waited_for;
+  }
   while (count >= 8)
   {
     u8* ram = RamPtr(mm, 8);
@@ -192,6 +214,11 @@ u32 HostAiDspSampleRate()
 u8* Aram()
 {
   return s_aram;
+}
+
+std::string DspTuningReport()
+{
+  return "sound memory " + std::to_string(s_copies_waited_for);
 }
 
 void DspInit()

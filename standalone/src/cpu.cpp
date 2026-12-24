@@ -1218,11 +1218,11 @@ void RunCpu()
   Log("[mapfold] %llu trips\n", static_cast<unsigned long long>(folded));
   Log("[loadwait] %llu trips\n", static_cast<unsigned long long>(s_load_wait.trips));
   Log("[entrywait] %llu skips\n", static_cast<unsigned long long>(musicwait::entry_skips));
-  Log("[tuning] acted: music on return %llu, music on entry %llu, voices %llu, headers %llu, %s\n",
+  Log("[tuning] acted: music on return %llu, music on entry %llu, voices %llu, headers %llu, %s, %s\n",
       static_cast<unsigned long long>(musicwait::return_skips),
       static_cast<unsigned long long>(musicwait::entry_skips - musicwait::voice_skips),
       static_cast<unsigned long long>(musicwait::voice_skips), static_cast<unsigned long long>(dspwait::skips),
-      DiTuningReport().c_str());
+      DspTuningReport().c_str(), DiTuningReport().c_str());
   Log("[cpu] stopped after %llu dispatches (%llu fallback instructions, %llu wait skips), %llu cycles (%.2f s guest)\n",
       static_cast<unsigned long long>(dispatches), static_cast<unsigned long long>(s_fallback_instructions),
       static_cast<unsigned long long>(s_wait_skips), static_cast<unsigned long long>(g_cycles),
