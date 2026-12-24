@@ -14,7 +14,9 @@
     "area.c",
     "shatter.c",
     "texture_list.S",
-    "battle_load.S"
+    "battle_load.S",
+    "cutscene_shots.c",
+    "unpack.c"
   ],
   "symbols": {
     "FontIsReady": "0x801E34AC",
@@ -187,6 +189,30 @@
       "target": "fn_801CF0F8",
       "to": "ws_unwide_801CF0F8",
       "why": "fn_8003484C: the screen plane, the same; Drachma's victory pose draws through this one (issue #9)"
+    },
+    {
+      "sites": ["0x800AAF38", "0x800AAFB4"],
+      "target": "fn_800A1BA4",
+      "to": "ws_ray_800A1BA4",
+      "why": "fn_800A9D24's sprite picture outside ship battles: light from the upper left, layers that start at or past the left edge, is full width instead of cut at the 4:3 edge (ws49)"
+    },
+    {
+      "site": "0x801C6DF0",
+      "target": "fn_801C74D0",
+      "to": "unpack_wait",
+      "why": "a packed file is unpacked with about a third of the work, waiting reader (ws50)"
+    },
+    {
+      "site": "0x801C6B70",
+      "target": "fn_801C6F1C",
+      "to": "unpack_piece",
+      "why": "the same, the reader that takes one 128 KB piece per call (ws50)"
+    },
+    {
+      "site": "0x800BDB84",
+      "target": "fn_800A1B50",
+      "to": "ws_flame_800A1B50",
+      "why": "eff_putmodel3 setting an object up: the sheet of Galcian's flames in the opening (a299a07 18405) as wide as the picture, not as a 4:3 one (ws49)"
     },
     {
       "site": "0x800AAF94",

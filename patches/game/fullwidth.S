@@ -277,6 +277,63 @@ ws_sprite_800A1BA4:
 	.size ws_sprite_800A1BA4, . - ws_sprite_800A1BA4
 	.popsection
 
+/* ws49: light from the upper left (a130dl14a, a246ai13_efe, a249al01_efe, a250al19_ef2) is a set of sprite pictures in
+ * layers that start at the left edge or past it. They were drawn at the HUD's 4:3 width, so the light was cut at the
+ * 4:3 picture's left edge, and a layer that grew past the right edge too jumped to the full width. Now every layer is
+ * full width from the start. Known by the first corner's x: -300 or -10, or 0 with the second corner's x 200; no other
+ * sprite picture has these on the three discs. For fn_800A9D24's two calls outside ship battles; the task is in r31,
+ * the parameters behind it. Touches r0, r11, r12 and cr0 only; no frame. */
+	.pushsection .trkcave_ws49, "ax"
+FULLWIDTH ws_full_800A1BA4, fn_800A1BA4
+	.global ws_ray_800A1BA4
+	.type ws_ray_800A1BA4, @function
+ws_ray_800A1BA4:
+	lwz 12, 0x1C8(31)
+	lwz 12, 0x10(12)
+	lwz 0, 0x58(12) /* first corner's x */
+	lis 11, 0xC396 /* -300.0f */
+	cmpw 0, 11
+	beq ws_full_800A1BA4
+	lis 11, 0xC120 /* -10.0f */
+	cmpw 0, 11
+	beq ws_full_800A1BA4
+	cmpwi 0, 0
+	bne 1f
+	lwz 0, 0x6C(12) /* second corner's x */
+	lis 11, 0x4348 /* 200.0f */
+	cmpw 0, 11
+	beq ws_full_800A1BA4
+1:	b fn_800A1BA4
+	.size ws_ray_800A1BA4, . - ws_ray_800A1BA4
+
+/* ws49: Galcian's flames in the opening (map 299, a299a07 object 18405, eff_putmodel3) are a flat sheet, 640 x 480, made
+ * to fill a 4:3 picture. Its sides don't fade, so in a wide picture they stood as two hard lines. The sheet gets as much
+ * wider as the picture: its x scale (task + 0x50) is divided by the 4:3 part of the width. Known by its number and its
+ * x scale, 1.1: a250al19_ef1 has another object 18405, of scale 10; no other on the three discs. Called where
+ * eff_putmodel3 sets the object up and asks for its model (task in r3), before the scale is copied. A second pass finds
+ * the new scale and leaves it. Touches r0, r11, r12, f0, f13 and cr0 only; no frame. */
+	.global ws_flame_800A1B50
+	.type ws_flame_800A1B50, @function
+ws_flame_800A1B50:
+	lhz 0, 0x17A(3)
+	cmplwi 0, 18405
+	bne 2f
+	lwz 0, 0x50(3)
+	lis 11, 0x3F8C
+	ori 11, 11, 0xCCCD /* 1.1f */
+	cmpw 0, 11
+	bne 2f
+	ORIGINAL_IN_43 fn_800A1B50
+	lis 12, ws_config@ha
+	addi 12, 12, ws_config@l
+	lfs 13, WS_CONFIG_FACTOR(12)
+	lfs 0, 0x50(3)
+	fdivs 0, 0, 13
+	stfs 0, 0x50(3)
+2:	b fn_800A1B50
+	.size ws_flame_800A1B50, . - ws_flame_800A1B50
+	.popsection
+
 /* Text anchoring (widescreen.c): call a text function, then pass the node it returns (r3)
  * through ws_text_anchor, which moves it if anchored HUD code queued it. Only for functions with
  * all their arguments in registers. */

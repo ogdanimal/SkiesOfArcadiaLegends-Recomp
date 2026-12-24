@@ -42,6 +42,9 @@ TRK_CAVE = (0x802548E8, 0x80257AF8)
 # ws41: MetroTRK's nub and event functions just before it (fn_80254228 through TRKInitializeDispatcher, reached
 # only from InitMetroTRK / TRK_main), the third code area (".trkcave2").
 TRK_CAVE2 = (0x80254228, 0x802548E8)
+# Buffer, packet and memory-access helpers of MetroTRK that only its message handlers called (ws49): with the
+# handlers overwritten, no call, branch or pointer reaches them. The fourth code area (".trkcave3").
+TRK_CAVE3 = (0x802537EC, 0x80254228)
 # A C suffix (0x80302F94u) must not hide an address: the European and Japanese builds once kept the
 # USA one that way (review D1). Every match is translated, and one missing from the table stops the
 # build, so only the table's identity entries (0x80000000) pass through unchanged.
@@ -179,7 +182,7 @@ def build(specs, work, region):
                 with open(translated, "w") as f:
                     f.write(region.text(open(source).read(), src))
                 source = translated
-            run(CLANG, *CFLAGS, f"-DGAME_{region.game_id}", "-c", source, "-o", obj)
+            run(CLANG, *CFLAGS, f"-I{base}", f"-DGAME_{region.game_id}", "-c", source, "-o", obj)  # -I: headers as they are, untranslated
             objects.append(obj)
     undefined = set()
     for obj in objects:
@@ -198,10 +201,10 @@ def build(specs, work, region):
     addresses = {}
     for line in run(f"{LLVM}/llvm-objdump", "-h", elf).splitlines():
         cols = line.split()
-        if len(cols) >= 4 and cols[1] in (".text", ".data", ".trkcave", ".trkcave2"):
+        if len(cols) >= 4 and cols[1] in (".text", ".data", ".trkcave", ".trkcave2", ".trkcave3"):
             addresses[cols[1]] = int(cols[3], 16)
     sections = {}
-    for name in [n for n in (".text", ".data", ".trkcave", ".trkcave2") if n in addresses]:
+    for name in [n for n in (".text", ".data", ".trkcave", ".trkcave2", ".trkcave3") if n in addresses]:
         out = os.path.join(work, name[1:] + ".bin")
         run(f"{LLVM}/llvm-objcopy", "-O", "binary", f"--only-section={name}", elf, out)
         sections[name] = (addresses[name], open(out, "rb").read())
@@ -228,6 +231,7 @@ def main():
     args.out_root = args.out_root or os.path.join(ROOT, f"build/game/{region.game_id}-patched")
     trk_cave = (region.address(TRK_CAVE[0]), region.address(TRK_CAVE[1]))
     trk_cave2 = (region.address(TRK_CAVE2[0]), region.address(TRK_CAVE2[1]))
+    trk_cave3 = (region.address(TRK_CAVE3[0]), region.address(TRK_CAVE3[1]))
     dol = Dol(original)
     os.makedirs(args.out_root, exist_ok=True)
     with tempfile.TemporaryDirectory() as work:
@@ -274,8 +278,8 @@ def main():
                 dol.set_word(addr, to)
                 log.append(f"0x{addr:08X}  .4byte {r['target']} -> .4byte {r['to']}")
 
-    # The second and third code areas (cave.ld) overwrite dead game code in place.
-    for name, area in ((".trkcave", trk_cave), (".trkcave2", trk_cave2)):
+    # The second, third and fourth code areas (cave.ld) overwrite dead game code in place.
+    for name, area in ((".trkcave", trk_cave), (".trkcave2", trk_cave2), (".trkcave3", trk_cave3)):
         if name in sections and sections[name][1]:
             base, code = sections[name]
             if base < area[0] or base + len(code) > area[1] or len(code) % 4:

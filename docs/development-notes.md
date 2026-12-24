@@ -4708,3 +4708,77 @@ Seen over the burning port (Ramirez, the reporter's slot 5): at 60 fps puffs of 
   pictures around them: mean 44.2 -> 11.3, worst 558 -> 50. What is left is a flame that ends between two pictures.
 - **Checked:** 51 places on three discs, real pictures the same everywhere; one in-between changed visibly, for the better (a
   house's lower floor in `me002a` had been shifted). The pyramid's flames are the same to the pixel. No measurable cost.
+
+## 60 fps: a picture between two camera shots (issue #24, 2026-12-24)
+
+- **Seen:** at some camera cuts in cutscenes one in-between showed a view that isn't in the game, from a place between
+  the two shots. In the throne room (`me230a`, from the Empress's close-up to the whole room) the Empress was missing
+  from it and Fina stood at the throne.
+- **Cause:** a cut was known by the camera's turn alone, more than 18 degrees in one picture. This one turns 14.7
+  degrees, the next one like it 5.7: the camera goes somewhere else and looks the same way.
+- **Now** a cut is also a camera that stood still and then moved the picture by more than 30% of its distance in one step
+  (the mean over about 256 draws of the map). It gets no in-between; the real picture stays for that one step.
+- **Limits chosen from a log of every picture** (`SKIES_INTERP_CUT_LOG=1`):
+
+  | | moved in one picture |
+  |---|---|
+  | the two missed cuts | 60%, 56% |
+  | the cuts found before | 31% to 71% |
+  | other pictures in four cutscenes | 2.6% at most |
+  | the fastest camera moves in a world map fight | up to 51%, but they build up over several pictures |
+
+  A move counts only if the picture before moved by less than 5%, so the fight's fast camera moves keep their
+  in-betweens: the new rule adds no cut there.
+- `SKIES_INTERP_CUT_MOVE=<percent>` changes the limit, `0` turns the rule off.
+- Cuts to a wholly different set, where no camera motion can be found, never had an in-between: too few draws match.
+
+## The game's packed files: unpacked with about a third of the work (2026-12-24)
+
+- **What:** 3,633 files on the USA disc are packed: scenes, scripts, battle backgrounds, fighters, attack effects. The
+  game unpacks them byte by byte, 29 to 47 instructions for each byte, up to 128 KB in one go. Nothing else runs then.
+- **Now** (`patches/game/unpack.c`, ws50) the same work stays in registers. It is part of the game's code, so it helps
+  every platform and all three discs.
+- **Same result:** all 10,948 packed files of the three discs give the same bytes, the same loader fields after every
+  piece and the same reads. So do files cut short at random places and random data.
+- **The longest stop at a battle's start**, same program, only the game's code differs (time in the game, USA disc):
+
+  | | before | now |
+  |---|---|---|
+  | a story battle (background `s074`) | 182 ms, then 56 ms | 109 ms |
+  | the largest background (`s086`) | 444 ms | 228 ms |
+  | a battle on the world map | 125 ms | 81 ms |
+
+- **During big attacks** (Counterstrike and Epsilon Mirror, 1.2 MB of effects) single late pictures of 40 to 50 ms: four
+  before, two now.
+
+- The Deck tuning's `mapdecode` rule looks for the old unpacker, so its counter stays 0 with this build. It isn't
+  needed any more.
+- A save state made in the middle of a load doesn't go on right in an older build.
+
+## A battle's start: no wait for copies out of sound memory (2026-12-24)
+
+- **What:** the game keeps 16 battle files in sound memory and fetches some of them at a battle's start. For each one it
+  stands still until the copy is done: 38 ms for `jouchu.mlk`, 12 and 19 ms for others. Nothing else happens then.
+- **Now** (`hw_dsp.cpp`) such a copy ends 16 times sooner, only while the game waits for it: a copy to main memory with the
+  game's "done" flag at 0 (`tuning_disc.h`, `sound_copy_done`, per disc). All other copies keep their time.
+- **Stops at the start of the scripted battle** (USA, before the faster unpacker):
+
+  | | stops over 50 ms |
+  |---|---|
+  | off | 295, 187, 61, 56, 76 ms |
+  | on | 295, 182, 56 ms (14 copies) |
+
+- `SKIES_ARAM_FAST=0` turns it off; the `[tuning] acted` line counts the copies ("sound memory").
+
+## Cutscene shots: the zoom came one picture early (2026-12-24)
+
+- **Seen:** at the start of a shot framed for widescreen the last picture of the shot before jumped closer; at its end its
+  own last picture jumped back and showed the edge the zoom hides. One picture (1/30 s) each time, in every version with
+  framed shots.
+- **Cause:** in each frame the game moves the camera first and runs the scene's script after it. The script's camera command
+  shows in the next picture; our zoom was set at once.
+- **Now** (`cutscene.c`, ws51) the zoom is set at the end of the frame, for the same picture as the camera.
+- The scripts' "stop" command ended the zoom too, a picture before the cut. It leaves the camera where it is, so it is
+  ignored now.
+- When a shop's talk ends the field camera takes over without a camera command, in the same camera mode. The zoom now
+  also ends when the camera isn't the scripts' any more.
