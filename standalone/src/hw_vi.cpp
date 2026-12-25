@@ -105,10 +105,11 @@ void HalfLine(u64 late)
 
   const u64 period = TicksPerHalfLine();
   u64 delay = period > late ? period - late : 1;
-  // Carry at most eight half-lines of lateness. Never skip a VI event.
+  // Carry at most eight half-lines of lateness. Never skip a VI event. Without it a busy scene has fewer fields than the
+  // console (59.4 for 59.94 a second on the world map). SKIES_VI_CARRY=0 turns it off.
   static const bool carry = [] {
     const char* value = std::getenv("SKIES_VI_CARRY");
-    return value && std::strcmp(value, "1") == 0;
+    return !value || std::strcmp(value, "0") != 0;
   }();
   if (carry)
   {

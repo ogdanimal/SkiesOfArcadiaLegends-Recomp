@@ -2320,12 +2320,12 @@ void RetraceVideo(std::chrono::steady_clock::time_point wall)
     aurora_backend_synchronize();
     aurora_request_framebuffer_readback();
   }
-#if defined(__linux__) && !defined(__ANDROID__)
   // Fixed-rate interpolation only. If a copy barely missed the third field,
   // use that field's unused deadline for its blend and this one for its real picture.
+  // SKIES_INTERP_RECOVER_FIELD=0 turns it off.
   static const bool recover = [] {
     const char* value = std::getenv("SKIES_INTERP_RECOVER_FIELD");
-    return value && std::strcmp(value, "1") == 0;
+    return !value || std::strcmp(value, "0") != 0;
   }();
   if (recover && interp && current->retraces == 1 && !dump && s_shown.size() >= 2)
   {
@@ -2350,7 +2350,6 @@ void RetraceVideo(std::chrono::steady_clock::time_point wall)
       }
     }
   }
-#endif
   current->delay = SchedulePresent(wall);
   // The real picture after its in-between: nothing else of this frame comes, so a late one needn't hold up the next
   aurora_backend_set_present_may_wait(!interp && current->interp && !dump);

@@ -4727,6 +4727,8 @@ Seen over the burning port (Ramirez, the reporter's slot 5): at 60 fps puffs of 
   | the smallest of them | 14.1 degrees with 5%, 5.0 with 20%, 0.5 with 140% | |
   | all other pictures | 1.8 degrees at most | 6% at most |
 
+  Walking through Sailors' Island on the Steam Deck with every camera control (1,188 pictures): 8.6 degrees and 5% at
+  most (the swing into first person), no cut found.
   From a still camera more than 5 degrees or 15% is a cut. While the camera moves it takes 18 degrees or 30%, and four times
   the step before.
 - Battles have another camera: there the guess stays, now also for a camera that stood still and moved the picture by more
@@ -4782,4 +4784,24 @@ Seen over the burning port (Ramirez, the reporter's slot 5): at 60 fps puffs of 
 - The scripts' "stop" command ended the zoom too, a picture before the cut. It leaves the camera where it is, so it is
   ignored now.
 - When a shop's talk ends the field camera takes over without a camera command, in the same camera mode. The zoom now
-  also ends when the camera isn't the scripts' any more.
+  also ends when the camera isn't the scripts' any more. Seen on the Steam Deck leaving the item shop: before, the whole
+  town stayed 1.37 times closer.
+
+## 60 fps: uneven pictures on the world map (2026-12-24)
+
+- **Seen** in the presents' real times (`[present-pacing]`): on the world map a picture stood 33 ms instead of 17 about once
+  a second. v0.95.0 and later builds alike, never in a village.
+- **Two causes, both already solved for the Steam Deck only:**
+  1. The console's picture clock (VI) lost time whenever the game's code ran past one of its steps: 59.4 fields a second
+     on the map for 59.94. `SKIES_VI_CARRY` makes up for it.
+  2. A game picture finished just after a field got three fields and the next one only one. `SKIES_INTERP_RECOVER_FIELD`
+     shows the late in-between in the field it missed.
+- **Now** both are on everywhere; `=0` turns each off.
+- **The first alone, on an AYN Thor** (USA, 60 fps, off / on / on / off):
+
+  | | off | on |
+  |---|---|---|
+  | world map, 60 s: fields a second | 59.43 | 59.98 |
+  | world map: pictures over 25 ms, with loading | 56, 54 | 32, 32 |
+  | ship battle, 34 s: pictures over 25 ms, with loading | 37 | 20 |
+  | sound gaps | 0 | 0 |
