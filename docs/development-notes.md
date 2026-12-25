@@ -4838,3 +4838,8 @@ Seen over the burning port (Ramirez, the reporter's slot 5): at 60 fps puffs of 
   same as before to the pixel. A world map fight (604) has 12% fewer wrong pixels. In the house 3 of 613 differ (54 pixels at
   most), in the throne room 1 of 444 (a name plate goes away).
 - `SKIES_INTERP_GAME_CAMERA=0` turns off the cuts and the motion from the game's camera, `SKIES_INTERP_LIMBS=0` the last part.
+
+## Launcher settings page on Android (2026-12-24)
+
+- With a large font or display size the tabs were cut off and boxes stood outside the panel. The tab row scrolls now, long
+  rows stay inside, and the buttons at the bottom stack when they don't fit (`recompcore-android-settings-narrow.patch`).

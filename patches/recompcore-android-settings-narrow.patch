@@ -1,0 +1,320 @@
+diff --git a/Source/Android/app/src/main/java/org/dolphinemu/dolphinemu/skies/SkiesSettingsPanel.kt b/Source/Android/app/src/main/java/org/dolphinemu/dolphinemu/skies/SkiesSettingsPanel.kt
+index de79779..1da3087 100644
+--- a/Source/Android/app/src/main/java/org/dolphinemu/dolphinemu/skies/SkiesSettingsPanel.kt
++++ b/Source/Android/app/src/main/java/org/dolphinemu/dolphinemu/skies/SkiesSettingsPanel.kt
+@@ -124,6 +124,12 @@ class SkiesSettingsPanel(
+     private val scale get() = textPercent / 100f
+     private fun dp(value: Float) = (value * density * scale).toInt()
+ 
++    // The rows' two columns, in pixels (show): 200 and 420 dp, narrower where the window is (a 4:3
++    // screen, large text)
++    private var labelWidth = 0
++    private var valueWidth = 0
++    private var rowWidth = 0  // all there is beside the labels
++
+     val isShowing get() = overlay != null
+ 
+     fun show() {
+@@ -142,8 +148,13 @@ class SkiesSettingsPanel(
+                 setStroke((1.5f * density).toInt(), Color.argb(56, 255, 255, 255))
+             }
+             setPadding(dp(26f), dp(20f), dp(26f), dp(16f))
++            clipToPadding = false  // the rows' scroll bar is in it
+         }
+         val width = minOf(metrics.widthPixels - (48 * density).toInt(), dp(900f))
++        val inner = width - 2 * dp(26f)
++        labelWidth = minOf(dp(200f), (inner * 0.38f).toInt())
++        rowWidth = inner - labelWidth
++        valueWidth = minOf(dp(420f), rowWidth)
+         root.addView(card, FrameLayout.LayoutParams(width, metrics.heightPixels - (40 * density).toInt(),
+             Gravity.CENTER))
+ 
+@@ -152,8 +163,8 @@ class SkiesSettingsPanel(
+             orientation = LinearLayout.HORIZONTAL
+             gravity = Gravity.CENTER_VERTICAL
+         }
+-        header.addView(text("Settings", 26f, Color.WHITE, bold = true),
+-            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
++        val title = text("Settings", 26f, Color.WHITE, bold = true).apply { isSingleLine = true }
++        header.addView(title, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+         val smaller = button("A-", BUTTON) { setTextPercent(textPercent - 10, true) }
+         smaller.isEnabled = textPercent > 80
+         header.addView(smaller)
+@@ -164,7 +175,14 @@ class SkiesSettingsPanel(
+         larger.isEnabled = textPercent < 160
+         header.addView(larger)
+         header.addView(View(activity), LinearLayout.LayoutParams(dp(18f), 1))
+-        header.addView(button("Close", BUTTON) { close() }.apply { minWidth = dp(110f) })
++        header.addView(button("Close", BUTTON) { close() }.apply { minWidth = minOf(dp(110f), inner / 4) })
++        // Large text on a narrow window: the title is smaller, so that it stays on its line
++        title.measure(0, 0)
++        val titleWidth = title.measuredWidth
++        header.measure(0, 0)
++        val room = inner - (header.measuredWidth - title.measuredWidth) - dp(12f)
++        if (titleWidth > room)
++            title.textSize = 26f * scale * maxOf(room, 1) / titleWidth
+         card.addView(header)
+ 
+         // Tabs
+@@ -183,10 +201,21 @@ class SkiesSettingsPanel(
+                     LinearLayout.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(6f) })
+             }
+         }
+-        // Scrolls sideways when the tabs don't fit (narrow screens, large text)
++        // Scrolls sideways when the tabs don't fit (narrow screens, large text): the side with more of
++        // them fades out, and the open one is in the middle (show makes the strip anew for each)
+         card.addView(android.widget.HorizontalScrollView(activity).apply {
+             isHorizontalScrollBarEnabled = false
++            isHorizontalFadingEdgeEnabled = true
++            setFadingEdgeLength(dp(48f))
+             addView(tabs)
++            addOnLayoutChangeListener(object : View.OnLayoutChangeListener {
++                override fun onLayoutChange(view: View, left: Int, top: Int, right: Int, bottom: Int,
++                                            oldLeft: Int, oldTop: Int, oldRight: Int, oldBottom: Int) {
++                    removeOnLayoutChangeListener(this)
++                    val open = tabButtons[tab]
++                    scrollTo(open.left - (view.width - open.width) / 2, 0)
++                }
++            })
+         })
+         card.addView(View(activity).apply { setBackgroundColor(Color.rgb(41, 87, 173)) },
+             LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
+@@ -198,8 +227,15 @@ class SkiesSettingsPanel(
+             setPadding(0, dp(8f), 0, dp(8f))
+         }
+         fillTab(rows)
+-        card.addView(ScrollView(activity).apply { addView(rows) },
+-            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
++        // The scroll bar is beside the rows, in the window's margin
++        val barWidth = dp(14f)
++        card.addView(ScrollView(activity).apply {
++            setPadding(0, 0, barWidth, 0)
++            scrollBarStyle = View.SCROLLBARS_OUTSIDE_OVERLAY
++            addView(rows)
++        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f).apply {
++            marginEnd = -barWidth
++        })
+ 
+         host.addView(root, FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+         overlay = root
+@@ -365,7 +401,7 @@ class SkiesSettingsPanel(
+                 }
+                 rows.addView(change, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT,
+                     LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+-                    marginStart = dp(200f)
++                    marginStart = labelWidth
+                     topMargin = dp(10f)
+                 })
+                 describe(rows, "Your own copy of the game: RVZ, ISO, GCM, GCZ, WIA or CISO. It is " +
+@@ -378,17 +414,14 @@ class SkiesSettingsPanel(
+                     val (label, value) = line.split(": ", limit = 2).let { it[0] to it.getOrElse(1) { "" } }
+                     rowLine(rows, label).addView(text(value, 15f, Color.WHITE))
+                 }
+-                val actions = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
+-                actions.addView(button("Copy device info", BUTTON) {
++                val actions = buttons(button("Copy device info", BUTTON) {
+                     val clipboard = activity.getSystemService(android.content.ClipboardManager::class.java)
+                     clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("Device info", info))
+                     android.widget.Toast.makeText(activity, "Device info copied", android.widget.Toast.LENGTH_SHORT).show()
+-                })
+-                actions.addView(View(activity), LinearLayout.LayoutParams(dp(10f), 1))
+-                actions.addView(button("Licences", BUTTON) { onLicences() })
++                }, button("Licences", BUTTON) { onLicences() })
+                 rows.addView(actions, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT,
+                     LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+-                    marginStart = dp(200f)
++                    marginStart = labelWidth
+                     topMargin = dp(14f)
+                 })
+                 describe(rows, "Something wrong? Copy the device info into your bug report: it says " +
+@@ -411,12 +444,12 @@ class SkiesSettingsPanel(
+             if (index == 0) {
+                 rowLine(rows, "Your saves").addView(text(line, 15f, Color.WHITE))
+             } else {
+-                rows.addView(text(line, 15f, Color.WHITE).apply { setPadding(dp(200f), dp(4f), 0, 0) })
++                rows.addView(text(line, 15f, Color.WHITE).apply { setPadding(labelWidth, dp(4f), 0, 0) })
+             }
+         }
+         if (importMessage.isNotEmpty()) {
+             rows.addView(text(importMessage, 15f, if (importOk) ACCENT else Color.rgb(255, 115, 102)).apply {
+-                setPadding(dp(200f), dp(10f), 0, 0)
++                setPadding(labelWidth, dp(10f), 0, 0)
+             })
+         }
+     }
+@@ -432,7 +465,7 @@ class SkiesSettingsPanel(
+             onChangeDataFolder()
+         }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT,
+             LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+-            marginStart = dp(200f)
++            marginStart = labelWidth
+             topMargin = dp(10f)
+         })
+         describe(rows, if (moved) "Your imported game, saves, save states and settings. Outside " +
+@@ -455,34 +488,29 @@ class SkiesSettingsPanel(
+             rowLine(rows, "HD textures").addView(text("Off", 16f, Color.WHITE))
+             describe(rows, "Import a texture pack below to play with HD textures.")
+         }
+-        val line = rowLine(rows, "Texture pack")
+-        line.addView(button("Import a texture pack…", BUTTON) {
++        rowLine(rows, "Texture pack").addView(buttons(button("Import a texture pack…", BUTTON) {
+             close()
+             onImportTexturePack()
+-        })
+-        if (imported.isNotEmpty()) {
+-            line.addView(View(activity), LinearLayout.LayoutParams(dp(10f), 1))
+-            line.addView(button("Remove", BUTTON) {
+-                close()
+-                onRemoveTexturePack()
+-            })
+-        }
++        }, if (imported.isEmpty()) null else button("Remove", BUTTON) {
++            close()
++            onRemoveTexturePack()
++        }))
+         describe(rows, "A Skies of Arcadia texture pack you downloaded, as its .7z or .zip file. " +
+             "Take its PNG download where there is one: phones can't load the DDS (BC7) one. " +
+             "Each import adds to what's imported: pick all of a pack's archives at once, or one " +
+             "at a time. Remove takes them all out.")
+         rows.addView(text(imported.ifEmpty { "Nothing imported yet." }, 15f, Color.WHITE).apply {
+-            setPadding(dp(200f), dp(8f), 0, 0)
++            setPadding(labelWidth, dp(8f), 0, 0)
+         })
+         val bc7 = if (imported.isNotEmpty()) SkiesNative.texturePackBc7() else 0
+         if (bc7 > 0) {
+             rows.addView(text("$bc7 of these are BC7 DDS textures, which most phones can't load: " +
+                 "they stay as they were. The pack's PNG download has them all.", 15f,
+-                Color.rgb(255, 115, 102)).apply { setPadding(dp(200f), dp(8f), 0, 0) })
++                Color.rgb(255, 115, 102)).apply { setPadding(labelWidth, dp(8f), 0, 0) })
+         }
+         if (importMessage.isNotEmpty() && tabName == "Graphics") {
+             rows.addView(text(importMessage, 15f, if (importOk) ACCENT else Color.rgb(255, 115, 102)).apply {
+-                setPadding(dp(200f), dp(10f), 0, 0)
++                setPadding(labelWidth, dp(10f), 0, 0)
+             })
+         }
+     }
+@@ -494,27 +522,22 @@ class SkiesSettingsPanel(
+      */
+     private fun dreamcastRows(rows: LinearLayout) {
+         val imported = SkiesNative.describeDreamcastMusic()
+-        val line = rowLine(rows, "Dreamcast disc")
+-        line.addView(button("Import a Dreamcast disc…", BUTTON) {
++        rowLine(rows, "Dreamcast disc").addView(buttons(button("Import a Dreamcast disc…", BUTTON) {
+             close()
+             onImportDreamcastMusic()
+-        })
+-        if (imported.isNotEmpty()) {
+-            line.addView(View(activity), LinearLayout.LayoutParams(dp(10f), 1))
+-            line.addView(button("Remove", BUTTON) {
+-                close()
+-                onRemoveDreamcastMusic()
+-            })
+-        }
++        }, if (imported.isEmpty()) null else button("Remove", BUTTON) {
++            close()
++            onRemoveDreamcastMusic()
++        }))
+         describe(rows, "Your own Skies of Arcadia Dreamcast disc, as a CHD file. Either disc has most " +
+             "of the music; import both for all of it. Eternal Arcadia, the Japanese release, also has " +
+             "the uncensored models.")
+         rows.addView(text(imported.ifEmpty { "Nothing imported yet." }, 15f, Color.WHITE).apply {
+-            setPadding(dp(200f), dp(8f), 0, 0)
++            setPadding(labelWidth, dp(8f), 0, 0)
+         })
+         if (importMessage.isNotEmpty()) {
+             rows.addView(text(importMessage, 15f, if (importOk) ACCENT else Color.rgb(255, 115, 102)).apply {
+-                setPadding(dp(200f), dp(10f), 0, 0)
++                setPadding(labelWidth, dp(10f), 0, 0)
+             })
+         }
+         if (imported.isNotEmpty()) {
+@@ -546,7 +569,7 @@ class SkiesSettingsPanel(
+                 describe(rows, "Import Eternal Arcadia, the Japanese Dreamcast release, above for the " +
+                     "original models and textures the Western releases changed.")
+             }
+-            rows.addView(text(uncensor, 15f, Color.WHITE).apply { setPadding(dp(200f), dp(8f), 0, 0) })
++            rows.addView(text(uncensor, 15f, Color.WHITE).apply { setPadding(labelWidth, dp(8f), 0, 0) })
+         }
+     }
+ 
+@@ -588,18 +611,14 @@ class SkiesSettingsPanel(
+                 if (SkiesDriverGuard.isKept(activity)) "" else "  (being tried)"
+         } else "The device's own"
+         rowLine(rows, "GPU driver").addView(text(current, 15f, Color.WHITE))
+-        val actions = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
+-        actions.addView(button("Choose driver…", BUTTON) { onPickDriver() })
+-        if (custom) {
+-            actions.addView(View(activity), LinearLayout.LayoutParams(dp(10f), 1))
+-            actions.addView(button("Use the device's own", BUTTON) {
++        val actions = buttons(button("Choose driver…", BUTTON) { onPickDriver() },
++            if (!custom) null else button("Use the device's own", BUTTON) {
+                 SkiesDriverGuard.useSystemDriver(activity)
+                 show()
+             })
+-        }
+         rows.addView(actions, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT,
+             LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+-            marginStart = dp(200f)
++            marginStart = labelWidth
+             topMargin = dp(8f)
+         })
+         describe(rows, "For Adreno devices, with the Vulkan renderer: a driver package (.zip, e.g. Mesa Turnip) can fix crashes " +
+@@ -647,11 +666,11 @@ class SkiesSettingsPanel(
+         val value = button("${textOf(current)}  ▾", FIELD, focusColor = FIELD_FOCUS) {}.apply {
+             gravity = Gravity.START or Gravity.CENTER_VERTICAL
+         }
+-        line.addView(value, LinearLayout.LayoutParams(dp(420f), LinearLayout.LayoutParams.WRAP_CONTENT))
++        line.addView(value, LinearLayout.LayoutParams(valueWidth, LinearLayout.LayoutParams.WRAP_CONTENT))
+         val list = LinearLayout(activity).apply {
+             orientation = LinearLayout.VERTICAL
+             visibility = View.GONE
+-            setPadding(dp(200f), dp(4f), 0, dp(4f))
++            setPadding(labelWidth, dp(4f), 0, dp(4f))
+         }
+         val pick = { choice: Choice ->
+             if (choice.value == current || write(choice.value)) {
+@@ -668,7 +687,7 @@ class SkiesSettingsPanel(
+                 openList = null
+                 value.requestFocus()
+             }.apply { gravity = Gravity.START or Gravity.CENTER_VERTICAL },
+-                LinearLayout.LayoutParams(dp(420f), LinearLayout.LayoutParams.WRAP_CONTENT))
++                LinearLayout.LayoutParams(valueWidth, LinearLayout.LayoutParams.WRAP_CONTENT))
+         }
+         value.setOnClickListener {
+             if (list.visibility == View.VISIBLE) {
+@@ -706,14 +725,32 @@ class SkiesSettingsPanel(
+             setPadding(0, dp(10f), 0, 0)
+         }
+         line.addView(text(label, 16f, Color.WHITE),
+-            LinearLayout.LayoutParams(dp(200f), LinearLayout.LayoutParams.WRAP_CONTENT))
++            LinearLayout.LayoutParams(labelWidth, LinearLayout.LayoutParams.WRAP_CONTENT))
+         rows.addView(line)
+         return line
+     }
+ 
++    /** A row's buttons side by side, or under each other where the window is too narrow for that. */
++    private fun buttons(first: Button, second: Button?): LinearLayout {
++        val line = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
++        line.addView(first)
++        if (second == null) return line
++        line.addView(second, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT,
++            LinearLayout.LayoutParams.WRAP_CONTENT).apply { marginStart = dp(10f) })
++        line.measure(0, 0)
++        if (line.measuredWidth > rowWidth) {
++            line.orientation = LinearLayout.VERTICAL
++            (second.layoutParams as LinearLayout.LayoutParams).apply {
++                marginStart = 0
++                topMargin = dp(8f)
++            }
++        }
++        return line
++    }
++
+     private fun describe(rows: LinearLayout, description: String) {
+         rows.addView(text(description, 13f, DESCRIPTION).apply {
+-            setPadding(dp(200f), dp(3f), 0, 0)
++            setPadding(labelWidth, dp(3f), 0, 0)
+         })
+     }
+ 
