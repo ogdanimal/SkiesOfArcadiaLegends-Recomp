@@ -4916,13 +4916,18 @@ Seen over the burning port (Ramirez, the reporter's slot 5): at 60 fps puffs of 
   further off (thin slivers of a copy that now lies on another); Europe 49 and 5; Japan 10 and 2 (a shorter run). The real
   pictures are the same, and so is a scene without trails.
 
-## The game's memcpy (2026-12-25)
+## The game's memcpy and heap search (2026-12-25)
 
 - `80005520` (the same on the three discs) copies byte by byte, and a module hands control back every 256 cycles: 64 bytes a
   time. Each recorded display list copies the GX state twice (`0x4F8` bytes each), so a model broken into 1,164 triangles copied
   3 MB a picture.
 - `copyloop.h` does whole dispatches of its two loops at once: the same bytes, registers, cycles and number of dispatches,
   and never past the next event. Nothing in the game or the modules changes.
-- `SKIES_COPY_LOOP=verify` lets the module do each dispatch and compares: a boss fight on each disc, 965,249, 1,082,493 and
-  2,272,345 of them, none different.
+- The heap looks for the best-fitting free block by walking its whole list (`80005BD0`, the same on the three discs), once
+  per triangle of a model that breaks apart: 3.7% of the game thread's time in the heavy part of Pirates' Wrath. The same
+  way: whole dispatches, but for the one that comes to the list's end. It reads memory only.
+- `SKIES_COPY_LOOP=verify` lets the module do each dispatch and compares: Pirates' Wrath on each disc, 4,836,598, 4,565,418 and
+  6,807,858 of them (10,732, 381,138 and 380,838 of the search), none different; 9.9 million on an ARM Mac, copies only.
+- A PC, Pirates' Wrath: 14 to 21% less of the game thread's time in the second after the model breaks, about 5% less over the
+  whole fight (two runs each, on a busy machine).
   `SKIES_COPY_LOOP=0` turns it off. The log's `[copyloop]` line counts.

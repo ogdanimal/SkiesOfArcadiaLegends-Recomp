@@ -1107,7 +1107,16 @@ struct CopyCheck
     std::memcpy(bytes.data(), g_ram + at, count);
     std::memcpy(g_ram + at, before.data(), count);
   }
-  void Compare(const copyloop::Loop& loop, const CPUState& c)
+  void PredictSearch(const CPUState& c)
+  {
+    std::memcpy(&want, &c, sizeof(want));
+    const u32 cycles = copyloop::SearchOnce(want, g_ram);
+    want.downcount = c.downcount - static_cast<s64>(cycles);
+    armed = cycles != 0;
+    copyloop::search_dispatches += armed;
+    at = count = 0;
+  }
+  void Compare(u32 pc, const CPUState& c)
   {
     if (!armed)
       return;
@@ -1119,7 +1128,7 @@ struct CopyCheck
     size_t k = 0;
     while (k < sizeof(c) && reinterpret_cast<const u8*>(&want)[k] == reinterpret_cast<const u8*>(&c)[k])
       ++k;
-    Log("[copyloop] differs at %08x: state byte %u of %u, memory %s, pc %08x, %u bytes\n", loop.pc, static_cast<unsigned>(k),
+    Log("[copyloop] differs at %08x: state byte %u of %u, memory %s, pc %08x, %u bytes\n", pc, static_cast<unsigned>(k),
         static_cast<unsigned>(sizeof(c)), std::memcmp(bytes.data(), g_ram + at, count) ? "differs" : "same", c.pc, count);
   }
 };
@@ -1265,10 +1274,26 @@ void RunCpu()
         continue;
       }
     }
+    const bool search = pc == copyloop::SEARCH && copyloop::search_here;
+    if (search && copyloop::mode == 1 && !s_watch_address && g_next_event > g_cycles && g_next_event != ~0ull)
+    {
+      u64 done = 0;
+      for (u32 cycles; g_cycles < g_next_event && (cycles = copyloop::SearchOnce(c, g_ram)) != 0; ++done)
+        Charge(c, cycles);
+      if (done)
+      {
+        dispatches += done;
+        ++copyloop::search_goes;
+        copyloop::search_dispatches += done;
+        continue;
+      }
+    }
     const copyloop::Before copy_before{c.gpr[4], c.gpr[6], c.gpr[5]};
     CopyCheck copy_check;
     if (copy && copyloop::mode == 2 && copy->bytes && c.gpr[5] > copy->bytes && copyloop::Usable(*copy, c, copy->bytes))
       copy_check.Predict(*copy, c);
+    else if (search && copyloop::mode == 2)
+      copy_check.PredictSearch(c);
 
     const bool decoded = pc - decoder <= 0x54c && mapdecode::current && !s_watch_address && map_decode(c, pc);
     if (!decoded && !s_module->dispatch(&c, pc))
@@ -1279,10 +1304,9 @@ void RunCpu()
     // The module's per-block cycle charges, at least one cycle per dispatch.
     const s64 charge = -c.downcount;
     if (copy)
-    {
       copyloop::Learn(*copy, copy_before, c, charge);
-      copy_check.Compare(*copy, c);
-    }
+    if (copy || search)
+      copy_check.Compare(pc, c);
     c.downcount = 0;
     Charge(c, charge > 0 ? static_cast<u64>(charge) : 1);
 
@@ -1302,6 +1326,8 @@ void RunCpu()
       copyloop::loops[0].bytes, copyloop::loops[1].bytes, static_cast<unsigned long long>(copyloop::dispatches),
       static_cast<unsigned long long>(copyloop::folds), static_cast<unsigned long long>(copyloop::checked),
       static_cast<unsigned long long>(copyloop::errors));
+  Log("[copyloop] heap search: %llu dispatches in %llu goes\n", static_cast<unsigned long long>(copyloop::search_dispatches),
+      static_cast<unsigned long long>(copyloop::search_goes));
   Log("[loadwait] %llu trips\n", static_cast<unsigned long long>(s_load_wait.trips));
   Log("[entrywait] %llu skips\n", static_cast<unsigned long long>(musicwait::entry_skips));
   Log("[tuning] acted: music on return %llu, music on entry %llu, voices %llu, headers %llu, %s, %s\n",
