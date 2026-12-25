@@ -143,6 +143,21 @@ bool GameStandsStillForCopy()
   return on && FindTuningDisc(ModuleGameId()) && Read32(Tuning().sound_copy_done) == 0;
 }
 
+// [Skies] SKIES_ARAM_UP=1 (off: not measured on a phone yet): while the picture shatters before a fight (the field's state 10, 0x28
+// after the map number on the three discs), the game installs the battle's music and then the party's first words, each inside one
+// picture, and stands still for the copy into sound memory. The bytes are there at once here too, so the interrupt comes after a
+// sixteenth of the time: that picture is ready 9 ms earlier, 4 ms for the words. The game's own pace is the same.
+u64 s_uploads_waited_for = 0;
+
+bool ShatterUpload()
+{
+  static const bool on = [] {
+    const char* v = std::getenv("SKIES_ARAM_UP");
+    return v && v[0] == '1';
+  }();
+  return on && FindTuningDisc(ModuleGameId()) && Read32(Tuning().mode) == 6 && Read32(Tuning().map + 0x28) == 10;
+}
+
 void AramDma()
 {
   s_control |= 0x200;  // DMAState
@@ -154,6 +169,11 @@ void AramDma()
   {
     ticks /= 16;
     ++s_copies_waited_for;
+  }
+  if (!to_ram && ShatterUpload())
+  {
+    ticks /= 16;
+    ++s_uploads_waited_for;
   }
   while (count >= 8)
   {
@@ -218,7 +238,7 @@ u8* Aram()
 
 std::string DspTuningReport()
 {
-  return "sound memory " + std::to_string(s_copies_waited_for);
+  return "sound memory " + std::to_string(s_copies_waited_for) + ", into it " + std::to_string(s_uploads_waited_for);
 }
 
 void DspInit()

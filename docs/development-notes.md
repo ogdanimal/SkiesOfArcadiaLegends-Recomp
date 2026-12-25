@@ -5107,3 +5107,16 @@ clouds with no ship, each for one picture right after a cut.
   are attached to the train car (opcode 0x6A), and those take its new place at once, before the camera is there.
 - One camera move after a cut changed a little (me247a, `7F0B49E3`): opcode 0x79 aims the start of its path with the lens it
   finds (320 / tan(lens / 2)), which was still the last shot's. Same ends, same length, same time.
+
+**The pictures before a fight at 60 fps (`SKIES_ARAM_UP=1`, off, 2026-12-25).** On the world map one picture of two refreshes 1.5 s
+before every fight (Snapdragon 8 Gen 2).
+
+- While the screen shatters the game installs the battle's music, then the party's first words, each inside one picture. The
+  small `.info` files are already read without the drive's jumps (`EntryInfoRead`). The rest is the copy into sound memory:
+  0.63 MB in 160 parts, 10 ms, and 4 ms for the words.
+- With the switch a copy's interrupt comes after a sixteenth of its time in the field's state 10: the picture is ready after
+  42 ms instead of 51, the words' after 37 instead of 41. The fight starts at the same time. It acts 289 to 292 times a
+  fight on the three discs. A fight can go another way (the time decides what the enemy picks), as with every faster load.
+- Off until a phone shows that it helps.
+- On the way back to the map the pieces of the map give no long picture. The two long ones are the scene's files and its sound
+  banks, both in the black.
