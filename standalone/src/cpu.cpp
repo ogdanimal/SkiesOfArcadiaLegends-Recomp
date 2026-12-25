@@ -962,7 +962,7 @@ void SkipTo(CPUState& c, u64 when)
 // At the frame-end wait with nothing to do: the loop's head, the loader entered from the loop, or
 // the return from it, while the retrace count is the last handled one and the loader's queue is
 // empty. With interrupts off the count can't move, so the loop runs as it is.
-// SKIES_LOAD_WAIT=1 (the Steam Deck tuning; addresses the USA's, tuning_disc.h has the others'): the loops that ask the drive for a file until it is there: its next
+// The addresses are the USA's (tuning_disc.h has the others'); SKIES_LOAD_WAIT=0 turns it off: the loops that ask the drive for a file until it is there: its next
 // part (0x801C6578 and 0x801C6EA0; a battle's models and a place's after it), and music and sound banks (music_wait.h
 // has the three calls; it knows a few files and jumps to the event itself, this takes the rest). They only look: a trip that leaves every
 // register as it was and takes as long as the one before is the same again until the next event, so whole trips are
@@ -1200,7 +1200,7 @@ void RunCpu()
   const char* load_option = std::getenv("SKIES_LOAD_WAIT");
   const TuningDisc& disc = Tuning();
   mapdecode::setup(disc);
-  const bool load_wait = load_option && !std::strcmp(load_option, "1") && FindTuningDisc(ModuleGameId());
+  const bool load_wait = !(load_option && load_option[0] == '0') && FindTuningDisc(ModuleGameId());
   const auto map_decode = disc.decoder_shift == TUNING_DISCS[1].decoder_shift ? MapDecode<TUNING_DISCS[1].decoder_shift> :
                           disc.decoder_shift == TUNING_DISCS[2].decoder_shift ? MapDecode<TUNING_DISCS[2].decoder_shift> :
                                                                                 MapDecode<0>;

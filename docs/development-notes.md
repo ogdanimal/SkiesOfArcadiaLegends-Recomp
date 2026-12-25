@@ -4990,5 +4990,18 @@ Seen over the burning port (Ramirez, the reporter's slot 5): at 60 fps puffs of 
 - `SKIES_VERTEX_LOOP=verify`, Pirates' Wrath: 790,996 dispatches on the USA disc, 690,932 on the European, 987,154 on the
   Japanese, a third of them to the end of a call, none different. Without the ends also on an ARM Mac and on a phone, three
   discs each: none different. USA town and fight: the same dispatches, cycles and pictures with it off and on.
-- A PC, a village, before the ends were done: the routine takes 4.45% of the game's thread instead of 6.54%. `SKIES_VERTEX_LOOP=0` turns it off. The
-  log's `[vertexloop]` line counts.
+- A PC, a village, before the ends were done: the routine takes 4.45% of the game's thread instead of 6.54%. Snapdragon 865,
+  60 fps mode, two pairs: village 16.7 and 16.3 -> 15.7 and 14.8 ms a field, world map no difference. `SKIES_VERTEX_LOOP=0`
+  turns it off. The log's `[vertexloop]` line counts.
+
+## Waiting loops at the start and at a load (2026-12-25)
+
+- In play the host dispatches about 1.1 million module pieces a second; in the first 1.5 seconds 22 to 25 million and while a
+  save loads 11 million, nearly all of them the game's loops that ask whether the drive is done. So a test added to
+  `RunCpu`'s loop costs nothing in play and shows there: with the copy loop's test a Snapdragon 865 lost 0.15 s of sound
+  time in the first second.
+- `LoadWait` (`SKIES_LOAD_WAIT`, until now only in the Deck tuning) is on for every platform; `=0` turns it off. From
+  power-on into the first fight, 34 s, off and on: USA 126.1 -> 85.4 million dispatches, Europe 128.0 -> 76.1 million, Japan
+  121.4 -> 74.0 million; the same cycles, wait skips, disc reads, pictures (one of Japan's 184 differs, one that varies
+  between two runs of the same program too) and 12 MB of memory at the end.
+- It doesn't know the wait of the first second (`0x8021A018`), nor most of the frame-end wait at the card load.
