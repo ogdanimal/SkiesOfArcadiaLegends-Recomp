@@ -2,7 +2,7 @@ diff --git a/Source/Android/app/build.gradle.kts b/Source/Android/app/build.grad
 index 27f39bc92e..fcf34d473b 100644
 --- a/Source/Android/app/build.gradle.kts
 +++ b/Source/Android/app/build.gradle.kts
-@@ -170,8 +170,12 @@ android {
+@@ -170,8 +170,15 @@ android {
                  ?: "dev build $skiesBuild"
          }
          buildTypes.getByName("debug") {
@@ -16,6 +16,9 @@ index 27f39bc92e..fcf34d473b 100644
 +                if (testSuffix != null) "Skies of Arcadia Legends (test)" else "Skies of Arcadia Legends")
          }
          buildTypes.getByName("release") {
++            // The same here: without it a release build made for a test has the players' app id and
++            // installs over their app
++            applicationIdSuffix = providers.gradleProperty("skiesAppIdSuffix").orNull
              resValue("string", "app_name_suffixed", "Skies of Arcadia Legends")
 diff --git a/Source/Android/app/src/main/AndroidManifest.xml b/Source/Android/app/src/main/AndroidManifest.xml
 index 8d23f5b2d9..f898de9968 100644

@@ -5,6 +5,7 @@
 #include "dolphin_state.h"
 #include "dsp_wait.h"
 #include "host.h"
+#include "copyloop.h"
 #include "state.h"
 
 #include "StaticRecompABI.h"
@@ -1067,9 +1068,66 @@ bool InFrameWait(const CPUState& c, u32 pc)
   return Read32(s_wait.counter) == Read32(s_wait.last) && Read32(s_wait.queue) == 0;
 }
 
+// A dispatch's cycles on the game's clock
+inline void Charge(CPUState& c, u64 cycles)
+{
+  g_processor_cycles += cycles;
+  if (g_overclock != 1.0f)
+  {
+    // The speed options' overclock (menu.cpp): the same code in fewer guest cycles
+    s_overclock_cycles += static_cast<double>(cycles) / g_overclock;
+    cycles = static_cast<u64>(s_overclock_cycles);
+    s_overclock_cycles -= static_cast<double>(cycles);
+  }
+  g_cycles += cycles;
+  s_tb_remainder += cycles;
+  c.timebase += s_tb_remainder / TIMER_RATIO;
+  s_tb_remainder %= TIMER_RATIO;
+}
+
+// SKIES_COPY_LOOP=verify: what copyloop.h would do for one dispatch, against what the module does
+struct CopyCheck
+{
+  bool armed = false;
+  CPUState want;
+  u32 at = 0, count = 0;
+  std::array<u8, 4096> bytes;
+  void Predict(const copyloop::Loop& loop, const CPUState& c)
+  {
+    count = loop.bytes;
+    if (count > bytes.size())
+      return;
+    armed = true;
+    at = (loop.step > 0 ? c.gpr[6] + 1 : c.gpr[6] - count) & 0x01FFFFFFu;
+    std::array<u8, 4096> before;
+    std::memcpy(before.data(), g_ram + at, count);
+    std::memcpy(&want, &c, sizeof(want));
+    copyloop::Copy(loop, want, g_ram, count);
+    want.downcount = c.downcount - static_cast<s64>(loop.cycles);
+    std::memcpy(bytes.data(), g_ram + at, count);
+    std::memcpy(g_ram + at, before.data(), count);
+  }
+  void Compare(const copyloop::Loop& loop, const CPUState& c)
+  {
+    if (!armed)
+      return;
+    ++copyloop::checked;
+    if (!std::memcmp(&want, &c, sizeof(want)) && !std::memcmp(bytes.data(), g_ram + at, count))
+      return;
+    if (++copyloop::errors > 4)
+      return;
+    size_t k = 0;
+    while (k < sizeof(c) && reinterpret_cast<const u8*>(&want)[k] == reinterpret_cast<const u8*>(&c)[k])
+      ++k;
+    Log("[copyloop] differs at %08x: state byte %u of %u, memory %s, pc %08x, %u bytes\n", loop.pc, static_cast<unsigned>(k),
+        static_cast<unsigned>(sizeof(c)), std::memcmp(bytes.data(), g_ram + at, count) ? "differs" : "same", c.pc, count);
+  }
+};
+
 void RunCpu()
 {
   CPUState& c = g_cpu;
+  copyloop::Setup();
   if (s_module->on_state_loaded)
     s_module->on_state_loaded(&c);
   u64 pollTick=0,pollRuns=0,pollEnd=0,pollStride=0,folded=0;
@@ -1185,6 +1243,33 @@ void RunCpu()
         pollKey = key;
       }
     }
+    // [copyloop.h] The game's memcpy: whole dispatches of its loop at once, up to the next event. Not the last one,
+    // which returns to the caller.
+    copyloop::Loop* const copy = copyloop::At(pc);
+    if (copy && copy->bytes && copyloop::mode == 1 && !s_watch_address && c.gpr[5] > copy->bytes &&
+        g_next_event > g_cycles && g_next_event != ~0ull)
+    {
+      const u32 most = (c.gpr[5] - 1) / copy->bytes;
+      if (copyloop::Usable(*copy, c, most * copy->bytes))
+      {
+        u32 done = 0;
+        do
+        {
+          Charge(c, copy->cycles);
+          ++done;
+        } while (done < most && g_cycles < g_next_event);
+        copyloop::Copy(*copy, c, g_ram, done * copy->bytes);
+        dispatches += done;
+        ++copyloop::folds;
+        copyloop::dispatches += done;
+        continue;
+      }
+    }
+    const copyloop::Before copy_before{c.gpr[4], c.gpr[6], c.gpr[5]};
+    CopyCheck copy_check;
+    if (copy && copyloop::mode == 2 && copy->bytes && c.gpr[5] > copy->bytes && copyloop::Usable(*copy, c, copy->bytes))
+      copy_check.Predict(*copy, c);
+
     const bool decoded = pc - decoder <= 0x54c && mapdecode::current && !s_watch_address && map_decode(c, pc);
     if (!decoded && !s_module->dispatch(&c, pc))
       Fatal("no recompiled code at %08x\n", pc);
@@ -1193,20 +1278,13 @@ void RunCpu()
 
     // The module's per-block cycle charges, at least one cycle per dispatch.
     const s64 charge = -c.downcount;
-    c.downcount = 0;
-    u64 cycles = charge > 0 ? static_cast<u64>(charge) : 1;
-    g_processor_cycles += cycles;
-    if (g_overclock != 1.0f)
+    if (copy)
     {
-      // The speed options' overclock (menu.cpp): the same code in fewer guest cycles
-      s_overclock_cycles += static_cast<double>(cycles) / g_overclock;
-      cycles = static_cast<u64>(s_overclock_cycles);
-      s_overclock_cycles -= static_cast<double>(cycles);
+      copyloop::Learn(*copy, copy_before, c, charge);
+      copy_check.Compare(*copy, c);
     }
-    g_cycles += cycles;
-    s_tb_remainder += cycles;
-    c.timebase += s_tb_remainder / TIMER_RATIO;
-    s_tb_remainder %= TIMER_RATIO;
+    c.downcount = 0;
+    Charge(c, charge > 0 ? static_cast<u64>(charge) : 1);
 
     // The module already moved pc/msr/srr to the vector; the flags only report it.
     c.exception = 0;
@@ -1220,6 +1298,10 @@ void RunCpu()
   }
   for(const auto& a:mapdecode::assets)Log("[mapdecode] %s mode=%d refills=%u attempts=%u accepted=%u verified=%u errors=%u bytes=%u bulk=%u\n",a.name,mapdecode::mode,a.refills,a.attempts,a.accepted,a.verified,a.errors,a.bytes,a.bulk);
   Log("[mapfold] %llu trips\n", static_cast<unsigned long long>(folded));
+  Log("[copyloop] mode %d: %u and %u bytes a dispatch, %llu dispatches in %llu goes; %llu checked, %llu differ\n", copyloop::mode,
+      copyloop::loops[0].bytes, copyloop::loops[1].bytes, static_cast<unsigned long long>(copyloop::dispatches),
+      static_cast<unsigned long long>(copyloop::folds), static_cast<unsigned long long>(copyloop::checked),
+      static_cast<unsigned long long>(copyloop::errors));
   Log("[loadwait] %llu trips\n", static_cast<unsigned long long>(s_load_wait.trips));
   Log("[entrywait] %llu skips\n", static_cast<unsigned long long>(musicwait::entry_skips));
   Log("[tuning] acted: music on return %llu, music on entry %llu, voices %llu, headers %llu, %s, %s\n",

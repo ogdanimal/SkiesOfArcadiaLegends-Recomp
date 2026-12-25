@@ -4887,7 +4887,7 @@ Seen over the burning port (Ramirez, the reporter's slot 5): at 60 fps puffs of 
   | world map fight | 291 of 610, 3,226,690 px | 275, 3,197,750 px |
   | house | 0 of 652 | 0 |
 
-  What is left are spells whose shapes and colours are new in every picture.
+  What is left are spells whose shapes and colours are new in every picture. (Later: mostly the trails below.)
 - **Cost on a Steam Deck** (four runs each, processor time): 0.9% more in a fight at 60 fps, 0.7% while turning, nothing at 30.
 - `SKIES_INTERP_EDGE=0` and `SKIES_INTERP_PARTS=0` turn the first two off.
 
@@ -4902,3 +4902,27 @@ Seen over the burning port (Ramirez, the reporter's slot 5): at 60 fps puffs of 
   from the code only: Yeligar's Voltigar and Obispo's Squid Ink are the same to the pixel before and after.
 - **Force a ship enemy's attack in a test:** its plan is at the pointer in `80347048`, 0x14 bytes a phase. Poking
   `FFFF0000 0000000S FFFF0000` into the first four before the first commands makes it use weapon S in each phase of turn 1.
+
+## 60 fps: trails (2026-12-25)
+
+- **What a trail is.** The game makes a task per picture that draws the moving model once more, stays where it was made and
+  fades (`8004B458`; Europe `8004B6C8`, Japan `8004B4A8`): the fans of blades of Vigoro's Irnagun, weapon swings. The new copy
+  is made one step ahead of the model.
+- **The fault.** Every older copy paired with itself. The newest had no picture before, so an in-between drew it where it
+  stands, ahead of its star, 30 times a second.
+- **Now** it comes out of the copy made before it: the nearest one within the model's own size, with the same draws in the
+  same order (`SKIES_INTERP_COPIES=0`: as before).
+- **Test** (`SKIES_INTERP_T=0`: each in-between against the picture before; Irnagun): USA 43 in-betweens closer, 5 a little
+  further off (thin slivers of a copy that now lies on another); Europe 49 and 5; Japan 10 and 2 (a shorter run). The real
+  pictures are the same, and so is a scene without trails.
+
+## The game's memcpy (2026-12-25)
+
+- `80005520` (the same on the three discs) copies byte by byte, and a module hands control back every 256 cycles: 64 bytes a
+  time. Each recorded display list copies the GX state twice (`0x4F8` bytes each), so a model broken into 1,164 triangles copied
+  3 MB a picture.
+- `copyloop.h` does whole dispatches of its two loops at once: the same bytes, registers, cycles and number of dispatches,
+  and never past the next event. Nothing in the game or the modules changes.
+- `SKIES_COPY_LOOP=verify` lets the module do each dispatch and compares: a boss fight on each disc, 965,249, 1,082,493 and
+  2,272,345 of them, none different.
+  `SKIES_COPY_LOOP=0` turns it off. The log's `[copyloop]` line counts.

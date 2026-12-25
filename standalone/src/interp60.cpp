@@ -37,6 +37,7 @@
 // SKIES_INTERP_LOCAL_SNAP (a jump snaps its object, or nearby object-less draws, not every draw with its texture),
 // SKIES_INTERP_CAMERA_PAIR (an object's alike pieces paired again by its motion or the camera's),
 // SKIES_INTERP_NEW_PIECES (pieces of the map that just came into the picture move with it),
+// SKIES_INTERP_COPIES (a trail's newest copy comes out of the one before it),
 // SKIES_INTERP_COLOURS (=0 off, or a mask, default 31: 4 direct vertex colours, 8 indexed colours and texture coordinates,
 // 16 direct texture coordinates, of paired draws blended like the positions, a coordinate that jumps (a flipbook cell) taking
 // the previous frame's for the first half of the way: the pyramid's torch glow quads scroll their coordinates through an
@@ -275,6 +276,7 @@ u64 s_stat_jumps_explained = 0;  // [Skies] paired draws past the jump test that
 u64 s_stat_collapsed = 0, s_stat_matrix_snaps = 0;  // draws and matrices snapped as turning round (issue #35)
 u64 s_stat_camera_paired = 0;  // [Skies] draws re-paired by the camera's motion (issue #24)
 u64 s_stat_camera_cuts = 0;    // [Skies] in-betweens dropped as camera cuts
+u64 s_stat_copies = 0;  // [Skies] draws of a trail's newest copy, blended from the copy before it
 u64 s_stat_tasked = 0, s_stat_kept_apart = 0, s_stat_by_number = 0, s_stat_by_part = 0, s_stat_moved = 0, s_stat_rigid_repaired = 0;  // draws with a known object; pairings refused as two objects'
 // Which game object drew each draw (the game's thread). Skies runs every object as a task (decomp
 // docs/draw.md: TaskRunAll calls each task's function, which updates and draws it), and the running task is
@@ -308,16 +310,16 @@ bool TasksOn()
 }
 
 // The game's addresses per region (USA; Europe and Japan from tools/dolmatch.py's map, exact matches):
-// the running task, TaskRunAll (0x244 bytes) and TaskRunDeferred (0x164 bytes)
+// the running task, TaskRunAll (0x244 bytes), TaskRunDeferred (0x164 bytes) and the function of a trail's copies
 struct TaskAddresses
 {
-  u32 running, run_all, run_deferred;
+  u32 running, run_all, run_deferred, trail_copy;
 };
 const TaskAddresses& Tasks()
 {
-  static constexpr TaskAddresses USA{0x80311A7C, 0x8022642C, 0x80226984};
-  static constexpr TaskAddresses EUR{0x803150FC, 0x802290DC, 0x80229634};
-  static constexpr TaskAddresses JAP{0x803114FC, 0x802261A4, 0x802266FC};
+  static constexpr TaskAddresses USA{0x80311A7C, 0x8022642C, 0x80226984, 0x8004B458};
+  static constexpr TaskAddresses EUR{0x803150FC, 0x802290DC, 0x80229634, 0x8004B6C8};
+  static constexpr TaskAddresses JAP{0x803114FC, 0x802261A4, 0x802266FC, 0x8004B4A8};
   const u8 code = DiscHeader()[3];  // the game id's region letter
   return code == 'P' ? EUR : code == 'J' ? JAP : USA;
 }
@@ -2445,6 +2447,102 @@ void BuildPlan(const Frame& cur_frame, const Frame& prev_frame, BlendPlan* plan)
         fits.erase(task);  // refitted from the new pairs
     }
   }
+  // [Skies] A trail's newest copy (Irnagun's fans of blades, weapon swings): the game makes a task per picture that draws
+  // the moving model once more, stays where it is made and fades. The new one has no picture before, so it stood at its
+  // place for the whole in-between, a step ahead of the model it follows, 30 times a second. It comes out of the copy
+  // made before it, the nearest one (within the model's own size), which has the same draws in the same order one step
+  // behind: it takes that one's partners. SKIES_INTERP_COPIES=0 turns it off.
+  static const bool copies_on = [] {
+    const char* env = std::getenv("SKIES_INTERP_COPIES");
+    return !env || env[0] != '0';
+  }();
+  static std::vector<u8> new_copy;  // by cur_frame.prims index
+  new_copy.assign(cur_frame.prims.size(), 0);
+  if (copies_on && rigid_moves)
+  {
+    struct Copy
+    {
+      Run run;
+      std::array<float, 3> at;  // its mean vertex
+      float size2;              // the vertices' mean squared distance from it
+      bool fresh;               // no picture before
+    };
+    static std::vector<Copy> copies;
+    copies.clear();
+    bool any = false;
+    const u32 copy_func = Tasks().trail_copy;
+    for (size_t at = 0; at < cur_tasks.size();)
+    {
+      const u32 task = cur_tasks[at].first;
+      const Run run = task_run(cur_tasks, task);
+      at += run.size();
+      if (cur_frame.prims[run.first->second].func != copy_func)
+        continue;
+      Copy copy{run, {0.0f, 0.0f, 0.0f}, 0.0f, task_run(prev_tasks, task).size() == 0};
+      float n = 0.0f, sum2 = 0.0f;
+      bool usable = true;
+      for (const auto& [unused, index] : run)
+      {
+        const Prim& prim = cur_frame.prims[index];
+        usable = usable && prim.pos_count == 3 &&
+                 (copy.fresh ? !partner[index] : partner[index] && layout_matches(prim, *partner[index]));
+        for (u32 v = 0; v < prim.num_vertices && usable; ++v)
+        {
+          const u8* p = cur_frame.stream.data() + prim.data_offset + v * prim.vertex_size + prim.pos_offset;
+          const float x[3] = {ReadFloat(p), ReadFloat(p + 4), ReadFloat(p + 8)};
+          if (x[0] == 0.0f && x[1] == 0.0f && x[2] == 0.0f)  // (strips the game left out: all zero)
+            continue;
+          for (u32 k = 0; k < 3; ++k)
+            copy.at[k] += x[k], sum2 += x[k] * x[k];
+          n += 1.0f;
+        }
+      }
+      if (!usable || n == 0.0f)
+        continue;
+      copy.size2 = sum2 / n;
+      for (u32 k = 0; k < 3; ++k)
+        copy.at[k] /= n, copy.size2 -= copy.at[k] * copy.at[k];
+      copies.push_back(copy);
+      any = any || copy.fresh;
+    }
+    for (size_t c = 0; c < copies.size() && any; ++c)
+    {
+      const Copy& fresh = copies[c];
+      if (!fresh.fresh)
+        continue;
+      const Copy* before = nullptr;
+      float best = fresh.size2;
+      for (const Copy& other : copies)
+      {
+        if (other.fresh || other.run.size() != fresh.run.size())
+          continue;
+        float d2 = 0.0f;
+        for (u32 k = 0; k < 3; ++k)
+          d2 += (other.at[k] - fresh.at[k]) * (other.at[k] - fresh.at[k]);
+        if (d2 > best)
+          continue;
+        // (a task's draws are in the order they are in the frame: the model's own, for both)
+        bool alike = true;
+        for (size_t i = 0; i < fresh.run.size() && alike; ++i)
+        {
+          const Prim& a = cur_frame.prims[fresh.run.first[i].second];
+          const Prim& b = cur_frame.prims[other.run.first[i].second];
+          alike = a.key == b.key && layout_matches(a, b);
+        }
+        if (alike)
+          best = d2, before = &other;
+      }
+      if (!before)
+        continue;
+      for (size_t i = 0; i < fresh.run.size(); ++i)
+      {
+        const u32 index = fresh.run.first[i].second;
+        partner[index] = partner[before->run.first[i].second];
+        new_copy[index] = 1;
+      }
+      s_stat_copies += fresh.run.size();
+    }
+  }
   for (size_t index = 0; index < cur_frame.prims.size(); ++index)
     if (!partner[index] || !layout_matches(cur_frame.prims[index], *partner[index]))
       move_with_object(index);
@@ -2701,7 +2799,7 @@ void BuildPlan(const Frame& cur_frame, const Frame& prev_frame, BlendPlan* plan)
       if (!load_had_partner[i])
         plan->new_loads.push_back(i);
     for (u32 i = 0; i < cur_frame.prims.size(); ++i)
-      if (!partner[i] && !moved_prim[i] && !ShowsOwnCopy(cur_frame, i))
+      if ((!partner[i] || new_copy[i]) && !moved_prim[i] && !ShowsOwnCopy(cur_frame, i))
         plan->new_prims.push_back(i);
   }
   // [Skies] A camera cut: the fitted camera turned more than 18 degrees in one frame right after a frame pair in which
@@ -4474,17 +4572,17 @@ void LogStats()
   if (s_stats)
   {
     Log("[interp] per blend %.1f draws, %.1f matrix loads (%.1f blended, %.1f changed), %.1f with "
-        "positions (%.1f blended, %.1f changed, %.2f paired across a texture change, %.2f snapped turning, %.2f matrices snapped turning, %.1f with their object, %.1f paired by number, %.1f by part, %.2f moved with their object, %.2f re-paired by it, %.2f re-paired by its or the camera's motion, %.2f kept apart, %.2f load groups by object, %.2f colours held, %.2f jumps explained, %.2f new pieces, %.3f camera cuts); ms per frame: keep real %.2f, blend %.2f, enter "
+        "positions (%.1f blended, %.1f changed, %.2f paired across a texture change, %.2f snapped turning, %.2f matrices snapped turning, %.1f with their object, %.1f paired by number, %.1f by part, %.2f moved with their object, %.2f re-paired by it, %.2f re-paired by its or the camera's motion, %.2f kept apart, %.2f load groups by object, %.2f colours held, %.2f jumps explained, %.2f new pieces, %.2f of new trail copies, %.3f camera cuts); ms per frame: keep real %.2f, blend %.2f, enter "
         "%.2f, feed %.2f, keep in-between %.2f, leave %.2f\n",
         s_stat_draws / 600.0, s_stat_loads / 600.0, s_stat_loads_blended / 600.0,
         s_stat_words_changed / 600.0, s_stat_prims / 600.0, s_stat_prims_blended / 600.0,
         s_stat_prims_changed / 600.0, s_stat_repaired / 600.0, s_stat_collapsed / 600.0, s_stat_matrix_snaps / 600.0,
-        s_stat_tasked / 600.0, s_stat_by_number / 600.0, s_stat_by_part / 600.0, s_stat_moved / 600.0, s_stat_rigid_repaired / 600.0, s_stat_camera_paired / 600.0, s_stat_kept_apart / 600.0, s_stat_loads_by_object / 600.0, s_stat_colours_held / 600.0, s_stat_jumps_explained / 600.0, s_stat_new_pieces / 600.0, s_stat_camera_cuts / 600.0, s_ms[0] / 600, s_ms[1] / 600, s_ms[2] / 600, s_ms[3] / 600,
+        s_stat_tasked / 600.0, s_stat_by_number / 600.0, s_stat_by_part / 600.0, s_stat_moved / 600.0, s_stat_rigid_repaired / 600.0, s_stat_camera_paired / 600.0, s_stat_kept_apart / 600.0, s_stat_loads_by_object / 600.0, s_stat_colours_held / 600.0, s_stat_jumps_explained / 600.0, s_stat_new_pieces / 600.0, s_stat_copies / 600.0, s_stat_camera_cuts / 600.0, s_ms[0] / 600, s_ms[1] / 600, s_ms[2] / 600, s_ms[3] / 600,
         s_ms[4] / 600, s_ms[5] / 600);
   }
   s_stat_loads = s_stat_prims = s_stat_loads_blended = s_stat_prims_blended = s_stat_words_changed =
       s_stat_draws = s_stat_prims_changed = s_stat_repaired = s_stat_collapsed = s_stat_matrix_snaps =
-      s_stat_tasked = s_stat_by_number = s_stat_by_part = s_stat_moved = s_stat_rigid_repaired = s_stat_camera_paired = s_stat_kept_apart = s_stat_loads_by_object = s_stat_colours_held = s_stat_jumps_explained = s_stat_new_pieces = s_stat_camera_cuts = 0;
+      s_stat_tasked = s_stat_by_number = s_stat_by_part = s_stat_moved = s_stat_rigid_repaired = s_stat_camera_paired = s_stat_kept_apart = s_stat_loads_by_object = s_stat_colours_held = s_stat_jumps_explained = s_stat_new_pieces = s_stat_copies = s_stat_camera_cuts = 0;
   std::fill(std::begin(s_ms), std::end(s_ms), 0.0);
 }
 }  // namespace
