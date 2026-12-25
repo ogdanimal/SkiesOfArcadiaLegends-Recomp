@@ -4956,3 +4956,20 @@ Seen over the burning port (Ramirez, the reporter's slot 5): at 60 fps puffs of 
 - The time slice's counters are in the generated functions' second argument, behind 5 words on x86-64 and 64 elsewhere
   (`FunctionEmitter::chainType`); `standalone/module/chain.h` has their places. The first ARM version (`f8d1ee2`) used the
   x86 ones; the unit test on a phone stopped at its first case. Run that test on a device after any change here.
+
+## Scalar floats inline (2026-12-25)
+
+- Every `fadds`, `fmuls`, `frsp`, compare and conversion was a call to an exact helper (`cpu_interpreter_float.c`): 5 to 8%
+  of the game's thread in the helpers alone, plus the calls. `dolrecomp-usual-floats.patch` puts each one's usual case into
+  the generated code: the same host operations in the same order, a result that is a zero or an ordinary number, the class
+  bits, FI and FR as the helper leaves them. Anything else (NaN, infinity, tiny results, a tie of a fused single, the first
+  inexact result) branches to the helper, which starts from the unchanged state.
+- USA module without a speed profile, three pairs of runs each, the game thread's time: town -11.7, -14.2, -9.3%; fight
+  -6.3, -7.5, -7.2%. The same cycles, dispatches and pictures (156 and 186).
+- `tools/sa-float-test.sh`: 600 random sequences against the longer code (`DOLRECOMP_LLVM_FLOAT=reference`), the whole CPU
+  state after each: no difference in millions of runs on x86-64 and x86-64-v3. `NDK=...` runs it on an Android device; on a
+  Mac it tests the Mac. It found one trap: with invalid operation exceptions on, a refused operation keeps its old value,
+  so its register is not proven to be a single (`provenSingle`). This game never turns them on, on any of the discs.
+- `ps_sum0/1` keep whichever of two different NaNs the compiler puts first, as before; the test leaves them out.
+- The code cache's key has the float mode in it, so old objects are not used again.
+- The functions changed, so the speed profiles (`pgo/*.profdata`) must be recorded again before a release build.

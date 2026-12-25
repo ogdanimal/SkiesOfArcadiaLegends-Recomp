@@ -1,0 +1,544 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -117,6 +117,7 @@
+         src/backend/llvm/instructions.cpp
+         src/backend/llvm/runtime.cpp
+         src/backend/llvm/floating_point.cpp
++        src/backend/llvm/scalar_usual.cpp
+         src/backend/llvm/fp_fixups.cpp
+         src/backend/llvm/fpr_state.cpp
+         src/backend/llvm/paired_single.cpp
+diff --git a/src/backend/llvm/emitter.h b/src/backend/llvm/emitter.h
+--- a/src/backend/llvm/emitter.h
++++ b/src/backend/llvm/emitter.h
+@@ -162,6 +162,8 @@
+   void emitLSWX(const DolIRInstruction &instruction);
+   llvm::Value *emitRuntimeBoundary(const DolIRInstruction &instruction);
+   void emitExactFloat(u64 descriptor);
++  void emitExactFloatCall(u64 descriptor);
++  bool emitUsualFloat(u64 descriptor);
+   void emitExactPaired(u64 descriptor);
+   llvm::Value *emitPSQ(const DolIRInstruction &instruction);
+   llvm::Value *emitKnownPSQ(const DolIRInstruction &instruction, u32 type,
+@@ -236,6 +238,11 @@
+   std::array<llvm::AllocaInst *, 32> pair_f64_{};
+   std::array<FPRepresentation, 32> fp_rep_{};
+   std::array<bool, 32> fp_exact_single_{};
++  // [Skies] A scalar operation wrote it. With invalid operation exceptions on
++  // (FPSCR[VE]) such a one keeps the old value, which can be any double: not
++  // proven to be a single for leaving out a multiplier's rounding.
++  std::array<bool, 32> fp_may_keep_old_ = {};
++  bool provenSingle(u32 reg) const;
+   std::array<bool, 32> fp_denormal_safe_{};
+   std::array<FPValueClass, 32> fp_value_class_{};
+   std::array<llvm::ConstantInt *, DOLIR_STATE_COUNT> known_state_{};
+diff --git a/src/backend/llvm/floating_point.cpp b/src/backend/llvm/floating_point.cpp
+--- a/src/backend/llvm/floating_point.cpp
++++ b/src/backend/llvm/floating_point.cpp
+@@ -13,6 +13,11 @@
+ 
+ 
+ void FunctionEmitter::emitExactFloat(u64 descriptor) {
++  if (!emitUsualFloat(descriptor))
++    emitExactFloatCall(descriptor);
++}
++
++void FunctionEmitter::emitExactFloatCall(u64 descriptor) {
+   auto op = static_cast<DolIRExactFloat>(descriptor & 0xFFu);
+   u32 d = (descriptor >> 8) & 0xFFu;
+   u32 a = (descriptor >> 16) & 0xFFu;
+@@ -48,6 +53,8 @@
+   fp_rep_[d] = FPRepresentation::Raw;
+   fp_exact_single_[d] = false;
+   fp_denormal_safe_[d] = false;
++  // [Skies] (what an earlier load proved is not true of the new value)
++  fp_value_class_[d] = FPValueClass::Unknown;
+ 
+   DolIRStateSlot destination = fprSlot(d);
+   Value *old = stateValue(destination);
+@@ -259,6 +266,7 @@
+     builder_.CreateStore(single, pair_f32_[d]);
+     fp_rep_[d] = FPRepresentation::PairF32;
+     fp_exact_single_[d] = true;
++    fp_may_keep_old_[d] = true;
+     fp_denormal_safe_[d] = true;
+   }
+ }
+diff --git a/src/backend/llvm/fp_fixups.h b/src/backend/llvm/fp_fixups.h
+--- a/src/backend/llvm/fp_fixups.h
++++ b/src/backend/llvm/fp_fixups.h
+@@ -13,4 +13,9 @@
+ llvm::Function *getPairFMANaNFixup(llvm::Module &module, llvm::Type *pairType);
+ llvm::Function *getPairFMARoundingFixup(llvm::Module &module);
+ 
++// [Skies] DOLRECOMP_LLVM_FLOAT=reference: the longer code for scalar operations,
++// loaded singles and multipliers that the shorter one is tested against
++// (tools/sa-float-test.sh). The same results. Part of the codegen fingerprint.
++bool referenceFloat();
++
+ } // namespace dolllvm
+diff --git a/src/backend/llvm/fpr_state.cpp b/src/backend/llvm/fpr_state.cpp
+--- a/src/backend/llvm/fpr_state.cpp
++++ b/src/backend/llvm/fpr_state.cpp
+@@ -51,6 +51,7 @@
+   builder_.CreateStore(lane1, state_[DOLIR_STATE_PS1_0 + reg]);
+   fp_rep_[reg] = FPRepresentation::PairF32;
+   fp_exact_single_[reg] = true;
++  fp_may_keep_old_[reg] = false;
+   fp_denormal_safe_[reg] = denormalSafe;
+   fp_value_class_[reg] = valueClass;
+ }
+@@ -64,6 +65,7 @@
+                        state_[DOLIR_STATE_PS1_0 + reg]);
+   fp_rep_[reg] = FPRepresentation::PairF64;
+   fp_exact_single_[reg] = exactSingle;
++  fp_may_keep_old_[reg] = false;
+   fp_denormal_safe_[reg] = false;
+   fp_value_class_[reg] = valueClass;
+ }
+@@ -214,6 +216,10 @@
+   return selected;
+ }
+ 
++bool FunctionEmitter::provenSingle(u32 reg) const {
++  return fp_exact_single_[reg] && !fp_may_keep_old_[reg] && !referenceFloat();
++}
++
+ void FunctionEmitter::updateFPRF(Value *lane0) {
+   if (!fastFP())
+     pending_fprf_ = lane0;
+diff --git a/src/backend/llvm/llvm_backend.cpp b/src/backend/llvm/llvm_backend.cpp
+--- a/src/backend/llvm/llvm_backend.cpp
++++ b/src/backend/llvm/llvm_backend.cpp
+@@ -1,3 +1,4 @@
++#include "backend/llvm/fp_fixups.h"
+ #include "backend/llvm/llvm_backend.h"
+ 
+ #include "backend/llvm/emitter.h"
+@@ -244,11 +245,12 @@
+       out, size,
+       "llvm=%s|triple=%s|cpu=%s|features=%s|native-abi=%u|mask-words=%u|"
+       "state-count=%u|calling=fastcc|control=pc32x2|return=i64-lanes|"
+-      "escape=sjlj|memory=proven-mem1-v1|cycles=return-or-chain|"
++      "escape=sjlj|memory=proven-mem1-v1|cycles=return-or-chain|float=%s|"
+       "x86-return-registers=3|"
+       "aarch64-return-registers=8|reloc=pic|pipeline=default-per-module",
+       LLVM_VERSION_STRING, profile.triple.c_str(), profile.cpu.c_str(),
+       profile.features.c_str(), DOLLLVM_NATIVE_ABI_VERSION,
+-      DOLIR_STATE_MASK_WORDS, DOLIR_STATE_COUNT);
++      DOLIR_STATE_MASK_WORDS, DOLIR_STATE_COUNT,
++      dolllvm::referenceFloat() ? "reference" : "usual-v1");
+   return written >= 0 && static_cast<size_t>(written) < size;
+ }
+diff --git a/src/backend/llvm/paired_fma.cpp b/src/backend/llvm/paired_fma.cpp
+--- a/src/backend/llvm/paired_fma.cpp
++++ b/src/backend/llvm/paired_fma.cpp
+@@ -43,7 +43,8 @@
+           architecturalMultiplier, architecturalMultiplier, {lane, lane});
+     }
+     Value *multiplier =
+-        single ? architecturalMultiplier
++        single || provenSingle(c) // [Skies] (24 bits already)
++               ? architecturalMultiplier
+                : forcePairedMultiplierPrecision(architecturalMultiplier);
+     Value *addend =
+         subtract ? builder_.CreateFNeg(architecturalAddend, "ps.fma.subtract")
+diff --git a/src/backend/llvm/paired_single.cpp b/src/backend/llvm/paired_single.cpp
+--- a/src/backend/llvm/paired_single.cpp
++++ b/src/backend/llvm/paired_single.cpp
+@@ -55,7 +55,8 @@
+     bool useSingle = singleMathSafe(a) && singleMathSafe(c);
+     Value *left = useSingle ? pairF32(a) : pairF64(a);
+     Value *architecturalRight = useSingle ? pairF32(c) : pairF64(c);
+-    Value *right = useSingle
++    // [Skies] (a single has 24 bits: rounding it to 25 changes nothing)
++    Value *right = useSingle || provenSingle(c)
+                        ? architecturalRight
+                        : forcePairedMultiplierPrecision(architecturalRight);
+     bool operandsFinite = finite(a) && finite(c);
+@@ -72,7 +73,8 @@
+     Value *left = useSingle ? pairF32(a) : pairF64(a);
+     Value *architecturalScalar = useSingle ? pairF32(c) : pairF64(c);
+     Value *scalarPair =
+-        useSingle ? architecturalScalar
++        useSingle || provenSingle(c)
++                  ? architecturalScalar
+                   : forcePairedMultiplierPrecision(architecturalScalar);
+     int lane = op == DOLIR_EXACT_PS_MULS1 ? 1 : 0;
+     Value *splat =
+@@ -231,6 +233,7 @@
+   }
+   reloadPair(d);
+   reloadState(DOLIR_STATE_FPSCR);
++  fp_value_class_[d] = FPValueClass::Unknown; // [Skies]
+   fp_rep_[d] = FPRepresentation::Raw;
+   fp_exact_single_[d] = false;
+   fp_denormal_safe_[d] = false;
+@@ -241,6 +244,7 @@
+     builder_.CreateStore(single, pair_f32_[d]);
+     fp_rep_[d] = FPRepresentation::PairF32;
+     fp_exact_single_[d] = true;
++    fp_may_keep_old_[d] = false;
+     fp_denormal_safe_[d] = true;
+   } else {
+     fp_rep_[d] = FPRepresentation::Raw;
+diff --git a/src/backend/llvm/psq_convert.cpp b/src/backend/llvm/psq_convert.cpp
+--- a/src/backend/llvm/psq_convert.cpp
++++ b/src/backend/llvm/psq_convert.cpp
+@@ -1,14 +1,18 @@
+ #include "backend/llvm/psq_convert.h"
+ 
++#include "backend/llvm/fp_fixups.h"
++
+ #include <llvm/IR/Constants.h>
+ #include <llvm/IR/Intrinsics.h>
++#include <llvm/IR/MDBuilder.h>
+ #include <llvm/IR/Module.h>
+ 
+ namespace dolllvm {
+ 
+ using namespace llvm;
+ 
+-Value *extendPSQFloat(IRBuilder<> &builder, Module &module, Value *bits) {
++static Value *extendAnyPSQFloat(IRBuilder<> &builder, Module &module,
++                                Value *bits) {
+   Type *i32 = Type::getInt32Ty(module.getContext());
+   Type *i64 = Type::getInt64Ty(module.getContext());
+   Value *x = builder.CreateZExt(bits, i64);
+@@ -56,6 +60,42 @@
+       Type::getDoubleTy(module.getContext()));
+ }
+ 
++// [Skies] A zero or a normal single, nearly every one, is widened by the host's
++// conversion: exact, and the same with denormals taken as zero. The others keep
++// the integer code (denormals, and NaNs the conversion would make quiet).
++Value *extendPSQFloat(IRBuilder<> &builder, Module &module, Value *bits) {
++  if (referenceFloat())
++    return extendAnyPSQFloat(builder, module, bits);
++  LLVMContext &context = module.getContext();
++  Type *f64 = Type::getDoubleTy(context);
++  Value *magnitude =
++      builder.CreateAnd(bits, builder.getInt32(0x7fffffff));
++  Value *plain = builder.CreateOr(
++      builder.CreateICmpULT(
++          builder.CreateSub(magnitude, builder.getInt32(0x00800000)),
++          builder.getInt32(0x7f000000)),
++      builder.CreateICmpEQ(magnitude, builder.getInt32(0)));
++  Function *function = builder.GetInsertBlock()->getParent();
++  BasicBlock *common = BasicBlock::Create(context, "psq_widen", function);
++  BasicBlock *rare = BasicBlock::Create(context, "psq_widen_rare", function);
++  BasicBlock *join = BasicBlock::Create(context, "psq_widen_join", function);
++  builder.CreateCondBr(plain, common, rare,
++                       MDBuilder(context).createBranchWeights(1000, 1));
++  builder.SetInsertPoint(common);
++  Value *widened = builder.CreateFPExt(
++      builder.CreateBitCast(bits, Type::getFloatTy(context)), f64);
++  builder.CreateBr(join);
++  builder.SetInsertPoint(rare);
++  Value *any = extendAnyPSQFloat(builder, module, bits);
++  builder.CreateBr(join);
++  BasicBlock *rareEnd = builder.GetInsertBlock();
++  builder.SetInsertPoint(join);
++  PHINode *result = builder.CreatePHI(f64, 2, "psq.wide");
++  result->addIncoming(widened, common);
++  result->addIncoming(any, rareEnd);
++  return result;
++}
++
+ Value *dequantizePSQInteger(IRBuilder<> &builder, Value *value, Value *scale,
+                             bool isSigned) {
+   Value *single = isSigned ? builder.CreateSIToFP(value, builder.getFloatTy())
+diff --git a/src/backend/llvm/scalar_usual.cpp b/src/backend/llvm/scalar_usual.cpp
+new file mode 100644
+--- /dev/null
++++ b/src/backend/llvm/scalar_usual.cpp
+@@ -0,0 +1,288 @@
++#include "backend/llvm/emitter.h"
++
++#include "backend/llvm/fp_fixups.h"
++
++#include <llvm/IR/Constants.h>
++#include <llvm/IR/Function.h>
++#include <llvm/IR/Intrinsics.h>
++#include <llvm/IR/MDBuilder.h>
++#include <llvm/IR/Module.h>
++
++#include <cstdlib>
++#include <cstring>
++
++namespace dolllvm {
++
++using namespace llvm;
++
++bool referenceFloat() {
++  static const bool reference = [] {
++    const char *mode = std::getenv("DOLRECOMP_LLVM_FLOAT");
++    return mode && std::strcmp(mode, "reference") == 0;
++  }();
++  return reference;
++}
++
++// [Skies] The usual case of the scalar operations, inline: what the helper of the
++// same name (GXRuntime cpu_interpreter_float.c) does there, the same host
++// operations in the same order, so the same bits. Usual: a result that is a zero
++// or an ordinary number, so no operand was infinite or a NaN, nothing is flushed
++// and no exception is raised. Everything else calls the helper, which starts from
++// the unchanged state.
++bool FunctionEmitter::emitUsualFloat(u64 descriptor) {
++  auto op = static_cast<DolIRExactFloat>(descriptor & 0xFFu);
++  u32 d = (descriptor >> 8) & 0xFFu;
++  u32 a = (descriptor >> 16) & 0xFFu;
++  u32 b = (descriptor >> 24) & 0xFFu;
++  u32 c = (descriptor >> 32) & 0xFFu;
++  u32 crfd = (descriptor >> 40) & 0xFFu;
++  if (fastFP() || referenceFloat())
++    return false;
++  const bool compare = op == DOLIR_EXACT_FCMPU || op == DOLIR_EXACT_FCMPO;
++  const bool convert = op == DOLIR_EXACT_FCTIWZ;
++  const bool round = op == DOLIR_EXACT_FRSP;
++  const bool fused = op >= DOLIR_EXACT_FMADD && op <= DOLIR_EXACT_FNMSUBS;
++  const bool multiply = op == DOLIR_EXACT_FMULS || op == DOLIR_EXACT_FMUL;
++  const bool add = op == DOLIR_EXACT_FADDS || op == DOLIR_EXACT_FADD;
++  const bool subtractOp = op == DOLIR_EXACT_FSUBS || op == DOLIR_EXACT_FSUB;
++  if (!compare && !convert && !round && !fused && !multiply && !add &&
++      !subtractOp)
++    return false;
++  const bool single = round || op == DOLIR_EXACT_FADDS ||
++                      op == DOLIR_EXACT_FSUBS || op == DOLIR_EXACT_FMULS ||
++                      (op >= DOLIR_EXACT_FMADDS && op <= DOLIR_EXACT_FNMSUBS);
++  constexpr u32 CLASS = 0x1Fu << 12, FI = 0x00020000u, FR = 0x00040000u,
++                XX = 0x02000000u;
++  Type *i32 = Type::getInt32Ty(context_);
++  Type *i64 = Type::getInt64Ty(context_);
++  Type *f32 = Type::getFloatTy(context_);
++  Type *f64 = Type::getDoubleTy(context_);
++  auto value = [&](u32 reg) {
++    return stateValue(static_cast<DolIRStateSlot>(DOLIR_STATE_FPR0 + reg));
++  };
++  auto number = [&](u32 bits) { return builder_.getInt32(bits); };
++  auto wide = [&](u64 bits) { return builder_.getInt64(bits); };
++  auto binary = [&](Intrinsic::ID id, Value *left, Value *right) {
++    return builder_.CreateConstrainedFPBinOp(id, left, right, nullptr,
++                                             "fp.usual", nullptr,
++                                             RoundingMode::Dynamic,
++                                             fp::ebIgnore);
++  };
++  auto toSingle = [&](Value *from) {
++    return builder_.CreateConstrainedFPCast(
++        Intrinsic::experimental_constrained_fptrunc, from, f32, nullptr,
++        "fp.single", nullptr, RoundingMode::Dynamic, fp::ebIgnore);
++  };
++  // The bits before: only what follows a compare or a conversion needs the
++  // class of the result before it, the others write their own
++  if (compare || convert)
++    materializeFPRF();
++  auto fpscr = [&] {
++    return builder_.CreateLoad(i32, state_[DOLIR_STATE_FPSCR]);
++  };
++
++  Value *usual = nullptr;
++  Value *result = nullptr; // float for the single results, double otherwise
++  Value *source = compare || convert || round ? nullptr : value(a);
++  Value *right = nullptr;
++  if (compare) {
++    source = value(a);
++    right = value(b);
++    usual = builder_.CreateFCmpORD(source, right);
++  } else if (convert) {
++    // (not -2^31 itself either: the conversion's own mark for "invalid")
++    source = value(b);
++    usual = builder_.CreateFCmpOLT(
++        builder_.CreateUnaryIntrinsic(Intrinsic::fabs, source),
++        ConstantFP::get(f64, 2147483648.0));
++  } else {
++    Value *tie = nullptr;
++    Value *roundable = nullptr;
++    if (round) {
++      source = value(b);
++      result = source;
++    } else if (add || subtractOp) {
++      result = binary(add ? Intrinsic::experimental_constrained_fadd
++                          : Intrinsic::experimental_constrained_fsub,
++                      source, value(b));
++    } else {
++      Value *multiplier = value(c);
++      if (single && !provenSingle(c)) {
++        // The multiplier's 25 bits; a denormal double rounds at another one
++        Value *bits = builder_.CreateBitCast(multiplier, i64);
++        roundable = builder_.CreateOr(
++            builder_.CreateICmpNE(
++                builder_.CreateAnd(bits, wide(0x7FF0000000000000ull)), wide(0)),
++            builder_.CreateICmpEQ(builder_.CreateShl(bits, 1), wide(0)));
++        bits = builder_.CreateAdd(
++            builder_.CreateAnd(bits, wide(0xFFFFFFFFF8000000ull)),
++            builder_.CreateAnd(bits, wide(0x0000000008000000ull)));
++        multiplier = builder_.CreateBitCast(bits, f64);
++      }
++      if (multiply) {
++        result = binary(Intrinsic::experimental_constrained_fmul, source,
++                        multiplier);
++      } else {
++        const bool subtract = op == DOLIR_EXACT_FMSUB ||
++                              op == DOLIR_EXACT_FNMSUB ||
++                              op == DOLIR_EXACT_FMSUBS ||
++                              op == DOLIR_EXACT_FNMSUBS;
++        Value *addend = value(b);
++        if (subtract)
++          addend = builder_.CreateFNeg(addend);
++        Function *fma = Intrinsic::getDeclaration(
++            &module_, Intrinsic::experimental_constrained_fma, {f64});
++        result = builder_.CreateConstrainedFPCall(
++            fma, {source, multiplier, addend}, "fp.fused",
++            RoundingMode::Dynamic, fp::ebIgnore);
++        if (single)
++          tie = builder_.CreateICmpEQ(
++              builder_.CreateAnd(builder_.CreateBitCast(result, i64),
++                                 wide(0x1FFFFFFFull)),
++              wide(0x10000000ull));
++      }
++    }
++    if (single)
++      result = toSingle(result);
++    if (op == DOLIR_EXACT_FNMADD || op == DOLIR_EXACT_FNMSUB ||
++        op == DOLIR_EXACT_FNMADDS || op == DOLIR_EXACT_FNMSUBS)
++      result = builder_.CreateFNeg(result);
++    if (single) {
++      // From twice the smallest normal single: nothing was rounded up into the
++      // normals
++      Value *magnitude = builder_.CreateAnd(builder_.CreateBitCast(result, i32),
++                                            number(0x7FFFFFFFu));
++      Value *zero =
++          round ? builder_.CreateICmpEQ(
++                      builder_.CreateShl(builder_.CreateBitCast(source, i64), 1),
++                      wide(0))
++                : builder_.CreateICmpEQ(magnitude, number(0));
++      usual = builder_.CreateOr(
++          builder_.CreateICmpULT(
++              builder_.CreateSub(magnitude, number(0x01000000u)),
++              number(0x7F800000u - 0x01000000u)),
++          zero);
++    } else {
++      Value *magnitude = builder_.CreateAnd(builder_.CreateBitCast(result, i64),
++                                            wide(0x7FFFFFFFFFFFFFFFull));
++      usual = builder_.CreateOr(
++          builder_.CreateICmpULT(
++              builder_.CreateSub(magnitude, wide(0x0010000000000000ull)),
++              wide(0x7FF0000000000000ull - 0x0010000000000000ull)),
++          builder_.CreateICmpEQ(magnitude, wide(0)));
++    }
++    if (roundable)
++      usual = builder_.CreateAnd(usual, roundable);
++    if (tie)
++      usual = builder_.CreateAnd(usual, builder_.CreateNot(tie));
++  }
++  Value *integer = nullptr;
++  Value *inexact = nullptr;
++  Value *widened = nullptr;
++  if (single)
++    widened = builder_.CreateFPExt(result, f64, "fp.wide");
++
++  BasicBlock *fast = BasicBlock::Create(context_, "fp_usual", function_);
++  BasicBlock *slow = BasicBlock::Create(context_, "fp_helper", function_);
++  BasicBlock *join = BasicBlock::Create(context_, "fp_join", function_);
++  MDNode *weights = MDBuilder(context_).createBranchWeights(1000, 1);
++  // An inexact frsp or fctiwz sets XX. Set already, the usual case: nothing else
++  // follows from it (FX and the summary bits come with the first one)
++  auto inexactOnlyWhenKnown = [&] {
++    BasicBlock *known =
++        BasicBlock::Create(context_, "fp_usual_known", function_);
++    Value *before = fpscr();
++    builder_.CreateCondBr(
++        builder_.CreateOr(builder_.CreateNot(inexact),
++                          builder_.CreateICmpNE(
++                              builder_.CreateAnd(before, number(XX)), number(0))),
++        known, slow, weights);
++    builder_.SetInsertPoint(known);
++  };
++  builder_.CreateCondBr(usual, fast, slow, weights);
++  builder_.SetInsertPoint(fast);
++  auto store = [&](u32 slot, Value *stored) {
++    builder_.CreateStore(stored, state_[slot]);
++  };
++  if (compare) {
++    Value *order = builder_.CreateSelect(
++        builder_.CreateFCmpOLT(source, right), number(8),
++        builder_.CreateSelect(builder_.CreateFCmpOGT(source, right), number(4),
++                              number(2)));
++    store(DOLIR_STATE_FPSCR,
++          builder_.CreateOr(
++              builder_.CreateAnd(fpscr(), number(~(0xFu << 12))),
++              builder_.CreateShl(order, 12)));
++    auto crSlot = static_cast<DolIRStateSlot>(DOLIR_STATE_CR0 + crfd);
++    store(crSlot, builder_.CreateZExtOrTrunc(
++                      order, type(dolir_state_type(crSlot))));
++  } else if (convert) {
++    integer = builder_.CreateFPToSI(source, i32);
++    inexact = builder_.CreateFCmpUNE(builder_.CreateSIToFP(integer, f64), source);
++    inexactOnlyWhenKnown();
++    // Truncated, so it never grew: FR is clear
++    store(DOLIR_STATE_FPSCR,
++          builder_.CreateOr(builder_.CreateAnd(fpscr(), number(~(FI | FR))),
++                            builder_.CreateSelect(inexact, number(FI),
++                                                  number(0))));
++    Value *negativeZero = builder_.CreateAnd(
++        builder_.CreateICmpEQ(integer, number(0)),
++        builder_.CreateICmpSLT(builder_.CreateBitCast(source, i64), wide(0)));
++    Value *bits = builder_.CreateOr(
++        builder_.CreateOr(builder_.CreateZExt(integer, i64),
++                          wide(0xFFF8000000000000ull)),
++        builder_.CreateSelect(negativeZero, wide(0x100000000ull), wide(0)));
++    store(DOLIR_STATE_FPR0 + d, builder_.CreateBitCast(bits, f64));
++  } else {
++    Value *extra = number(0);
++    u32 cleared = CLASS;
++    if (round) {
++      inexact = builder_.CreateFCmpUNE(widened, source);
++      inexactOnlyWhenKnown();
++      Value *grew = builder_.CreateFCmpOGT(
++          builder_.CreateUnaryIntrinsic(Intrinsic::fabs, widened),
++          builder_.CreateUnaryIntrinsic(Intrinsic::fabs, source));
++      extra = builder_.CreateOr(
++          builder_.CreateSelect(inexact, number(FI), number(0)),
++          builder_.CreateSelect(grew, number(FR), number(0)));
++    }
++    if (round || multiply)
++      cleared |= FI | FR;
++    Value *zero, *negative;
++    if (single) {
++      Value *bits = builder_.CreateBitCast(result, i32);
++      zero = builder_.CreateICmpEQ(builder_.CreateShl(bits, 1), number(0));
++      negative = builder_.CreateICmpSLT(bits, number(0));
++    } else {
++      Value *bits = builder_.CreateBitCast(result, i64);
++      zero = builder_.CreateICmpEQ(builder_.CreateShl(bits, 1), wide(0));
++      negative = builder_.CreateICmpSLT(bits, wide(0));
++    }
++    Value *classification = builder_.CreateSelect(
++        zero,
++        builder_.CreateSelect(negative, number(0x12u << 12), number(0x02u << 12)),
++        builder_.CreateSelect(negative, number(0x08u << 12),
++                              number(0x04u << 12)));
++    store(DOLIR_STATE_FPSCR,
++          builder_.CreateOr(
++              builder_.CreateOr(builder_.CreateAnd(fpscr(), number(~cleared)),
++                                classification),
++              extra));
++    store(DOLIR_STATE_FPR0 + d, single ? widened : result);
++    if (single) {
++      store(DOLIR_STATE_PS1_0 + d, widened);
++      builder_.CreateStore(builder_.CreateVectorSplat(2, result), pair_f32_[d]);
++    }
++  }
++  builder_.CreateBr(join);
++
++  builder_.SetInsertPoint(slow);
++  emitExactFloatCall(descriptor);
++  builder_.CreateBr(join);
++  builder_.SetInsertPoint(join);
++  // What the generator knows of the registers is now what the call left it to
++  // know: true of both ways
++  return true;
++}
++
++} // namespace dolllvm

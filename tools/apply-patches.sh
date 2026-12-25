@@ -28,7 +28,7 @@ apply $MG moderngekko-launcher-highlight.patch
 for p in $(grep -v '^#' "$P/recompcore.series"); do
   apply $RC recompcore-$p.patch
 done
-for p in mtmsr-entry gather-pipe llvm-cpu win64-sjlj-frame coff-uwtable halfword-byterev macho-sections fast-fp no-reservations; do
+for p in mtmsr-entry gather-pipe llvm-cpu win64-sjlj-frame coff-uwtable halfword-byterev macho-sections fast-fp no-reservations usual-floats; do
   apply $DR dolrecomp-$p.patch
 done
 # Highly Theoretical (the Dreamcast music's AICA), both builds; when it's checked out (CI's codegen jobs take
