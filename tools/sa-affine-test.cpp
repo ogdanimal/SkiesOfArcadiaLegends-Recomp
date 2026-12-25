@@ -34,7 +34,7 @@ CPUState fixture(){
 }
 void reject(){
  auto bad=[](CPUState c,Q skip=4){
-   Q chain[8]={0,0,0,0,0,0,5,skip};
+   Q chain[chain::WORDS]={};chain[BACK]=5;chain[PENDING]=skip;
    CPUState copy=c;
    assert(!SkiesTryAffine(&copy,chain,route));
    assert(!std::memcmp(&copy,&c,sizeof(c)));
@@ -81,9 +81,9 @@ int main(){
      else u=(u&0x807fffff)|((87+rng()%80)<<23);
      save32(ptr(A+4*j),u);
    }
-   Q x[8]={0,0,0,0,0,0,i%100,1+i%(MOST_CYCLES-2)};
+   Q x[chain::WORDS]={};x[BACK]=i%100;x[PENDING]=1+i%(MOST_CYCLES-2);
    CPUState fast;std::memcpy(&fast,&c,sizeof(c));
-   Q y[8];std::memcpy(y,x,sizeof(x));
+   Q y[chain::WORDS];std::memcpy(y,x,sizeof(x));
    std::array<B,0x1100> before,after;
    std::memcpy(before.data(),ptr(A),before.size());
    flush_to_zero(i%2);

@@ -4,6 +4,7 @@
 // slices end where they did. In the Linux x86-64 module only: SKIES_COPY=1, which the Steam Deck tuning sets
 // (standalone/src/deck_profile.cpp). Anything out of the ordinary is left to the routine. Linked with
 // -Wl,--wrap=func_80005500,--wrap=func_80005500_budget (tools/module-linux.sh); tools/sa-affine-test.sh compares the two.
+#include "chain.h"
 #include "moderngekko/cpu_state.h"
 #include <algorithm>
 #include <cstdint>
@@ -19,10 +20,7 @@ namespace
 static_assert(sizeof(CPUState) == 3560);
 constexpr uint32_t ENTRY = 0x80005520, UP = 0x80005538, DOWN = 0x8000555c;
 constexpr uint32_t RAM = 0x80000000, RAM_SIZE = 24 * 1024 * 1024;
-// The chain: cycles of the slice, times at the top of a loop, cycles not yet taken off the downcount. The loop goes on
-// at its top while both are within the limits
-constexpr int CYCLES = 5, BACK = 6, PENDING = 7;
-constexpr uint64_t MOST_CYCLES = 255, MOST_BACK = 2047;
+using namespace chain;
 
 bool InRam(uint32_t first, uint32_t size)
 {
@@ -86,6 +84,6 @@ extern "C" __attribute__((visibility("hidden"))) void __wrap_func_80005500_budge
 // What the dispatcher calls: every slice after the first comes in here
 extern "C" __attribute__((visibility("hidden"))) void __wrap_func_80005500(CPUState* cpu)
 {
-  uint64_t chain[8] = {};
+  uint64_t chain[chain::WORDS] = {};
   __wrap_func_80005500_budget(cpu, chain, uint64_t(cpu->lr & ~3u) << 32 | cpu->pc);
 }

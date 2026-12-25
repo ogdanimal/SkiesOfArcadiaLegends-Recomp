@@ -4,6 +4,7 @@
 // leaves them; anything out of the ordinary is declined and runs there (affine.S). SKIES_AFFINE=0 turns it off.
 // tools/sa-affine-test.sh compares the two. tools/module-linux.sh gives the disc's addresses: SKIES_AFFINE_ENTRY and
 // SKIES_AFFINE_CONSTANT (its 0.0, 1.0).
+#include "chain.h"
 #include "moderngekko/cpu_state.h"
 #include <bit>
 #include <cstdint>
@@ -20,6 +21,7 @@ namespace
 {
 using Word = uint32_t;
 using Chain = uint64_t;
+using chain::BACK, chain::CYCLES, chain::PENDING;
 using Byte = uint8_t;
 static_assert(sizeof(CPUState) == 3560);
 
@@ -29,7 +31,7 @@ constexpr Word ENTRY = SKIES_AFFINE_ENTRY, CONSTANT = SKIES_AFFINE_CONSTANT;
 // room to get past it.
 constexpr Word COUNT = 51, BEFORE = ((ENTRY | 511) + 1 - ENTRY) / 4;
 constexpr bool SPLIT = BEFORE < COUNT;
-constexpr Chain MOST_CYCLES = SPLIT ? 255 - BEFORE : 255;
+constexpr Chain MOST_CYCLES = SPLIT ? chain::MOST_CYCLES - BEFORE : chain::MOST_CYCLES;
 
 bool enabled()
 {
@@ -124,7 +126,8 @@ int concatenate(CPUState& c, Chain* chain, Word link)
   if (g_mem_write_journal || c.host_call || !c.ram || c.ram_size != 24u * 1024 * 1024 ||
       (c.hid2 & 0xa0000000u) != 0xa0000000u || !(c.msr & 0x2000) || (c.fpscr & 3) ||
       c.gqr[0] || c.reserve_valid || c.exception || c.lr != link || (link & 3) ||
-      chain[5] > MOST_CYCLES || chain[7] > MOST_CYCLES - chain[5] || (SPLIT && chain[6] >= 2047) ||
+      chain[CYCLES] > MOST_CYCLES || chain[PENDING] > MOST_CYCLES - chain[CYCLES] ||
+      (SPLIT && chain[BACK] >= chain::MOST_BACK) ||
       !valid(a) || !valid(b) || !valid(out) || !valid(sp) || sp > 0x817fffc0 ||
       overlaps_stack(a) || overlaps_stack(b) || overlaps_stack(out) || !plain_rounding())
     return 0;
@@ -178,10 +181,10 @@ int concatenate(CPUState& c, Chain* chain, Word link)
   c.fpscr = (c.fpscr & ~0x1f000u) | (classification << 12);
   c.pc = link;
   c.gpr[6] = CONSTANT;
-  c.downcount -= static_cast<int64_t>(COUNT + chain[7]);
-  chain[7] = 0;
+  c.downcount -= static_cast<int64_t>(COUNT + chain[PENDING]);
+  chain[PENDING] = 0;
   if (SPLIT)
-    ++chain[6];
+    ++chain[BACK];
   return 1;
 }
 }  // namespace

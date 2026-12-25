@@ -58,7 +58,7 @@ int CopyTest()
     }
     CPUState d;
     std::memcpy(&d, &c, sizeof(c));
-    uint64_t x[8] = {}, y[8] = {};
+    uint64_t x[WORDS] = {}, y[WORDS] = {};
     if (cases % 2)
     {
       x[CYCLES] = y[CYCLES] = rng() % 300;
@@ -83,7 +83,7 @@ int CopyTest()
         for (size_t i = 0; i < sizeof(c) / 4; ++i)
           if (uint32_t p = reinterpret_cast<uint32_t*>(&c)[i], q = reinterpret_cast<uint32_t*>(&d)[i]; p != q)
             std::fprintf(stderr, "  +%zx: %x, not %x\n", i * 4, p, q);
-        for (int i = 0; i < 8; ++i)
+        for (int i = 0; i < WORDS; ++i)
           if (x[i] != y[i])
             std::fprintf(stderr, "  chain %d: %d, not %d\n", i, int(x[i]), int(y[i]));
         return 1;
@@ -108,7 +108,7 @@ int CopyTest()
   c.gpr[3] = RAM + 0x1000;
   c.gpr[4] = RAM + 0x9000;
   c.gpr[5] = 1000;
-  uint64_t chain[8] = {};
+  uint64_t chain[WORDS] = {};
   const uint64_t next = Copy(c, chain, ENTRY);
   std::printf("memcpy: %u copies, %u slices the same (%u of them faster), memory %s; %u bytes at once\n", cases, slices, faster,
               same ? "the same" : "DIFFERENT", 1000 - c.gpr[5]);

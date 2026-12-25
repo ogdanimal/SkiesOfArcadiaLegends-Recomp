@@ -4949,3 +4949,6 @@ Seen over the burning port (Ramirez, the reporter's slot 5): at 60 fps puffs of 
 - In a running fight (34 s, each disc): the same cycles, dispatches and pictures with it off and on. (The crystal effect of
   Vigoro's fight differs in 1 to 3 pictures between any two runs, off or on.)
 - A PC, Pirates' Wrath: 6 to 12% less of the game thread's time in the heavy second, 4% over the whole fight.
+- The time slice's counters are in the generated functions' second argument, behind 5 words on x86-64 and 64 elsewhere
+  (`FunctionEmitter::chainType`); `standalone/module/chain.h` has their places. The first ARM version (`f8d1ee2`) used the
+  x86 ones; the unit test on a phone stopped at its first case. Run that test on a device after any change here.

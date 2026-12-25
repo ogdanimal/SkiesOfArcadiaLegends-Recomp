@@ -28,7 +28,8 @@ CLANG=clang TRIPLE=x86_64-pc-linux-gnu
 if [ -n "${NDK:-}" ]; then
   CLANG=$(ls "$NDK"/toolchains/llvm/prebuilt/*/bin/clang | head -1) TRIPLE=aarch64-unknown-linux-android24
 fi
-sed "s/PART/$PART/; s/TRIPLE/$TRIPLE/" <<'L' | "$CLANG" -x ir -O2 -c - -o "$T/original.o"
+# (--target: a clang made for another system, as the NDK's on macOS, would put its own in the place of the triple below)
+sed "s/PART/$PART/; s/TRIPLE/$TRIPLE/" <<'L' | "$CLANG" --target=$TRIPLE -x ir -O2 -c - -o "$T/original.o"
 target triple = "TRIPLE"
 declare hidden fastcc void @func_PART_budget(ptr, ptr, i64)
 declare hidden fastcc void @func_80005500_budget(ptr, ptr, i64)
