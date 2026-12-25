@@ -4915,6 +4915,12 @@ Seen over the burning port (Ramirez, the reporter's slot 5): at 60 fps puffs of 
   stands, ahead of its star, 30 times a second.
 - **Now** it comes out of the copy made before it: the nearest one within the model's own size, with the same draws in the
   same order (`SKIES_INTERP_COPIES=0`: as before).
+- **Fast stars** (2026-12-25). Irnagun's falling stars go 7 to 14 a picture and are 3 to 5 in size, so the copy before was too
+  far away for that, or another star's was nearer: 501 of 889 new copies in a minute of the fight had no partner. Old copies stand still, a
+  step apart, so the one before is halfway between the new one and the one before that. 25 or so are left, a trail's first
+  two. The game's own pictures are the same.
+- **A model that starts or ends a fade** (2026-12-25) is drawn twice, back faces and then front faces, and once at full
+  strength: 17 draws become 34. Both halves are the same strips in the same order, so both take the old ones as partners.
 - **Test** (`SKIES_INTERP_T=0`: each in-between against the picture before; Irnagun): USA 43 in-betweens closer, 5 a little
   further off (thin slivers of a copy that now lies on another); Europe 49 and 5; Japan 10 and 2 (a shorter run). The real
   pictures are the same, and so is a scene without trails.
@@ -4948,6 +4954,8 @@ Seen over the burning port (Ramirez, the reporter's slot 5): at 60 fps puffs of 
 - NEON: a plain multiply first, then fused steps, in the module's order (`-ffp-contract=off`, so nothing else is fused).
   Flush to zero is on in the game and must be accepted; inputs outside 2^-40 to 2^40 go to the old routine, so no step
   comes near a denormal.
+- Two more since ws55: a matrix times a vector (`PSMTXMultVec`) and the copy of a matrix (`PSMTXCopy`), same rules, the
+  addresses of all three in `tools/module-routines.sh`. `SKIES_AFFINE=product` turns only these two off.
 - `tools/sa-affine-test.sh`: 100,000 cases the same on each disc, half of them with flush to zero. With `NDK=...` it builds
   the test for Android and runs it on the device.
 - In a running fight (34 s, each disc): the same cycles, dispatches and pictures with it off and on. (The crystal effect of
@@ -5108,6 +5116,56 @@ clouds with no ship, each for one picture right after a cut.
 - One camera move after a cut changed a little (me247a, `7F0B49E3`): opcode 0x79 aims the start of its path with the lens it
   finds (320 / tan(lens / 2)), which was still the last shot's. Same ends, same length, same time.
 
+**More cuts, the light and the shadows (ws55, 2026-12-25).**
+
+- 9 more cuts whose late commands stand in front of the camera's, or two of whose commands hold the script for a frame
+  (`cutscene_order.S`: `BACK` and marks). Tried the same way, picture by picture; 8 others showed no gain and are left out.
+- The light shows at once and the camera a picture later, so where a script gives both in one frame the old shot's last
+  picture had the new light: a hall turned blue, or bright, for one picture. No order of the words helps, so the code keeps
+  the light back for a frame (`cutscene_light.S`). It acts at every cut with new light, in every scene.
+- The shadows on the ground read the light's direction from its record, not from the renderer: they get the old one too in
+  that frame. A flickering light is set from other places (script commands 0x83 and 0x84, and their step once a frame):
+  a sunset came over the ship's cockpit a picture too early. Those are held too. One drawer of the world map reads the ambient colour the same way; it's left alone, no scene cuts there.
+- Any change in the number of the game's instructions changes its random numbers (flames, lightning, how a ship sways): each
+  scene seeds them with the clock. Two builds are compared with that in mind.
+
+**A cut whose old shot is gone (2026-12-25).** In a third (`2CE2F718`, a cockpit) the next shot's sky is an effect, which
+shows at once. Two cuts give the old shot's file back in the frame of the camera's command:
+the opening's hall (`363AFD81`) turned black for a picture, the wedding (`E9CC6063`) lost all its people. Giving the file back
+a frame later brought the hall back, but its men had already been turned for the next shot. So the frontend doesn't show that
+picture at all: the one before stays for its time (`HeldCut`, video.cpp; it reads the key of the last camera command, `cs_shot`).
+
+The same cure holds for the other cuts with a wrong picture that the pictures proved, every one photographed in the running
+game, two pictures before the cut to three after it. `CUTS` lists each camera key with the pictures left out:
+
+- 1: the old shot's last picture. The people or the map are gone already, or stand where the next shot wants them.
+- 2: the new shot's first picture. Its light, its fog or its people come a picture later.
+- 4: the picture after that one.
+
+A second camera command in the same frame counts alone: the key at the frame's end is the one looked up.
+
+**A fight's camera cut (`HeldBattleCut`).** When the picture in which the fight's camera changes comes right after a frame in
+which a fighter leapt (more than 8 units; a step is never longer than 2.7), the fighter stands at the new place under the old
+camera: gone, or right in front of it. That picture isn't shown either.
+
+`SKIES_CUT_HOLD=0`: all of it as the game has it. `SKIES_CUT_LEAPS=1` logs the fight's cuts and leaps. In a frame-by-frame dump that number is missing.
+
+**Fast camera turns (2026-12-25).** At 60 fps the points went a straight way in the camera's view. In a turn of 50 degrees the
+world came 10% nearer in the middle, and the two layers of the ring under a fighter came apart: two rings. Now a point is
+blended in the world and the camera goes its part of the turn (`DecideTurn`, interp60.cpp), from 4 degrees a picture on, for
+what the camera's motion explains; gauges and menus stay as they were. When the camera's way leads through somebody's body,
+that in-between isn't made. `SKIES_INTERP_TURN=0`: as before.
+
+**Fighters without an in-between (ws55, 2026-12-25).** At 60 fps a picture of a fight now and then had no in-between, often
+just when a hit landed.
+
+- An in-between needs each draw's partner in the picture before, and a draw is known by its object: the task being run. The
+  game's word for that also says where the next new task goes, so it changes when the running task starts another one. A
+  fighter starts the hit's effects and then draws itself: all its draws counted as the effect's.
+- `ws_task` (`task_call.S`) is the task whose function was called, and the object inside it where one object runs others
+  itself (an effect's puffs, the world map's islands).
+- In 60 s with a fight: 12 pictures without an in-between before, 7 now, on the USA disc. The game's own pictures are the same.
+
 **The pictures of two refreshes around a map fight at 60 fps (2026-12-25, a Snapdragon 8 Gen 2 phone).** 55 to 57 in a run
 with four fights, the same ones in every run:
 
@@ -5117,8 +5175,9 @@ with four fights, the same ones in every run:
 - 12: the game stops for its files at the fight's start and on the way back.
 - 3 to 6: a big read right after a frame's end. The read runs on the game's thread for 10 ms and more, and the frame's
   replay for 60 fps is posted with the game's next token or retrace, so it waited for the read. Now `DmaRead` posts it before
-  a read of 64 KB or more (`VideoReleaseDeferred`; `SKIES_READ_REPLAY=0`: as before). Every picture and in-between is the
-  same on the three discs; the gain on a phone is still to be measured.
+  a read of 16 KB or more (`VideoReleaseDeferred`; `SKIES_READ_REPLAY=0`: as before). Every picture and in-between is the
+  same on the three discs. On an AYN Thor, 120 s with four fights, at 64 KB: replays later than 16 ms fell from 48 a run to
+  20, the latest from 36 to 22 ms, and one long picture after a fight is gone. Two more came behind reads of 20 KB.
 - No picture is lost after it's made. `AURORA_LATE_PRESENT_MS=0` changes nothing.
 - Tried and taken out again: a faster copy into sound memory while the screen shatters (`SKIES_ARAM_UP`, 773a21a). It acted
   in every fight, and the picture before the fight stayed as it was in 8 of 8.

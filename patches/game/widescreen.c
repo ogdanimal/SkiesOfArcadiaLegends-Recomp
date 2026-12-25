@@ -670,7 +670,7 @@ __attribute__((section(".trkcave_gap"))) int ws_banner_pull_in(int moved, float 
  * still), else a factor over 1 that follows how fast the camera turns. What is drawn inside the picture stays the same.
  * lbl_80345850 +8 to +0x14 are the view's right, left, upper and lower side at depth 1.
  *
- * ws_part tells the frontend which model is being drawn, for the same mode: the running task (lbl_80311A7C), how many
+ * ws_part tells the frontend which model is being drawn, for the same mode: the running task (ws_task), how many
  * models it has tested in this picture (left out or not, so a number stays with its part of a character or a map), and
  * the model. The test comes right before a model is drawn, but one without a sphere (a character's skin) isn't tested and
  * keeps the number before it; part's top bit says that model itself was left out. The frontend clears task at the end
@@ -680,7 +680,8 @@ __attribute__((section(".ws_part"), used)) struct {
   u32 task, count, part;
   const void *model;
 } ws_part;
-#define RUNNING_TASK (*(volatile u32 *)0x80311A7C)
+extern volatile u32 ws_task; /* task_call.S */
+#define RUNNING_TASK ws_task
 extern int fn_80288C68(const void *model);
 
 __attribute__((section(".trkcave_ws52"))) int ws_model_outside(const void *model) {

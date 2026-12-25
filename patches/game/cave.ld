@@ -32,9 +32,14 @@ SECTIONS
     KEEP(*(.late_bss_ws38))
     /* ws41: widescreen.c's ws_label_edge. */
     KEEP(*(.late_bss_ws41))
+    /* ws55: cutscene_light.S's cs_light. */
+    KEEP(*(.late_bss_ws55))
     /* widescreen.c's HUD width, then qol.c's and camera.c's input blocks, at fixed addresses
      * the frontend writes (Core/SkiesSettings.cpp, VideoCommon/SkiesMenu.cpp). */
-    ASSERT(. <= 0x80002E88, "patch data runs into ws_part at 0x80002E88")
+    ASSERT(. <= 0x80002E84, "patch data runs into ws_task at 0x80002E84")
+    /* task_call.S's ws_task (ws55; free before, so 0 in an older build's save state). */
+    . = 0x80002E84;
+    KEEP(*(.ws_task))
     /* widescreen.c's ws_part and ws_edge (ws52; free before, so 0 in an older build's save state). */
     . = 0x80002E88;
     KEEP(*(.ws_part))
@@ -82,11 +87,6 @@ SECTIONS
     *(.trkcave_ws52)
     /* cutscene_shots.c: last, the list grows */
     *(.trkcave_ws49_shots)
-    /* cutscene_order.S, ws54, at the area's end: the list above can still grow by what's left between them */
-    ASSERT(. <= ADDR(.trkcave3) + 0x868, "cutscene_shots.c's list runs into ws54's code")
-    . = ADDR(.trkcave3) + 0x868;
-    *(.trkcave_ws54)
-    *(.trkcave_ws54_rodata)
   }
   ASSERT(. <= 0x80254228, "ws49 / ws50 code doesn't fit in the fourth area (0x802537EC-0x80254228)")
   /* ws41: a third code area just before it, 0x80254228-0x802548E8 (0x6C0 bytes): MetroTRK's nub, event queue,
@@ -134,4 +134,13 @@ SECTIONS
   }
   ASSERT(. <= 0x80257AF8, "patch code doesn't fit in the MetroTRK area (0x802548E8-0x80257AF8)")
   /DISCARD/ : { *(.comment) *(.eh_frame) *(.note*) }
+  /* ws54 / ws55: a fifth code area, 0x80257C00-0x80259480 (0x1880 bytes): MetroTRK's exception handlers, context swap and
+   * target requests, up to TRKAccessFile (which the C library's console code calls and which stays). Only MetroTRK's own
+   * code and the vectors it installs reach them (checked on the three discs, tools/gamepatch.py TRK_CAVE4). The bytes from
+   * 0x80257AF8 on are TRK_flush_cache and a fill routine: left alone. */
+  .trkcave4 0x80257C00 : {
+    *(.trkcave4_text .trkcave4_text.*)
+    *(.trkcave4_rodata .trkcave4_rodata.*)
+  }
+  ASSERT(. <= 0x80259480, "code doesn't fit in the fifth area (0x80257C00-0x80259480)")
 }

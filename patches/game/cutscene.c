@@ -52,21 +52,7 @@ __attribute__((section(".late_bss_ws29"), used)) struct cs_shot cs_shot;
 /* The list (cutscene_shots.c) was here, in ".trkcave_late", from ws32 to ws48. A jump and as many bytes stay, so no
  * code after it moves: a save state brings back addresses. */
 __asm__(".section .trkcave_late,\"ax\",@progbits\n"
-        "cs_shot_list:\n  b cs_shot_aspect_ws49\n"
-        /* ws54: cutscene_order.S's moves, in those bytes. r3 the camera command, r4 the row, r5 the Sleep, r7 and r8 the
-         * row's moves and their end, r9 the block's end. A move turns the a words at r5 behind the b after them. */
-        "  .global cs_order_move\n"
-        "cs_order_move:\n"
-        "  lbz 10, 0(7)\n  lbz 11, 1(7)\n"
-        "  add 12, 10, 11\n  slwi 12, 12, 2\n  add 12, 12, 5\n  addi 12, 12, -4\n" /* the last of the a + b words */
-        "  slwi 11, 11, 2\n  mtctr 10\n"
-        "1:  lwz 0, 0(5)\n  mr 6, 5\n" /* a times: the first word to the end */
-        "2:  lwzu 10, 4(6)\n  stw 10, -4(6)\n  cmplw 6, 12\n  blt 2b\n"
-        "  stw 0, 0(12)\n  bdnz 1b\n"
-        "  add 5, 5, 11\n  addi 7, 7, 2\n  cmplw 7, 8\n  blt cs_order_move\n"
-        "  lbz 0, 5(4)\n  andi. 0, 0, 0x80\n  beqlr\n" /* an If before the moved words: nearer to its other branch */
-        "  lwz 0, -4(9)\n  subf 0, 11, 0\n  stw 0, -4(9)\n  blr\n"
-        "  .space 148 - (. - cs_shot_list)\n  .text\n");
+        "cs_shot_list:\n  b cs_shot_aspect_ws49\n  .space 144\n  .text\n");
 int cs_shot_list(int map, u32 key);
 static inline int cs_shot_aspect(int map, u32 key) {
   const int aspect = cs_shot_list(map, key);

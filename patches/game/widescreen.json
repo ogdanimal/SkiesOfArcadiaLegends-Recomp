@@ -17,6 +17,8 @@
     "battle_load.S",
     "cutscene_shots.c",
     "cutscene_order.S",
+    "cutscene_light.S",
+    "task_call.S",
     "unpack.c"
   ],
   "symbols": {
@@ -31,6 +33,7 @@
     "GXSetProjection": "0x80251F8C",
     "GXSetScissor": "0x802523B4",
     "memcpy": "0x80005520",
+    "light_way": "0x8030E8B0",
     "TextFlush": "0x801E1F3C",
     "TextDrawNode": "0x801E236C",
     "TextPrintNumber": "0x801E2B4C",
@@ -83,6 +86,60 @@
       "target": "memcpy",
       "to": "cs_script_copy",
       "why": "fn_801F7158 (the script loader): a script's code into its buffer, with the late halves of some camera cuts in the camera's frame (cutscene_order.S), after the European 50 Hz cutscene timing is made 60 Hz (pal60.c)"
+    },
+    {
+      "site": "0x80200C80",
+      "target": "fn_801D9864",
+      "to": "cs_light_53",
+      "why": "the script command 0x53 (light): noted for cs_light_out (cutscene_light.S)"
+    },
+    {
+      "site": "0x80200D94",
+      "target": "fn_801D995C",
+      "to": "cs_light_52",
+      "why": "the script command 0x52 (ambient light): the same"
+    },
+    {
+      "site": "0x80200790",
+      "target": "fn_801D995C",
+      "to": "cs_light_52",
+      "why": "the script command 0x83 (ambient light by keys: a fire's flicker): the same"
+    },
+    {
+      "site": "0x80200604",
+      "target": "fn_801D9864",
+      "to": "cs_light_53",
+      "why": "the script command 0x84 (light by keys): the same"
+    },
+    {
+      "site": "0x80211890",
+      "target": "fn_801D995C",
+      "to": "cs_light_52",
+      "why": "the next step of the ambient light's keys, once a frame after the scripts: the same"
+    },
+    {
+      "site": "0x80211A9C",
+      "target": "fn_801D9864",
+      "to": "cs_light_53",
+      "why": "the next step of the light's keys: the same"
+    },
+    {
+      "site": "0x8020042C",
+      "target": "fn_801D9728",
+      "to": "cs_light_85",
+      "why": "the script command 0x85 (a point light by keys): the same"
+    },
+    {
+      "site": "0x80211CF0",
+      "target": "fn_801D9728",
+      "to": "cs_light_85",
+      "why": "the next step of a point light's keys: the same"
+    },
+    {
+      "site": "0x80101A44",
+      "target": "fn_801DA0AC",
+      "to": "cs_light_out",
+      "why": "the field, once a frame after the scripts: the light goes to the renderer, a frame later at a camera cut"
     },
     {
       "site": "0x8021882C",
@@ -273,6 +330,44 @@
       "target": "VIWaitForRetrace",
       "to": "qol_wait_retrace",
       "why": "fn_801DC420: the retrace wait (qol.c, battle speed)"
+    }
+  ],
+  "replace_words": [
+    {
+      "site": "0x80211344",
+      "word": "80A40000",
+      "to": "cs_order_op",
+      "why": "the script thread's read of a command's opcode, lwz r5, 0(r4): a command marked with bit 15 (cutscene_order.S) runs as if the prefix command stood in front of it, without holding the frame"
+    },
+    {
+      "site": "0x80118D24",
+      "word": "3B230080",
+      "to": "cs_light_shadow",
+      "why": "an actor's shadow, addi r25, r3, 0x80: the light's direction, a frame later at a camera cut too (cutscene_light.S)"
+    },
+    {
+      "site": "0x802265B4",
+      "word": "819E0000",
+      "to": "ws_task_call",
+      "why": "TaskRunAll's read of a task's function, lwz r12, 0(r30): notes the task being run (task_call.S)"
+    },
+    {
+      "site": "0x80226A84",
+      "word": "819D0000",
+      "to": "ws_task_call_deferred",
+      "why": "the same read in TaskRunDeferred, lwz r12, 0(r29) (task_call.S)"
+    },
+    {
+      "site": "0x8009E5C8",
+      "word": "4E800421",
+      "to": "ws_task_call_inside",
+      "why": "TaskRunChildList's call of an effect's child, bctrl (task_call.S)"
+    },
+    {
+      "site": "0x800C8758",
+      "word": "4E800421",
+      "to": "ws_task_call_inside",
+      "why": "the world map cell loader's call of its objects, bctrl (task_call.S)"
     }
   ],
   "redirect_calls": [
