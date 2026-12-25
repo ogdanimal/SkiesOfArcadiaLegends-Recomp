@@ -7,6 +7,7 @@
 #include "host.h"
 #include "state.h"
 
+#include <cstdlib>
 #include <cstring>
 
 namespace host
@@ -96,6 +97,24 @@ void UpdateInterrupts()
   const bool set = ((s_comcsr & COMCSR_RDSTINT) && (s_comcsr & COMCSR_RDSTINTMSK)) ||
                    ((s_comcsr & COMCSR_TCINT) && (s_comcsr & COMCSR_TCINTMSK));
   PiSetInterrupt(PI_INT_SI, set);
+}
+
+// The game took a controller's data. The console calls it old from then on, and PADRead fails (PAD_ERR_TRANSFER) until
+// the next field's poll. The game never asks twice in a field there; at a raised field speed it does, and it handles
+// the failure badly: it keeps the last frame's buttons, with the directions it made from the stick (on the world map
+// "D-pad pressed" is another view of the ship, issue 56), and takes a held button for a new press afterwards. So the
+// data stays good until the next poll, and the second read sees the same buttons: nothing newly pressed. Only a game
+// that waits for the interrupt needs it to go away. SKIES_PAD_AGAIN=0: as the console.
+void DataTaken(u32 ch)
+{
+  static const bool again = [] {
+    const char* env = std::getenv("SKIES_PAD_AGAIN");
+    return !env || std::strcmp(env, "0") != 0;
+  }();
+  if (again && !(s_comcsr & COMCSR_RDSTINTMSK))
+    return;
+  s_status &= ~RdstBit(ch);
+  UpdateInterrupts();
 }
 
 bool GetData(u32 ch, u32& hi, u32& lo)
@@ -292,12 +311,10 @@ u32 SiRead32(u32 offset)
     case 0:
       return s_ch[ch].out;
     case 4:
-      s_status &= ~RdstBit(ch);
-      UpdateInterrupts();
+      DataTaken(ch);
       return s_ch[ch].in_hi;
     default:
-      s_status &= ~RdstBit(ch);
-      UpdateInterrupts();
+      DataTaken(ch);
       return s_ch[ch].in_lo;
     }
   }

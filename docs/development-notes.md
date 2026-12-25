@@ -5077,3 +5077,19 @@ Sound gaps in the boss fight are no better: 6 and 8 before, 0 and 11 now (51 and
   Snapdragon 865: sound gaps at the card load 5 to 6 (20 to 24 ms) without the skip, 0 to 3 (up to 12 ms) with it; before
   the third second 90 (248 ms) and none. Snapdragon 8 Gen 2, three discs: one gap of 1 ms.
 - Not taken: the memory card's eleven loops. They read the clock for the reset button, so no two trips are the same.
+
+**The controller at a raised field speed (issue 56, 2026-12-25).** "Raise the field speed, move your ship: the camera changes."
+
+- At 1.5x to 3x a frame takes one screen refresh or none, so the game can read the controller twice between two of the
+  serial interface's polls. The console gives the data out once; the second `PADRead` fails (`PAD_ERR_TRANSFER`, -3).
+  USA at a held 3x: 98 failed reads of one of the two status buffers in 17 s.
+- `fn_801D6E58` does nothing for a controller that failed so: the last frame's block stays. By then `fn_801D74FC` has made
+  "direction newly pressed" bits from the stick in it, and the copy of the block it hands on (`lbl_80311D1C`) now has
+  them as if they came from the D-pad. On the world map `fn_800C5530` takes the D-pad for "another view of the ship"
+  (`lbl_802E0F00`, `lbl_802E0F14`). It needs a failed read right after the frame a direction starts in, so it came and went.
+- The failed status is empty, so the next good read finds every held button newly pressed: at 3x one press of a button
+  counted 4 to 6 times, at 1.5x and 2x once or twice.
+- Now the data stays good until the next poll (`DataTaken`, hw_si.cpp; `SKIES_PAD_AGAIN=0` as before): the second read sees
+  the same buttons, nothing newly pressed.
+- Short pushes of the stick, false D-pad presses without / with it: 3x USA 7 / 0, Europe 8 / 0, Japan 6 / 0; 2x USA 2 / 0; 1.5x
+  USA 0 / 0 (63 pushes). Real presses at 1.5x, 2x and 3x: each counted once; at 1x the same as before.
