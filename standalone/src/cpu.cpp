@@ -21,6 +21,7 @@
 #include <cstring>
 #include <iterator>
 #include <string>
+#include <type_traits>
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
@@ -1051,7 +1052,10 @@ struct LoadWaits
       places[n++] = pc;
     for (const u32 pc : disc.waits)
       places[n++] = pc;
-    static_assert(std::size(disc.load_wait) + std::size(disc.music_wait) + std::size(disc.waits) == std::size(places));
+    // By type: to clang the size of a reference parameter's member is no constant
+    static_assert(std::extent_v<decltype(TuningDisc::load_wait)> + std::extent_v<decltype(TuningDisc::music_wait)> +
+                      std::extent_v<decltype(TuningDisc::waits)> ==
+                  std::extent_v<decltype(LoadWaits::places)>);
     asks[0] = disc.drive_state;
     asks[1] = disc.read_state;
     queue = disc.sound_queue;
