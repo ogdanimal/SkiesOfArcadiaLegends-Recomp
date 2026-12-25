@@ -291,6 +291,8 @@ int InterpReplayVideo();
 // frames before `id`.
 int InterpDisplayReplay(u64 id, float t, int slot);
 void InterpDisplayDrop(u64 id);
+// A frame that isn't shown (video.cpp's HeldCut): given back, the one before stays the next one's previous
+void InterpSkipVideo(const InterpHandoff& handoff);
 double InterpDisplayAllowed();  // in-betweens per frame that fit (the budget's; large: any number)
 int InterpMode();
 double VideoDisplayHz();

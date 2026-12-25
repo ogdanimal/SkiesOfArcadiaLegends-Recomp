@@ -532,11 +532,6 @@ int ColourMask()
   return mask;
 }
 
-bool ColoursOn()
-{
-  return ColourMask() != 0;
-}
-
 // How a word of an XF load is blended: floats (matrices, a light's attenuation, position and direction), a packed RGBA
 // colour (a light's, the chans' ambient and material), or not at all (the lights' unused words, the chans' other
 // settings: the current frame's stay)
@@ -1295,7 +1290,6 @@ void BuildPlan(const Frame& cur_frame, const Frame& prev_frame, BlendPlan* plan)
   static std::vector<u8> cur_load_aligned, prev_load_aligned;
   cur_load_aligned.assign(cur_frame.loads.size(), 0);
   prev_load_aligned.assign(prev_frame.loads.size(), 0);
-  bool by_object_pass = false;  // the second alignment, by object alone
   const auto blend_load = [&](const Load& load, const Load& match) {
     cur_load_aligned[static_cast<size_t>(&load - cur_frame.loads.data())] = 1;
     prev_load_aligned[static_cast<size_t>(&match - prev_frame.loads.data())] = 1;
@@ -1477,7 +1471,6 @@ void BuildPlan(const Frame& cur_frame, const Frame& prev_frame, BlendPlan* plan)
                std::tie(o.task, o.func, o.shape, o.address, o.count, o.index);
       }
     };
-    by_object_pass = true;
     static std::vector<Left> cur_left, prev_left;
     cur_left.clear();
     prev_left.clear();
@@ -2465,13 +2458,37 @@ void BuildPlan(const Frame& cur_frame, const Frame& prev_frame, BlendPlan* plan)
   // the moving model once more, stays where it is made and fades. The new one has no picture before, so it stood at its
   // place for the whole in-between, a step ahead of the model it follows, 30 times a second. It comes out of the copy
   // made before it, the nearest one (within the model's own size), which has the same draws in the same order one step
-  // behind: it takes that one's partners. SKIES_INTERP_COPIES=0 turns it off.
+  // behind: it takes that one's partners. A fast model's copies stand further apart (a falling star's), nearer to another
+  // one's. They stand still, a step apart: the one made before is halfway to the one before that. SKIES_INTERP_COPIES=0 turns it off.
   static const bool copies_on = [] {
     const char* env = std::getenv("SKIES_INTERP_COPIES");
     return !env || env[0] != '0';
   }();
   static std::vector<u8> new_copy;  // by cur_frame.prims index
   new_copy.assign(cur_frame.prims.size(), 0);
+  // An object that starts or ends a fade: the game draws the model twice for it (its back faces, then its front ones), and
+  // once at full strength. All of the draws again in the same order: both halves are the same strips.
+  if (copies_on)
+  {
+    for (size_t at = 0; at < cur_tasks.size();)
+    {
+      const u32 task = cur_tasks[at].first;
+      const Run run = task_run(cur_tasks, task), old = task_run(prev_tasks, task);
+      at += run.size();
+      const size_t n = run.size(), m = old.size();
+      if (m == 0 || (n != 2 * m && m != 2 * n) ||
+          cur_frame.prims[run.first->second].func != prev_frame.prims[old.first->second].func ||
+          std::all_of(run.begin(), run.end(), [&](const auto& draw) { return partner[draw.second]; }))
+        continue;
+      bool fits_all = true;
+      for (size_t i = 0; i < std::max(n, m) && fits_all; ++i)
+        fits_all = layout_matches(cur_frame.prims[run.first[i % n].second], prev_frame.prims[old.first[i % m].second]);
+      if (!fits_all)
+        continue;
+      for (size_t i = 0; i < n; ++i)
+        partner[run.first[i].second] = &prev_frame.prims[old.first[i % m].second];
+    }
+  }
   if (copies_on && rigid_moves)
   {
     struct Copy
@@ -2480,6 +2497,39 @@ void BuildPlan(const Frame& cur_frame, const Frame& prev_frame, BlendPlan* plan)
       std::array<float, 3> at;  // its mean vertex
       float size2;              // the vertices' mean squared distance from it
       bool fresh;               // no picture before
+    };
+    // Fills in `at` and `size2` from the vertices of the copy's draws; false when some can't be read
+    const auto place = [&](Copy& copy) {
+      float n = 0.0f, sum2 = 0.0f;
+      for (const auto& [unused, index] : copy.run)
+      {
+        const Prim& prim = cur_frame.prims[index];
+        if (prim.pos_count != 3 || prim.pos_format != FORMAT_FLOAT ||
+            !(copy.fresh ? !partner[index] : partner[index] && layout_matches(prim, *partner[index])))
+          return false;
+        const u8* data = cur_frame.stream.data() + prim.data_offset + prim.pos_offset;
+        for (u32 v = 0; v < prim.num_vertices; ++v, data += prim.vertex_size)
+        {
+          const float x[3] = {ReadFloat(data), ReadFloat(data + 4), ReadFloat(data + 8)};
+          if (x[0] == 0.0f && x[1] == 0.0f && x[2] == 0.0f)  // (strips the game left out: all zero)
+            continue;
+          for (u32 k = 0; k < 3; ++k)
+            copy.at[k] += x[k], sum2 += x[k] * x[k];
+          n += 1.0f;
+        }
+      }
+      if (n == 0.0f)
+        return false;
+      copy.size2 = sum2 / n;
+      for (u32 k = 0; k < 3; ++k)
+        copy.at[k] /= n, copy.size2 -= copy.at[k] * copy.at[k];
+      return true;
+    };
+    const auto distance2 = [](const std::array<float, 3>& a, const std::array<float, 3>& b) {
+      float d2 = 0.0f;
+      for (u32 k = 0; k < 3; ++k)
+        d2 += (a[k] - b[k]) * (a[k] - b[k]);
+      return d2;
     };
     static std::vector<Copy> copies;
     copies.clear();
@@ -2493,29 +2543,8 @@ void BuildPlan(const Frame& cur_frame, const Frame& prev_frame, BlendPlan* plan)
       if (cur_frame.prims[run.first->second].func != copy_func)
         continue;
       Copy copy{run, {0.0f, 0.0f, 0.0f}, 0.0f, task_run(prev_tasks, task).size() == 0};
-      float n = 0.0f, sum2 = 0.0f;
-      bool usable = true;
-      for (const auto& [unused, index] : run)
-      {
-        const Prim& prim = cur_frame.prims[index];
-        usable = usable && prim.pos_count == 3 &&
-                 (copy.fresh ? !partner[index] : partner[index] && layout_matches(prim, *partner[index]));
-        for (u32 v = 0; v < prim.num_vertices && usable; ++v)
-        {
-          const u8* p = cur_frame.stream.data() + prim.data_offset + v * prim.vertex_size + prim.pos_offset;
-          const float x[3] = {ReadFloat(p), ReadFloat(p + 4), ReadFloat(p + 8)};
-          if (x[0] == 0.0f && x[1] == 0.0f && x[2] == 0.0f)  // (strips the game left out: all zero)
-            continue;
-          for (u32 k = 0; k < 3; ++k)
-            copy.at[k] += x[k], sum2 += x[k] * x[k];
-          n += 1.0f;
-        }
-      }
-      if (!usable || n == 0.0f)
+      if (!place(copy))
         continue;
-      copy.size2 = sum2 / n;
-      for (u32 k = 0; k < 3; ++k)
-        copy.at[k] /= n, copy.size2 -= copy.at[k] * copy.at[k];
       copies.push_back(copy);
       any = any || copy.fresh;
     }
@@ -2526,25 +2555,35 @@ void BuildPlan(const Frame& cur_frame, const Frame& prev_frame, BlendPlan* plan)
         continue;
       const Copy* before = nullptr;
       float best = fresh.size2;
-      for (const Copy& other : copies)
-      {
+      // (a task's draws are in the order they are in the frame: the model's own, for both)
+      const auto alike = [&](const Copy& other) {
         if (other.fresh || other.run.size() != fresh.run.size())
-          continue;
-        float d2 = 0.0f;
-        for (u32 k = 0; k < 3; ++k)
-          d2 += (other.at[k] - fresh.at[k]) * (other.at[k] - fresh.at[k]);
-        if (d2 > best)
-          continue;
-        // (a task's draws are in the order they are in the frame: the model's own, for both)
-        bool alike = true;
-        for (size_t i = 0; i < fresh.run.size() && alike; ++i)
+          return false;
+        for (size_t i = 0; i < fresh.run.size(); ++i)
         {
           const Prim& a = cur_frame.prims[fresh.run.first[i].second];
           const Prim& b = cur_frame.prims[other.run.first[i].second];
-          alike = a.key == b.key && layout_matches(a, b);
+          if (a.key != b.key || !layout_matches(a, b))
+            return false;
         }
-        if (alike)
+        return true;
+      };
+      for (const Copy& other : copies)
+        if (const float d2 = distance2(other.at, fresh.at); d2 <= best && alike(other))
           best = d2, before = &other;
+      if (!before)
+      {
+        for (const Copy& last : copies)
+        {
+          if (!alike(last))
+            continue;
+          std::array<float, 3> second;
+          for (u32 k = 0; k < 3; ++k)
+            second[k] = 2.0f * last.at[k] - fresh.at[k];
+          for (const Copy& other : copies)
+            if (const float d2 = distance2(other.at, second); d2 <= best && &other != &last && alike(other))
+              best = d2, before = &last;
+        }
       }
       if (!before)
         continue;
@@ -4712,6 +4751,13 @@ int InterpFrameEndVideo(const InterpHandoff& handoff, int real_slot, u64 id, dou
     return -1;
   }
   return 0;
+}
+
+void InterpSkipVideo(const InterpHandoff& handoff)
+{
+  if (s_pending.frame)
+    InterpReplayVideo();
+  GiveBack(static_cast<Frame*>(handoff.frame));
 }
 
 int InterpReplayVideo()

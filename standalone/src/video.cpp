@@ -1312,7 +1312,7 @@ void VideoPrepareShaders()
       break;
     const bool down = AnyInputDown(&touch);
     const bool tapped = s_shader_prep_tapped.exchange(false, std::memory_order_acq_rel);
-    if ((down && !held || tapped) && shown)
+    if (((down && !held) || tapped) && shown)
     {
       skipped = true;
       break;
@@ -1517,7 +1517,28 @@ struct FrameEnd
   u32 xfb, vi_xfb;  // for SKIES_INTERP_TRACE
   bool fast;        // the game at speed (menu.cpp), and
   bool unseen;      // another of its pictures shows in this field already
+  bool held;        // HeldCut
 };
+// Some camera cuts of the cutscenes change more than the camera in the frame of its command. The camera's place shows a
+// picture after its command; a file given back takes its models along at once, and an effect shows at once. So one picture of
+// the old shot has no room (black), no people, or the next shot's sky, on the console too. That picture isn't shown, the one
+// before stays for its time. The game patch notes the camera command it saw last (patches/game/cutscene.h, cs_shot.key,
+// the same address on the three discs). SKIES_CUT_HOLD=0: as the game has it.
+bool HeldCut()
+{
+  static const bool on = [] {
+    const char* v = std::getenv("SKIES_CUT_HOLD");
+    return !v || v[0] != '0';
+  }();
+  constexpr u32 SHOT_KEY = 0x80002BE0;
+  static u32 s_last = 0;
+  const u32 key = Read32(WS_CONFIG) == 0x57534346 ? Read32(SHOT_KEY) : 0;
+  const bool cut = key != s_last;
+  s_last = key;
+  return on && cut && (key == 0x363AFD81 ||  // me201a: the opening, the hall of the prince's ship
+                       key == 0xE9CC6063 ||  // me250a, me298a: the wedding
+                       key == 0x2CE2F718);   // me241a: a cockpit, then the evening sky
+}
 // A battle at 3x or 4x draws up to 120 frames a second. The display takes one a field: the first to end in it is
 // presented, the others end without a present (which waits for the display at more than its rate, and the game for it).
 // SKIES_FAST_PRESENTS=1: every one, held as at normal speed (before).
@@ -1876,6 +1897,14 @@ void FrameEndVideo(const FrameEnd& end)
   if ((end.frame % 600) == 1)
     HdTexturesLog();
   ArmDrawLog(end.frame);
+  if (end.held)
+  {
+    Log("[video] frame %llu not shown: half of the next shot is in it\n", static_cast<unsigned long long>(end.frame));
+    InterpSkipVideo(end.interp);
+    aurora_backend_set_present_time(-1);  // (recompcore-gxruntime-unseen-frames.patch)
+    Present(-1);
+    return;
+  }
   // How far behind the throttle's clock the copy came (unthrottled runs have none)
   const double late_ms =
       end.wall.time_since_epoch().count() == 0
@@ -2089,7 +2118,7 @@ void VideoFrameEnd()
   // The previous frame's replay first, if no token or retrace came since
   PostDeferred();
   FrameEnd end{s_frames, WallForGuest(Now()), InterpFrameEndGame(), GpuXfbCopyAddress(),
-               ViXfbAddress() & 0x01FFFFFF, false, false};
+               ViXfbAddress() & 0x01FFFFFF, false, false, HeldCut()};
   end.fast = MenuInterpHeld() && Throttled() && !FastPresentsAll();
   end.unseen = end.fast && s_shown_field == s_fields;
   if (!end.unseen)

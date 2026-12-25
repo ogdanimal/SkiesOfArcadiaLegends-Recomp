@@ -587,7 +587,7 @@ bool DmaRead(u64 disc_offset, u32 source_length)
       const char* value = std::getenv("SKIES_READ_REPLAY");
       return !value || std::string_view(value) != "0";
     }();
-    if (release && length >= 64 * 1024)
+    if (release && length >= 16 * 1024)
       VideoReleaseDeferred();
     const auto start = timing ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
     const bool ok = dst && DiscRead(disc_offset, dst, length, timing ? &stats : nullptr);
