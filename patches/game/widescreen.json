@@ -16,6 +16,7 @@
     "texture_list.S",
     "battle_load.S",
     "cutscene_shots.c",
+    "cutscene_order.S",
     "unpack.c"
   ],
   "symbols": {
@@ -80,8 +81,8 @@
     {
       "site": "0x801F72A8",
       "target": "memcpy",
-      "to": "pal_script_copy",
-      "why": "fn_801F7158 (the script loader): a script's code into its buffer, the European 50 Hz cutscene timing made 60 Hz (pal60.c)"
+      "to": "cs_script_copy",
+      "why": "fn_801F7158 (the script loader): a script's code into its buffer, with the late halves of some camera cuts in the camera's frame (cutscene_order.S), after the European 50 Hz cutscene timing is made 60 Hz (pal60.c)"
     },
     {
       "site": "0x8021882C",

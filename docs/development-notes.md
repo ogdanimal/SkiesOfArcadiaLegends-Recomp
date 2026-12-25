@@ -5093,3 +5093,17 @@ Sound gaps in the boss fight are no better: 6 and 8 before, 0 and 11 now (51 and
   the same buttons, nothing newly pressed.
 - Short pushes of the stick, false D-pad presses without / with it: 3x USA 7 / 0, Europe 8 / 0, Japan 6 / 0; 2x USA 2 / 0; 1.5x
   USA 0 / 0 (63 pushes). Real presses at 1.5x, 2x and 3x: each counted once; at 1x the same as before.
+
+**One wrong picture at a camera cut (ws54, 2026-12-25).** It's the original's: in the opening a dark wall, a black picture,
+clouds with no ship, each for one picture right after a cut.
+
+- The scene scripts say "camera, Sleep 1, then the actors, the lens, the fog", as if the camera moved at once. But the
+  camera's command shows one picture after it's run, and so do the actors', the lens's and the fog's: those behind the Sleep
+  come a picture late. The light (opcodes 0x52, 0x53) does show at once: there the Sleep is right.
+- The game patch moves the late commands in front of the Sleep as a script is loaded (`patches/game/cutscene_order.S`): the
+  same words, the same length. 18 places in 8 scenes, on all three discs.
+- 31 places were tried, old against new, picture by picture. Kept: where the picture before the cut stayed the same and the
+  wrong one was gone. 11 showed nothing, or only a motion a picture sooner. One got worse (me107a, `B522384F`): other actors
+  are attached to the train car (opcode 0x6A), and those take its new place at once, before the camera is there.
+- One camera move after a cut changed a little (me247a, `7F0B49E3`): opcode 0x79 aims the start of its path with the lens it
+  finds (320 / tan(lens / 2)), which was still the last shot's. Same ends, same length, same time.

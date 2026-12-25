@@ -82,6 +82,11 @@ SECTIONS
     *(.trkcave_ws52)
     /* cutscene_shots.c: last, the list grows */
     *(.trkcave_ws49_shots)
+    /* cutscene_order.S, ws54, at the area's end: the list above can still grow by what's left between them */
+    ASSERT(. <= ADDR(.trkcave3) + 0x868, "cutscene_shots.c's list runs into ws54's code")
+    . = ADDR(.trkcave3) + 0x868;
+    *(.trkcave_ws54)
+    *(.trkcave_ws54_rodata)
   }
   ASSERT(. <= 0x80254228, "ws49 / ws50 code doesn't fit in the fourth area (0x802537EC-0x80254228)")
   /* ws41: a third code area just before it, 0x80254228-0x802548E8 (0x6C0 bytes): MetroTRK's nub, event queue,
