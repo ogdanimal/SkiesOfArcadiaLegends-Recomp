@@ -5031,6 +5031,21 @@ v0.95.0 is the released package, today's program a local build with game patch w
 
 The first 9 s are the waiting loops below. No fights: v0.95.0 stands still for part of the one these presses start.
 
+On a Snapdragon 865, 60 fps, two runs each, with the old speed profiles and the old number code in both, so without two of
+the gains above:
+
+| | v0.95.0 | Now |
+|---|---|---|
+| First 10 s from the start, game's thread, USA / Europe | 4.36 / 4.48 s | 2.9 / 3.1 s |
+| Sound gaps in them, USA / Europe | 34 to 42 / 50 to 52 | 0 to 4 / 2 |
+| Village, game's thread, USA / Europe | 75% / 80% of a core | 67% / 74% |
+| Village, slowest 5 s, Europe | 0.97x | 1.00x |
+| Boss fight (USA), game's thread | 68% | 66% |
+| Boss fight, pictures over 25 ms in a minute | 243 and 403 | 43 and 49 |
+| Boss fight, times 60 fps went off | 3 and 5 | 1 and 1 |
+
+Sound gaps in the boss fight are no better: 6 and 8 before, 0 and 11 now (51 and 20 ms, 0 and 40 ms).
+
 ## Waiting loops at the start and at a load (2026-12-25)
 
 - In play the host dispatches about 1.1 million module pieces a second; in the first 1.5 seconds 22 to 25 million and while a
