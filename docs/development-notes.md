@@ -4981,11 +4981,14 @@ Seen over the burning port (Ramirez, the reporter's slot 5): at 60 fps puffs of 
   Europe 802A4C4C, Japan 802A1D2C), found by a fingerprint of its code.
 - The module leaves it every 256 cycles, after 8 vertices, and the host dispatches its top again. `vertexloop.h` does those
   dispatches: the same registers, memory, FPSCR class and cycles, never past the next event. No linker trick, so it is there
-  on every platform and with every module. The first and last vertices of a call (eight together) stay the module's.
+  on every platform and with every module. A dispatch that begins inside a routine ends at its return, so a call's last one
+  (the vertices left, the saved registers from the stack, the return) is done whole too. Japan's module has a slice end in
+  the routine's end, reached with exactly eight vertices left: that one stays the module's, as does the start of a call.
 - The module's order of steps. On ARM the fused steps are NEON's; on x86-64 they are done in doubles with SSE2, so any
   processor will do, and a sum that lies half-way between two singles goes to the module. So does any number outside
   2^-40 to 2^40 but zero. That range has no room: with a wider one a sum could be a denormal.
-- `SKIES_VERTEX_LOOP=verify`, Pirates' Wrath: 521,074 dispatches on the USA disc, 456,937 on the European, 655,583 on the
-  Japanese, none different. USA town and fight: the same dispatches, cycles and pictures with it off and on.
-- A PC, a village: the routine takes 4.45% of the game's thread instead of 6.54%. `SKIES_VERTEX_LOOP=0` turns it off. The
+- `SKIES_VERTEX_LOOP=verify`, Pirates' Wrath: 790,996 dispatches on the USA disc, 690,932 on the European, 987,154 on the
+  Japanese, a third of them to the end of a call, none different. Without the ends also on an ARM Mac and on a phone, three
+  discs each: none different. USA town and fight: the same dispatches, cycles and pictures with it off and on.
+- A PC, a village, before the ends were done: the routine takes 4.45% of the game's thread instead of 6.54%. `SKIES_VERTEX_LOOP=0` turns it off. The
   log's `[vertexloop]` line counts.

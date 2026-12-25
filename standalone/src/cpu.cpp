@@ -1124,11 +1124,13 @@ struct CopyCheck
       return;
     std::memcpy(&want, &c, sizeof(want));
     at = c.gpr[4] & 0x01FFFFFFu;
-    count = vertexloop::TURNS * vertexloop::STRIDE;
+    count = std::min(c.ctr, vertexloop::TURNS) * vertexloop::STRIDE;
     std::array<u8, 4096> before;
     std::memcpy(before.data(), g_ram + at, count);
-    armed = vertexloop::Once(want, matrix, g_ram);
-    want.downcount = c.downcount - static_cast<s64>(vertexloop::CYCLES);
+    const u32 cycles = vertexloop::Once(want, matrix, g_ram);
+    armed = cycles != 0;
+    want.downcount = c.downcount - static_cast<s64>(cycles);
+    vertexloop::ends += armed && want.pc != vertexloop::top;
     std::memcpy(bytes.data(), g_ram + at, count);
     std::memcpy(g_ram + at, before.data(), count);
     vertexloop::checked += armed;
@@ -1358,13 +1360,15 @@ void RunCpu()
           vertexloop::Take(c, matrix))
       {
         u64 done = 0;
-        for (; g_cycles < g_next_event && c.ctr > vertexloop::TURNS && vertexloop::Once(c, matrix, g_ram); ++done)
-          Charge(c, vertexloop::CYCLES);
+        for (u32 cycles; c.pc == vertexloop::top && g_cycles < g_next_event && (cycles = vertexloop::Once(c, matrix, g_ram)) != 0;
+             ++done)
+          Charge(c, cycles);
         if (done)
         {
           dispatches += done;
           ++vertexloop::goes;
           vertexloop::dispatches += done;
+          vertexloop::ends += c.pc != vertexloop::top;
           continue;
         }
       }
@@ -1403,8 +1407,8 @@ void RunCpu()
       copyloop::loops[0].bytes, copyloop::loops[1].bytes, static_cast<unsigned long long>(copyloop::dispatches),
       static_cast<unsigned long long>(copyloop::folds), static_cast<unsigned long long>(copyloop::checked),
       static_cast<unsigned long long>(copyloop::errors));
-  Log("[vertexloop] mode %d at %08x: %llu dispatches in %llu goes; %llu checked, %llu differ\n", vertexloop::mode, vertexloop::top,
-      static_cast<unsigned long long>(vertexloop::dispatches), static_cast<unsigned long long>(vertexloop::goes),
+  Log("[vertexloop] mode %d at %08x: %llu dispatches in %llu goes, %llu to the end; %llu checked, %llu differ\n", vertexloop::mode, vertexloop::top,
+      static_cast<unsigned long long>(vertexloop::dispatches), static_cast<unsigned long long>(vertexloop::goes), static_cast<unsigned long long>(vertexloop::ends),
       static_cast<unsigned long long>(vertexloop::checked), static_cast<unsigned long long>(vertexloop::errors));
   Log("[copyloop] heap search: %llu dispatches in %llu goes\n", static_cast<unsigned long long>(copyloop::search_dispatches),
       static_cast<unsigned long long>(copyloop::search_goes));

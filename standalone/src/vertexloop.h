@@ -2,7 +2,8 @@
 // game's largest function after PSMTXConcat: 5 to 6% of its thread in a town, about 1,000 host instructions a vertex.
 // The module hands control back at the loop's top every 256 cycles, eight vertices, and most vertices are in calls of
 // more than that. Whole dispatches are done here at once, as in copyloop.h: the same registers, memory and cycles, never
-// past the next event. The start of a call and its last vertices stay the module's.
+// past the next event. So is a call's last one: the vertices left, the saved registers and the return, where the module's
+// dispatch ends too. The start of a call stays the module's, with the vertices that fit in its slice.
 //
 // The same single operations in the same order; the fused step in doubles, whose product is exact, so only a sum that
 // lies half-way between two singles could round differently: the module does those. So it does any number that is
@@ -28,12 +29,13 @@
 
 namespace host::vertexloop
 {
-constexpr u32 STRIDE = 24, TURNS = 8, CYCLES = 264;  // a dispatch from the loop's top back to it: 8 vertices of 33 cycles
+constexpr u32 STRIDE = 24, TURNS = 8, TURN_CYCLES = 33;  // from the loop's top back to it: 8 vertices, 264 cycles
+constexpr u32 END_CYCLES = 38, FRAME = 0x130;             // the routine's end, and its stack frame
 constexpr std::array<u32, 3> PLACES = {0x802A227C, 0x802A4C4C, 0x802A1D2C};
 constexpr u64 CODE = 0x115099e3e5875e49ull;  // FNV-1a over the loop's 32 instructions, the same on the three discs
 inline u32 top = 0;                          // the loop's address on this disc; 0: not here, or off
 inline int mode = 0;                         // 0 off, 1 on, 2 verify
-inline u64 goes = 0, dispatches = 0, checked = 0, errors = 0;
+inline u64 goes = 0, dispatches = 0, ends = 0, checked = 0, errors = 0;
 
 inline void Setup()
 {
@@ -136,7 +138,7 @@ inline bool Take(const CPUState& c, Matrix& out)
 inline bool Usable(const CPUState& c)
 {
   const u32 out = c.gpr[4], in = c.gpr[5], left = c.ctr;
-  if (left <= TURNS || left > 0x10000 || (c.fpscr & 3) || (c.hid2 & 0xa0000000u) != 0xa0000000u || !(c.msr & 0x2000) ||
+  if (!left || left > 0x10000 || (c.fpscr & 3) || (c.hid2 & 0xa0000000u) != 0xa0000000u || !(c.msr & 0x2000) ||
       c.gqr[0] || c.reserve_valid || ((in | out) & 3) || !PlainRounding())
     return false;
   const u32 bytes = left * STRIDE;
@@ -144,16 +146,16 @@ inline bool Usable(const CPUState& c)
   return plain(in) && plain(out) && (in == out || (in < out ? out - in : in - out) >= bytes);
 }
 
-// One dispatch, eight vertices (Usable said more are left). False, with nothing changed: the module's.
-inline bool Once(CPUState& c, const Matrix& matrix, u8* ram)
+// `turns` vertices, 1 to 8. False, with nothing changed: the module's.
+inline bool Turns(CPUState& c, const Matrix& matrix, u8* ram, u32 turns)
 {
   const auto& [x, y, z, w] = matrix.columns;
   const u8* in = ram + (c.gpr[5] & 0x01ffffffu);
   std::array<u8, TURNS * STRIDE + 4> made;
   // The last vertex's steps stay in f0 to f5 and f10 to f15, a register for each of the three rows
-  Four x_part, y_part, place, place_half, sum, y_half, normal, normal_half;
+  Four x_part{}, y_part{}, place{}, place_half{}, sum{}, y_half{}, normal{}, normal_half{};
   bool declined = false;
-  for (u32 i = 0; i < TURNS; ++i, in += STRIDE)
+  for (u32 i = 0; i < turns; ++i, in += STRIDE)
   {
     const Four point = Load(in), direction = Load(in + 8);  // x y z nx, z nx ny nz
     declined |= Unusual(point) || Unusual(direction);
@@ -193,10 +195,59 @@ inline bool Once(CPUState& c, const Matrix& matrix, u8* ram)
   const u32 bits = std::bit_cast<u32>(static_cast<float>(c.fpr[15]));
   const u32 kind = (bits & 0x7fffffffu) ? (bits >> 31 ? 0x08u : 0x04u) : (bits >> 31 ? 0x12u : 0x02u);
   c.fpscr = (c.fpscr & ~0x1f000u) | kind << 12;
-  std::memcpy(ram + (c.gpr[4] & 0x01ffffffu), made.data(), TURNS * STRIDE);
-  c.gpr[4] += TURNS * STRIDE;
-  c.gpr[5] += TURNS * STRIDE;
-  c.ctr -= TURNS;
+  std::memcpy(ram + (c.gpr[4] & 0x01ffffffu), made.data(), turns * STRIDE);
+  c.gpr[4] += turns * STRIDE;
+  c.gpr[5] += turns * STRIDE;
+  c.ctr -= turns;
   return true;
+}
+
+// The routine's end: f31 down to f14 from its stack frame, the first halves as the doubles they were, the second ones as
+// singles; and the return, where the dispatch ends.
+struct Saved
+{
+  static constexpr u32 FIRST = 14, COUNT = 18;
+  std::array<f64, COUNT> firsts, seconds;
+
+  bool Read(const CPUState& c, u32 written, u32 bytes)
+  {
+    const u32 frame = c.gpr[1];
+    if ((frame & 7) || frame < 0x80003000u || frame > 0x81800000u - FRAME - 16 || (c.lr & 3) ||
+        (written < frame + FRAME && frame < written + bytes))
+      return false;
+    for (u32 i = 0; i < COUNT; ++i)
+    {
+      const u32 at = frame + 0x10 + 0x10 * i, bits = Read32(at + 12), size = bits & 0x7fffffffu;
+      if (size && (size < 0x00800000u || size >= 0x7f800000u))
+        return false;
+      firsts[i] = std::bit_cast<f64>(static_cast<u64>(Read32(at)) << 32 | Read32(at + 4));
+      seconds[i] = std::bit_cast<f32>(bits);
+    }
+    return true;
+  }
+  void Return(CPUState& c) const
+  {
+    for (u32 i = 0; i < COUNT; ++i)
+    {
+      c.fpr[FIRST + i] = firsts[i];
+      c.ps1[FIRST + i] = seconds[i];
+    }
+    c.gpr[1] += FRAME;
+    c.pc = c.lr;
+  }
+};
+
+// One dispatch: its cycles, or 0 with nothing changed: the module's
+inline u32 Once(CPUState& c, const Matrix& matrix, u8* ram)
+{
+  const u32 left = c.ctr;
+  if (left > TURNS)
+    return Turns(c, matrix, ram, TURNS) ? TURNS * TURN_CYCLES : 0;
+  // (Japan's end has a slice end inside, which is reached after 8 vertices)
+  Saved saved;
+  if ((left == TURNS && top == PLACES[2]) || !saved.Read(c, c.gpr[4], left * STRIDE) || !Turns(c, matrix, ram, left))
+    return 0;
+  saved.Return(c);
+  return left * TURN_CYCLES + END_CYCLES;
 }
 }  // namespace host::vertexloop
