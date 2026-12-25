@@ -5003,6 +5003,33 @@ Seen over the burning port (Ramirez, the reporter's slot 5): at 60 fps puffs of 
 - The frame's length is averaged the same way now. With 6 ms added to every in-between (`SKIES_INTERP_STALL=1-99999:6`), 60 s
   with a fight on the world map: USA 2 times off -> none (67 in-betweens left out -> 0), Europe 3 -> 1 (95 -> 31; that one is a
   fight's start with 25 ms of work on the software renderer). With 40 ms for 200 frames it goes off and comes back as before.
+- On the phones, 120 s with three or four map fights: Snapdragon 8 Gen 2, three discs, 1, 2 and 2 times off -> none;
+  Snapdragon 865, USA, 1 -> none. No sound gaps in the fights before or after.
+
+## Long pictures at 60 fps that are meant to be (2026-12-25)
+
+Snapdragon 8 Gen 2, two minutes with three or four world map fights: 55 to 63 pictures stay up for two refreshes or more. The open
+map has 0 or 1 of them. The rest, from the same presses on a PC:
+
+- About 4 s after each return to the map, 90 ms: the map's sound banks (`m5980000`, `k8000002`) after the EXP screen. The
+  picture is black from 1 s before to just after it.
+- In a fight, two refreshes each: camera cuts, which have no in-between (`SKIES_INTERP_CUT_LOG=1`). Japan 24 in 58 s, turns
+  of 22 to 171 degrees, most in the battle's phases 3 and 4.
+- At a fight's start and return, up to 100 ms: loading, as before.
+- Not explained: one or two pictures of two refreshes 1.1 to 1.5 s before a fight, three or four as the map fades in.
+
+## Processor time since v0.95.0 (2026-12-25)
+
+The game's thread on a PC, older processor imitated (modules without AVX2, no FMA / AVX2 in glibc), 1/100 s, medians of four runs.
+v0.95.0 is the released package, today's program a local build with game patch ws53 and new speed profiles (not released yet):
+
+| | First 9 s | Standing in a town, 20 s |
+|---|---|---|
+| USA | 204 -> 42 (-80%) | 470 -> 369 (-22%) |
+| Europe | 235 -> 52 (-78%) | 652 -> 527 (-19%) |
+| Japan | 229 -> 48 (-79%) | 642 -> 518 (-19%) |
+
+The first 9 s are the waiting loops below. No fights: v0.95.0 stands still for part of the one these presses start.
 
 ## Waiting loops at the start and at a load (2026-12-25)
 
