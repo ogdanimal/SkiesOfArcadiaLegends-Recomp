@@ -11,25 +11,21 @@ OUT=$(realpath -m "${2:?usage: tools/module-linux.sh GENERATED_DIR BUILD_DIR}")
 D=$PWD/lib/ModernGekko/vendor/dolphin
 TABLES=()
 [ -n "${MODULE_TABLES_INC:-}" ] && TABLES=("-DMODULE_TABLES_INC=$(realpath "$MODULE_TABLES_INC")")
-# The module's matrix routine and memcpy have a faster path beside them (standalone/module/affine.cpp, copy.cpp), the first on
+# The module's matrix routines and memcpy have a faster path beside them (standalone/module/affine.cpp, copy.cpp), the first on
 # unless SKIES_AFFINE=0, the other with SKIES_COPY=1. The link needs the routines' symbols, so a changed code generator fails here,
-# not in the game. The matrix routine's address, the part of the generated code it begins in, and its constants differ
-# per disc; memcpy is at the same place on all three.
+# not in the game. The matrix routines' addresses differ per disc (tools/module-routines.sh); memcpy is at the same place on all three.
 if [ "$(uname -m)" = x86_64 ]; then
-  case ${GAME_ID:-GEAE8P} in
-    GEAE8P) ENTRY=80238B60 PART=80238A00 CONSTANT=80346898 ;;
-    GEAP8P) ENTRY=8023BFE4 PART=8023BE00 CONSTANT=80349FA8 ;;
-    GEAJ8P) ENTRY=802386E4 PART=80238600 CONSTANT=80346318 ;;
-    *) echo "no matrix routine known for $GAME_ID" >&2; exit 1 ;;
-  esac
+  . tools/module-routines.sh
   mkdir -p "$OUT/affine"
   for part in affine copy; do
     "${CXX:-c++}" -std=c++20 -O3 -Wall -Wextra -Werror -fPIC -fvisibility=hidden -fno-exceptions -fno-rtti \
-      -fno-threadsafe-statics -ffp-contract=off -DSKIES_AFFINE_ENTRY=0x${ENTRY}u -DSKIES_AFFINE_CONSTANT=0x${CONSTANT}u \
+      -fno-threadsafe-statics -ffp-contract=off "${ROUTINES[@]}" \
       -I"$PWD/lib/ModernGekko/include" -c standalone/module/$part.cpp -o "$OUT/affine/$part.o"
   done
-  "${CC:-cc}" -DSKIES_AFFINE_PART=func_${PART}_budget -c standalone/module/affine.S -o "$OUT/affine/entry.o"
-  TABLES+=("-DCMAKE_SHARED_LINKER_FLAGS=-Wl,--wrap=func_${PART}_budget -Wl,--wrap=func_80005500_budget -Wl,--wrap=func_80005500 -Wl,-z,defs $OUT/affine/entry.o $OUT/affine/affine.o $OUT/affine/copy.o")
+  for part in $PART $VECTOR_PART; do
+    "${CC:-cc}" -DSKIES_AFFINE_PART=func_${part}_budget -c standalone/module/affine.S -o "$OUT/affine/entry-$part.o"
+  done
+  TABLES+=("-DCMAKE_SHARED_LINKER_FLAGS=-Wl,--wrap=func_${PART}_budget -Wl,--wrap=func_${VECTOR_PART}_budget -Wl,--wrap=func_80005500_budget -Wl,--wrap=func_80005500 -Wl,-z,defs $OUT/affine/entry-$PART.o $OUT/affine/entry-$VECTOR_PART.o $OUT/affine/affine.o $OUT/affine/copy.o")
 fi
 # thousands of chunk objects: the link line doesn't fit in ARG_MAX without a response file
 export CMAKE_NINJA_FORCE_RESPONSE_FILE=1

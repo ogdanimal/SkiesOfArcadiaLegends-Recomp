@@ -6,11 +6,8 @@
 # the device adb finds (ADB="adb -s SERIAL"), in /data/local/tmp, and takes the program away again.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-case ${GAME_ID:=GEAE8P} in  # as tools/module-linux.sh
-  GEAE8P) ENTRY=80238B60 PART=80238A00 CONSTANT=80346898 ;;
-  GEAP8P) ENTRY=8023BFE4 PART=8023BE00 CONSTANT=80349FA8 ;;
-  GEAJ8P) ENTRY=802386E4 PART=80238600 CONSTANT=80346318 ;;
-esac
+: "${GAME_ID:=GEAE8P}"
+. tools/module-routines.sh
 B=$(realpath "${1:-build/module-linux}")
 T=$(mktemp -d "$PWD/build/affine-test-XXXXXX")
 trap 'rm -rf "$T"' EXIT
@@ -29,12 +26,17 @@ if [ -n "${NDK:-}" ]; then
   CLANG=$(ls "$NDK"/toolchains/llvm/prebuilt/*/bin/clang | head -1) TRIPLE=aarch64-unknown-linux-android24
 fi
 # (--target: a clang made for another system, as the NDK's on macOS, would put its own in the place of the triple below)
-sed "s/PART/$PART/; s/TRIPLE/$TRIPLE/" <<'L' | "$CLANG" --target=$TRIPLE -x ir -O2 -c - -o "$T/original.o"
+sed "s/VECTOR_PART/$VECTOR_PART/; s/PART/$PART/; s/TRIPLE/$TRIPLE/" <<'L' | "$CLANG" --target=$TRIPLE -x ir -O2 -c - -o "$T/original.o"
 target triple = "TRIPLE"
 declare hidden fastcc void @func_PART_budget(ptr, ptr, i64)
+declare hidden fastcc void @func_VECTOR_PART_budget(ptr, ptr, i64)
 declare hidden fastcc void @func_80005500_budget(ptr, ptr, i64)
 define void @original(ptr %ctx, ptr %chain, i64 %route) {
   call fastcc void @func_PART_budget(ptr %ctx, ptr %chain, i64 %route)
+  ret void
+}
+define void @original_vector(ptr %ctx, ptr %chain, i64 %route) {
+  call fastcc void @func_VECTOR_PART_budget(ptr %ctx, ptr %chain, i64 %route)
   ret void
 }
 define void @original_copy(ptr %ctx, ptr %chain, i64 %route) {
@@ -43,8 +45,7 @@ define void @original_copy(ptr %ctx, ptr %chain, i64 %route) {
 }
 L
 if [ -n "${NDK:-}" ]; then
-  FLAGS=(--target=aarch64-linux-android24 -std=c++20 -O2 -ffp-contract=off -DSKIES_AFFINE_ENTRY=0x${ENTRY}u
-    -DSKIES_AFFINE_CONSTANT=0x${CONSTANT}u -Ilib/ModernGekko/include)
+  FLAGS=(--target=aarch64-linux-android24 -std=c++20 -O2 -ffp-contract=off "${ROUTINES[@]}" -Ilib/ModernGekko/include)
   "$CLANG++" "${FLAGS[@]}" -c tools/sa-affine-test.cpp -o "$T/unit.o"
   "$CLANG++" "${FLAGS[@]}" -c tools/sa-copy-test.cpp -o "$T/copy.o"
   (cd "$B" && "$CLANG++" --target=aarch64-linux-android24 -flto=thin -static-libstdc++ "$T/unit.o" "$T/copy.o" "$T/original.o" \
@@ -56,7 +57,7 @@ if [ -n "${NDK:-}" ]; then
   "${ADB[@]}" shell rm /data/local/tmp/sa-affine-test
   exit $status
 fi
-SAN=(-DSKIES_AFFINE_ENTRY=0x${ENTRY}u -DSKIES_AFFINE_CONSTANT=0x${CONSTANT}u -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer)
+SAN=("${ROUTINES[@]}" -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer)
 "${CXX:-c++}" -std=c++20 -O1 -g "${SAN[@]}" -Ilib/ModernGekko/include -c tools/sa-affine-test.cpp -o "$T/unit.o" &
 "${CXX:-c++}" -std=c++20 -O1 -g "${SAN[@]}" -Ilib/ModernGekko/include -c tools/sa-copy-test.cpp -o "$T/copy.o"
 wait $!
