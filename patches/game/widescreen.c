@@ -660,3 +660,56 @@ __attribute__((section(".trkcave_gap"))) int ws_banner_pull_in(int moved, float 
   }
   return moved;
 }
+
+/* ws52: models a little outside the picture drawn too, while the frontend asks for it.
+ *
+ * The game leaves out every model whose sphere is outside the picture (fn_80288C68, the only such test). In the
+ * 60 fps mode a picture halfway between two views shows a bit of what only the first one had at its edge, and a
+ * model the game has left out since is missing there. ws_edge says how much wider the sides of the view are for the
+ * test: 0 = the game's own code only (without the 60 fps mode), 1 = the game's own test (while the camera stands
+ * still), else a factor over 1 that follows how fast the camera turns. What is drawn inside the picture stays the same.
+ * lbl_80345850 +8 to +0x14 are the view's right, left, upper and lower side at depth 1.
+ *
+ * ws_part tells the frontend which model is being drawn, for the same mode: the running task (lbl_80311A7C), how many
+ * models it has tested in this picture (left out or not, so a number stays with its part of a character or a map), and
+ * the model. The test comes right before a model is drawn, but one without a sphere (a character's skin) isn't tested and
+ * keeps the number before it; part's top bit says that model itself was left out. The frontend clears task at the end
+ * of a picture. */
+__attribute__((section(".ws_edge"), used)) float ws_edge;
+__attribute__((section(".ws_part"), used)) struct {
+  u32 task, count, part;
+  const void *model;
+} ws_part;
+#define RUNNING_TASK (*(volatile u32 *)0x80311A7C)
+extern int fn_80288C68(const void *model);
+
+__attribute__((section(".trkcave_ws52"))) int ws_model_outside(const void *model) {
+  const u32 edge = *(volatile u32 *)&ws_edge;
+  u32 part, task;
+  int outside;
+  if (edge == 0)
+    return fn_80288C68(model);
+  task = RUNNING_TASK;
+  if (ws_part.task != task) {
+    ws_part.task = task;
+    ws_part.count = 0;
+  }
+  part = ++ws_part.count;
+  if (edge == 0x3F800000) { /* 1 */
+    outside = fn_80288C68(model);
+  } else {
+    float *const sides = (float *)(0x80345850 + 8);
+    float saved[4];
+    int i;
+    for (i = 0; i < 4; i++) {
+      saved[i] = sides[i];
+      sides[i] = saved[i] * ws_edge;
+    }
+    outside = fn_80288C68(model);
+    for (i = 0; i < 4; i++)
+      sides[i] = saved[i];
+  }
+  ws_part.part = outside ? part | 0x80000000u : part;
+  ws_part.model = model;
+  return outside;
+}

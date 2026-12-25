@@ -468,7 +468,7 @@ std::vector<u8> s_pending;
 u32 s_pending_needed = 0;
 // For 60 fps (interp60.cpp): the game object drawing when each 32-byte chunk of s_pending came in
 // (offset, task), which is while the game writes it (the GPU runs synchronously)
-std::vector<std::pair<u32, u32>> s_pending_tasks;
+std::vector<std::pair<u32, InterpObject>> s_pending_tasks;
 
 // Whether Aurora reads guest RAM for the command: draws (indexed arrays, textures), display lists,
 // indexed XF loads, TLUT loads and TMEM preloads (BP 0x60-0x67)
@@ -507,7 +507,7 @@ void ProcessCommands()
       size_t k = 0;
       while (k + 1 < s_pending_tasks.size() && s_pending_tasks[k + 1].first <= pos)
         ++k;
-      InterpTopLevelTask(k < s_pending_tasks.size() ? s_pending_tasks[k].second : 0);
+      InterpTopLevelTask(k < s_pending_tasks.size() ? s_pending_tasks[k].second : InterpObject{});
     }
     const Effect effect = Apply(data + pos, len, 0);
     if (data[pos] == 0x40)
@@ -559,7 +559,7 @@ void RunGpu()
 {
   bool parse = false;
   bool have_task = false;
-  u32 task = 0;
+  InterpObject task;
   while ((s_cp_ctrl & CTRL_READ_ENABLE) && s_fifo.distance > 0)
   {
     if ((s_cp_ctrl & CTRL_BP_ENABLE) && s_fifo.rp == s_fifo.bp)
@@ -579,7 +579,7 @@ void RunGpu()
       have_task = parse = true;
       // Always mark the first burst after a reset or restoration, including
       // when the restored FIFO already contains unassigned pending bytes.
-      if (!CompactTasks() || s_pending_tasks.empty() || s_pending_tasks.back().second != task)
+      if (!CompactTasks() || s_pending_tasks.empty() || !(s_pending_tasks.back().second == task))
         s_pending_tasks.emplace_back(static_cast<u32>(s_pending.size()), task);
     }
     s_pending.insert(s_pending.end(), src, src + 32);

@@ -34,7 +34,12 @@ SECTIONS
     KEEP(*(.late_bss_ws41))
     /* widescreen.c's HUD width, then qol.c's and camera.c's input blocks, at fixed addresses
      * the frontend writes (Core/SkiesSettings.cpp, VideoCommon/SkiesMenu.cpp). */
-    ASSERT(. <= 0x80002E9C, "patch data runs into ws_hud_aspect at 0x80002E9C")
+    ASSERT(. <= 0x80002E88, "patch data runs into ws_part at 0x80002E88")
+    /* widescreen.c's ws_part and ws_edge (ws52; free before, so 0 in an older build's save state). */
+    . = 0x80002E88;
+    KEEP(*(.ws_part))
+    . = 0x80002E98;
+    KEEP(*(.ws_edge))
     . = 0x80002E9C;
     KEEP(*(.ws_hud))
     . = 0x80002EA0;
@@ -73,6 +78,8 @@ SECTIONS
     *(.trkcave_ws49)
     /* unpack.c, ws50 */
     *(.unpack)
+    /* widescreen.c, ws52 */
+    *(.trkcave_ws52)
     /* cutscene_shots.c: last, the list grows */
     *(.trkcave_ws49_shots)
   }

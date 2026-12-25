@@ -253,7 +253,12 @@ SQUEEZED ws_squeezed_800A1BA4, fn_800A1BA4
 /* ws48 (issue #10): only the tutorial's grid page is squeezed. ws30 squeezed every sprite picture of a
  * ship battle, so textured ones that fill the screen (Bluheim's mist, Raja Embla's rain) stopped at the
  * 4:3 edges. The page is known by its parameters: textured (+0x24 = 1), corners (0, 0) to (1024, 512),
- * the only such picture on maps 500-599 on the three discs. fn_800A9D24 has its task in r31 at this
+ * the only such picture on maps 500-599 on the three discs.
+ * ws52: also a textured rectangle (+0x2C = 2) that doesn't reach both sides of the picture: Grendel's glow in Fist of
+ * Grendel (b2500 29054, x 300 to 1000) and two of Hydra's (b1800 29446 and 29480, from x -640), the only ones on the
+ * three discs. They were drawn at the 4:3 size already (ws_tex_poly) but clipped at the 4:3 area's edge, a hard line
+ * across the glow; ws_squeezed_800A1BA4 keeps the size and place and leaves out the clip.
+ * fn_800A9D24 has its task in r31 at this
  * call, the parameters behind it. Touches r0, r11, r12 and cr0 only; no frame. */
 	.pushsection .trkcave_ws48, "ax"
 	.global ws_sprite_800A1BA4
@@ -264,6 +269,9 @@ ws_sprite_800A1BA4:
 	lwz 0, 0x24(12)
 	cmpwi 0, 1
 	bne 1f
+	lwz 0, 0x2C(12)
+	cmpwi 0, 2 /* a rectangle, first corner to third */
+	beq ws_rect_800A1BA4 /* (in ws52's area: this one is full) */
 	lwz 0, 0x6C(12) /* second corner's x */
 	lis 11, 0x4480 /* 1024.0f */
 	cmpw 0, 11
@@ -275,6 +283,25 @@ ws_sprite_800A1BA4:
 	b ws_squeezed_800A1BA4
 1:	b fn_800A1BA4
 	.size ws_sprite_800A1BA4, . - ws_sprite_800A1BA4
+	.popsection
+	.pushsection .trkcave_ws52, "ax"
+	.global ws_rect_800A1BA4
+	.type ws_rect_800A1BA4, @function
+ws_rect_800A1BA4:
+	lwz 0, 0x58(12) /* first corner's x (floats compared as whole numbers: right for positive ones and 0) */
+	cmpwi 0, 0
+	bgt 1f
+	lwz 0, 0x80(12) /* third corner's x */
+	lis 11, 0x4420 /* 640.0f */
+	cmpw 0, 11
+	blt 1f
+	b fn_800A1BA4
+1:	b ws_squeezed_800A1BA4
+	.size ws_rect_800A1BA4, . - ws_rect_800A1BA4
+/* ws52: a ribbon of light (Eff_LightLocus, fn_8011BD5C: Obispo's weapon, two cutscenes) is a list of points on the
+ * screen, drawn as flat polygons. Its points are in HUD units now (ws_project_hud), so it is drawn at the HUD's scale,
+ * without the 4:3 clip. */
+SQUEEZED ws_squeezed_80290ED4, fn_80290ED4
 	.popsection
 
 /* ws49: light from the upper left (a130dl14a, a246ai13_efe, a249al01_efe, a250al19_ef2) is a set of sprite pictures in

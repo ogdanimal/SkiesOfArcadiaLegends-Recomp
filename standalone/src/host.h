@@ -251,8 +251,14 @@ void DffRegisterCommands(const GpRegisters& regs, std::vector<u8>& fifo);
 void InterpCommand(const u8* p, u32 len);
 // The game object (task) drawing now, 0 if not known (interp60.cpp DrawTask): at a FIFO burst (hw_gpu.cpp),
 // and the one of the top-level command about to be applied
-u32 InterpDrawTask();
-void InterpTopLevelTask(u32 task);
+struct InterpObject
+{
+  u32 task = 0;
+  u32 part = 0, model = 0;  // which of the object's models (the game patch's ws_part), 0 if not known
+  bool operator==(const InterpObject&) const = default;
+};
+InterpObject InterpDrawTask();
+void InterpTopLevelTask(const InterpObject& object);
 // The CPU FIFO pointed at a new base (GXSetCPUFifo: a display list's recording begins there), hw_pi.cpp
 void InterpDisplayListRecorded(u32 base);
 // A top-level CALL_DL (depth 0) begins or ends (hw_gpu.cpp Apply): its draws carry the block's object

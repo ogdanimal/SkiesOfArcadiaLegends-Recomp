@@ -127,41 +127,28 @@
     },
     {
       "sites": [
-        "0x800B546C",
-        "0x800B547C",
-        "0x800B548C",
-        "0x800B549C",
-        "0x800B57B4",
-        "0x800B57C4",
-        "0x800B57D4",
-        "0x800B57E4",
-        "0x800B58B0",
-        "0x800B58C0",
-        "0x800B58D0",
-        "0x800B58E0"
-      ],
-      "target": "njProjectScreen",
-      "to": "ws_project_hud",
-      "why": "fn_800B522C: battle labels and bars drawn at projected corners"
-    },
-    {
-      "sites": [
-        "0x800B8108",
-        "0x800B8118",
-        "0x800B8128",
-        "0x800B8138"
-      ],
-      "target": "njProjectScreen",
-      "to": "ws_project_hud",
-      "why": "fn_800B8028: the same for another battle label"
-    },
-    {
-      "sites": [
         "0x80029D44"
       ],
       "target": "njProjectScreen",
       "to": "ws_project_hud",
       "why": "fn_80029B70, fn_8002A574: battle name labels, HP bars and damage numbers (found with trace2d)"
+    },
+    {
+      "sites": [
+        "0x800E17D8",
+        "0x8011BF30"
+      ],
+      "target": "njProjectScreen",
+      "to": "ws_project_hud",
+      "why": "fn_800E178C: the name plate beside a place on the world map; fn_8011BD5C (Eff_LightLocus): a ribbon of light, drawn in 2D"
+    },
+    {
+      "sites": [
+        "0x8011C7C4"
+      ],
+      "target": "fn_80290ED4",
+      "to": "ws_squeezed_80290ED4",
+      "why": "fn_8011BD5C (Eff_LightLocus): the ribbon at the HUD's scale, not clipped to the 4:3 area"
     },
     {
       "sites": [
@@ -288,6 +275,7 @@
     }
   ],
   "redirect_calls": [
+    {"target": "fn_80288C68", "to": "ws_model_outside", "why": "a model outside the picture is left out: a little later at the edges while the camera turns in the 60 fps mode (widescreen.c, ws_edge)"},
     {
       "target": "njSetScreen",
       "to": "cs_set_screen",
