@@ -15,6 +15,14 @@ B* ptr(U x){return host::g_ram+(x-0x80000000u);}
 void save32(B* p,U v){v=__builtin_bswap32(v);std::memcpy(p,&v,4);}
 
 extern "C" void original(CPUState*,Q*,Q);
+// The game runs with flush to zero on (its non-IEEE mode): half the cases do
+void flush_to_zero(bool on){
+#if defined(__aarch64__)
+ Q v;__asm__("mrs %0, fpcr":"=r"(v));v=on?v|1u<<24:v&~Q{1u<<24};__asm__("msr fpcr, %0"::"r"(v));
+#else
+ _mm_setcsr(on?0x9fc0:0x1f80);
+#endif
+}
 constexpr Q route=0x80292c5cull<<32|SKIES_AFFINE_ENTRY;
 constexpr U A=0x80011000, D=A+0x100, S=0x80012000;
 CPUState fixture(){
@@ -78,6 +86,7 @@ int main(){
    Q y[8];std::memcpy(y,x,sizeof(x));
    std::array<B,0x1100> before,after;
    std::memcpy(before.data(),ptr(A),before.size());
+   flush_to_zero(i%2);
    if(!SkiesTryAffine(&fast,y,route))continue;
    ++applied;
    std::memcpy(after.data(),ptr(A),after.size());
@@ -87,6 +96,7 @@ int main(){
    else ++verified;
    if(errors){std::fprintf(stderr,"case %u\n",i);break;}
  }
+ flush_to_zero(false);
  std::printf("applied %u matches %u errors %u\n",applied,verified,errors);
  return !errors && verified>=99990 ?0:1;
 }

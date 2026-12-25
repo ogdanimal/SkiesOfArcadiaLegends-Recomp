@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The game's 3x4 matrix product (PSMTXConcat; USA 0x80238b60) with SSE, in the Linux x86-64 module only: SKIES_AFFINE=1, which
-// the Steam Deck tuning sets (standalone/src/deck_profile.cpp). Registers, memory, flags and cycles come out as the
-// recompiled routine leaves them; anything out of the ordinary is declined and runs there (affine.S).
+// The game's 3x4 matrix product (PSMTXConcat; USA 0x80238b60) with SSE + FMA or NEON, in the Linux x86-64 and the Android
+// module: 5 to 8% of the game's thread everywhere. Registers, memory, flags and cycles come out as the recompiled routine
+// leaves them; anything out of the ordinary is declined and runs there (affine.S). SKIES_AFFINE=0 turns it off.
 // tools/sa-affine-test.sh compares the two. tools/module-linux.sh gives the disc's addresses: SKIES_AFFINE_ENTRY and
 // SKIES_AFFINE_CONSTANT (its 0.0, 1.0).
 #include "moderngekko/cpu_state.h"
@@ -9,7 +9,11 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#if defined(__aarch64__)
+#include <arm_neon.h>
+#else
 #include <immintrin.h>
+#endif
 
 extern "C" void (*g_mem_write_journal)(uint32_t, uint32_t, void*);
 namespace
@@ -30,9 +34,67 @@ constexpr Chain MOST_CYCLES = SPLIT ? 255 - BEFORE : 255;
 bool enabled()
 {
   const char* option = std::getenv("SKIES_AFFINE");
-  return option && std::strcmp(option, "1") == 0 && __builtin_cpu_supports("avx") &&
-         __builtin_cpu_supports("ssse3") && __builtin_cpu_supports("fma");
+  if (option && option[0] == '0')
+    return false;
+#if defined(__aarch64__)
+  return true;
+#else
+  return __builtin_cpu_supports("avx") && __builtin_cpu_supports("ssse3") && __builtin_cpu_supports("fma");
+#endif
 }
+
+// Four singles. `Step` is the module's fused multiply-add: a * one lane of b + c, rounded once
+#if defined(__aarch64__)
+#define VECTOR_CODE
+using Row = float32x4_t;
+// Round to nearest. Flush to zero is on in the game (its non-IEEE mode) and makes no difference: out_of_range keeps
+// every step away from denormals
+bool plain_rounding() { uint64_t fpcr; __asm__("mrs %0, fpcr" : "=r"(fpcr)); return (fpcr & 0x00c00000u) == 0; }
+Row load_row(const Byte* p) { return vreinterpretq_f32_u8(vrev32q_u8(vld1q_u8(p))); }
+void store_row(Byte* p, Row row) { vst1q_u8(p, vrev32q_u8(vreinterpretq_u8_f32(row))); }
+template <int LANE> Row times(Row a, Row b) { return vmulq_laneq_f32(a, b, LANE); }
+template <int LANE> Row step(Row a, Row b, Row c) { return vfmaq_laneq_f32(c, a, b, LANE); }
+Row last_column() { const float v[4] = {0, 0, 0, 1}; return vld1q_f32(v); }
+Row low_high(Row low, Row high) { return vcombine_f32(vget_low_f32(low), vget_high_f32(high)); }
+Row high_high(Row a, Row b) { return vcombine_f32(vget_high_f32(a), vget_high_f32(b)); }
+// Some lane is neither a signed zero nor an ordinary number of magnitude 2^-40 through 2^40
+bool out_of_range(Row row)
+{
+  const uint32x4_t mag = vandq_u32(vreinterpretq_u32_f32(row), vdupq_n_u32(0x7fffffff));
+  const uint32x4_t small = vbicq_u32(vcltq_u32(mag, vdupq_n_u32(0x2b800000)), vceqzq_u32(mag));
+  return vmaxvq_u32(vorrq_u32(vcgtq_u32(mag, vdupq_n_u32(0x53800000)), small)) != 0;
+}
+#else
+#define VECTOR_CODE __attribute__((target("avx,fma,ssse3")))
+using Row = __m128;
+bool plain_rounding() { return (_mm_getcsr() & 0x6000) == 0; }
+VECTOR_CODE inline __m128i reverse() { return _mm_setr_epi8(3,2,1,0, 7,6,5,4, 11,10,9,8, 15,14,13,12); }
+VECTOR_CODE inline Row load_row(const Byte* p)
+{
+  return _mm_castsi128_ps(_mm_shuffle_epi8(_mm_loadu_si128(reinterpret_cast<const __m128i*>(p)), reverse()));
+}
+VECTOR_CODE inline void store_row(Byte* p, Row row)
+{
+  _mm_storeu_si128(reinterpret_cast<__m128i*>(p), _mm_shuffle_epi8(_mm_castps_si128(row), reverse()));
+}
+template <int LANE> VECTOR_CODE inline Row times(Row a, Row b) { return _mm_mul_ps(a, _mm_shuffle_ps(b, b, LANE * 85)); }
+template <int LANE> VECTOR_CODE inline Row step(Row a, Row b, Row c)
+{
+  return _mm_fmadd_ps(a, _mm_shuffle_ps(b, b, LANE * 85), c);
+}
+VECTOR_CODE inline Row last_column() { return _mm_setr_ps(0, 0, 0, 1); }
+VECTOR_CODE inline Row low_high(Row low, Row high) { return _mm_shuffle_ps(low, high, 228); }
+VECTOR_CODE inline Row high_high(Row a, Row b) { return _mm_shuffle_ps(a, b, 238); }
+// Some lane is neither a signed zero nor an ordinary number of magnitude 2^-40 through 2^40
+VECTOR_CODE inline bool out_of_range(Row row)
+{
+  const auto mag = _mm_and_si128(_mm_castps_si128(row), _mm_set1_epi32(0x7fffffff));
+  const auto large = _mm_cmpgt_epi32(mag, _mm_set1_epi32(0x53800000));
+  const auto small = _mm_cmpgt_epi32(_mm_set1_epi32(0x2b800000), mag);
+  const auto bad = _mm_or_si128(large, _mm_andnot_si128(_mm_cmpeq_epi32(mag, _mm_setzero_si128()), small));
+  return _mm_movemask_epi8(bad) != 0;
+}
+#endif
 
 bool valid(Word p)
 {
@@ -45,7 +107,7 @@ void save_double(Byte* addr, double value)
   std::memcpy(addr, &bits, sizeof(bits));
 }
 
-void save_row(CPUState& c, unsigned i, __m128 row)
+void save_row(CPUState& c, unsigned i, Row row)
 {
   c.fpr[i] = row[0];
   c.ps1[i] = row[1];
@@ -54,7 +116,7 @@ void save_row(CPUState& c, unsigned i, __m128 row)
 }
 
 // No observable writes until all checks and input loads are complete.
-__attribute__((target("avx,fma,ssse3")))
+VECTOR_CODE
 int concatenate(CPUState& c, Chain* chain, Word link)
 {
   const Word a = c.gpr[3], b = c.gpr[4], out = c.gpr[5], sp = c.gpr[1] - 64;
@@ -64,7 +126,7 @@ int concatenate(CPUState& c, Chain* chain, Word link)
       c.gqr[0] || c.reserve_valid || c.exception || c.lr != link || (link & 3) ||
       chain[5] > MOST_CYCLES || chain[7] > MOST_CYCLES - chain[5] || (SPLIT && chain[6] >= 2047) ||
       !valid(a) || !valid(b) || !valid(out) || !valid(sp) || sp > 0x817fffc0 ||
-      overlaps_stack(a) || overlaps_stack(b) || overlaps_stack(out) || (_mm_getcsr() & 0x6000))
+      overlaps_stack(a) || overlaps_stack(b) || overlaps_stack(out) || !plain_rounding())
     return 0;
   const auto ptr = [&c](Word p) { return c.ram + (p - 0x80000000); };
   Chain constant;
@@ -72,38 +134,26 @@ int concatenate(CPUState& c, Chain* chain, Word link)
   if (constant != 0x0000803f00000000ull)
     return 0;
 
-  const __m128i reverse = _mm_setr_epi8(3,2,1,0, 7,6,5,4, 11,10,9,8, 15,14,13,12);
-  __m128 left[3], right[3], result[3];
-  __m128i invalid = _mm_setzero_si128();
+  Row left[3], right[3], result[3];
+  bool bad = false;
   for (unsigned i = 0; i != 3; ++i)
   {
-    left[i] = _mm_castsi128_ps(_mm_shuffle_epi8(
-        _mm_loadu_si128(reinterpret_cast<const __m128i*>(ptr(a) + 16*i)), reverse));
-    right[i] = _mm_castsi128_ps(_mm_shuffle_epi8(
-        _mm_loadu_si128(reinterpret_cast<const __m128i*>(ptr(b) + 16*i)), reverse));
-    // Restrict to signed zero and ordinary finite operands of magnitude 2^-40 through 2^40.
-    for (int side = 0; side < 2; ++side)
-    {
-      const auto value = _mm_castps_si128(side ? right[i] : left[i]);
-      const auto mag = _mm_and_si128(value, _mm_set1_epi32(0x7fffffff));
-      const auto large = _mm_cmpgt_epi32(mag, _mm_set1_epi32(0x53800000));
-      const auto small = _mm_cmpgt_epi32(_mm_set1_epi32(0x2b800000), mag);
-      const auto zero = _mm_cmpeq_epi32(mag, _mm_setzero_si128());
-      invalid = _mm_or_si128(invalid, _mm_or_si128(large, _mm_andnot_si128(zero, small)));
-    }
+    left[i] = load_row(ptr(a) + 16*i);
+    right[i] = load_row(ptr(b) + 16*i);
+    bad |= out_of_range(left[i]);
+    bad |= out_of_range(right[i]);
   }
-  if (!_mm_testz_si128(invalid, invalid))
+  if (bad)
     return 0;
 
   for (unsigned i = 0; i != 3; ++i)
   {
-    // Preserve the order of the paired-single instructions. Only the second pair
-    // receives the final homogeneous term, including its signed-zero behavior.
-    auto row = _mm_mul_ps(right[0], _mm_shuffle_ps(left[i], left[i], 0));
-    row = _mm_fmadd_ps(right[1], _mm_shuffle_ps(left[i], left[i], 85), row);
-    row = _mm_fmadd_ps(right[2], _mm_shuffle_ps(left[i], left[i], 170), row);
-    auto last = _mm_fmadd_ps(_mm_setr_ps(0, 0, 0, 1), _mm_shuffle_ps(left[i], left[i], 255), row);
-    result[i] = _mm_blend_ps(row, last, 12);
+    // The order of the paired-single instructions. Only the second pair gets the last term, for its signed zeros too:
+    // the first step must stay a plain multiply, and the first pair without that term
+    Row row = times<0>(right[0], left[i]);
+    row = step<1>(right[1], left[i], row);
+    row = step<2>(right[2], left[i], row);
+    result[i] = low_high(row, step<3>(last_column(), left[i], row));
   }
 
   // Preserve backchain, saved primary values, live secondary lanes and volatile registers.
@@ -113,10 +163,9 @@ int concatenate(CPUState& c, Chain* chain, Word link)
   save_double(ptr(sp + 16), c.fpr[15]);
   save_double(ptr(sp + 40), c.fpr[31]);
   for (unsigned i = 0; i != 3; ++i)
-    _mm_storeu_si128(reinterpret_cast<__m128i*>(ptr(out) + 16*i),
-                     _mm_shuffle_epi8(_mm_castps_si128(result[i]), reverse));
-  save_row(c, 0, _mm_shuffle_ps(result[2], left[0], 238));
-  save_row(c, 2, _mm_shuffle_ps(result[2], left[1], 228));
+    store_row(ptr(out) + 16*i, result[i]);
+  save_row(c, 0, high_high(result[2], left[0]));
+  save_row(c, 2, low_high(result[2], left[1]));
   save_row(c, 4, left[2]);
   for (unsigned i = 0; i != 3; ++i)
     save_row(c, 6 + 2*i, right[i]);
@@ -124,7 +173,7 @@ int concatenate(CPUState& c, Chain* chain, Word link)
   c.ps1[14] = result[1][1];
   c.ps1[15] = result[1][3];
   c.ps1[31] = 1;
-  const Word bits = std::bit_cast<Word>(result[2][2]);
+  const Word bits = std::bit_cast<Word>(float{result[2][2]});
   const Word classification = (bits & 0x7fffffff) ? ((bits >> 31) ? 8 : 4) : ((bits >> 31) ? 18 : 2);
   c.fpscr = (c.fpscr & ~0x1f000u) | (classification << 12);
   c.pc = link;

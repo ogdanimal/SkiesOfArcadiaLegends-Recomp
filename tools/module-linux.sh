@@ -11,8 +11,8 @@ OUT=$(realpath -m "${2:?usage: tools/module-linux.sh GENERATED_DIR BUILD_DIR}")
 D=$PWD/lib/ModernGekko/vendor/dolphin
 TABLES=()
 [ -n "${MODULE_TABLES_INC:-}" ] && TABLES=("-DMODULE_TABLES_INC=$(realpath "$MODULE_TABLES_INC")")
-# The module's matrix routine and memcpy have a faster path beside them (standalone/module/affine.cpp, copy.cpp), off
-# without SKIES_AFFINE=1 and SKIES_COPY=1. The link needs the routines' symbols, so a changed code generator fails here,
+# The module's matrix routine and memcpy have a faster path beside them (standalone/module/affine.cpp, copy.cpp), the first on
+# unless SKIES_AFFINE=0, the other with SKIES_COPY=1. The link needs the routines' symbols, so a changed code generator fails here,
 # not in the game. The matrix routine's address, the part of the generated code it begins in, and its constants differ
 # per disc; memcpy is at the same place on all three.
 if [ "$(uname -m)" = x86_64 ]; then
@@ -25,7 +25,7 @@ if [ "$(uname -m)" = x86_64 ]; then
   mkdir -p "$OUT/affine"
   for part in affine copy; do
     "${CXX:-c++}" -std=c++20 -O3 -Wall -Wextra -Werror -fPIC -fvisibility=hidden -fno-exceptions -fno-rtti \
-      -fno-threadsafe-statics -DSKIES_AFFINE_ENTRY=0x${ENTRY}u -DSKIES_AFFINE_CONSTANT=0x${CONSTANT}u \
+      -fno-threadsafe-statics -ffp-contract=off -DSKIES_AFFINE_ENTRY=0x${ENTRY}u -DSKIES_AFFINE_CONSTANT=0x${CONSTANT}u \
       -I"$PWD/lib/ModernGekko/include" -c standalone/module/$part.cpp -o "$OUT/affine/$part.o"
   done
   "${CC:-cc}" -DSKIES_AFFINE_PART=func_${PART}_budget -c standalone/module/affine.S -o "$OUT/affine/entry.o"

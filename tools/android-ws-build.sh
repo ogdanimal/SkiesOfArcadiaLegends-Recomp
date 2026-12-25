@@ -132,12 +132,25 @@ module() {
     cp $dol $A/llvm-gen-$NAME-$id/generated/
     gen=$A/llvm-gen-$NAME-$id/generated
   fi
+  # The faster matrix routine beside the generated one, as in tools/module-linux.sh (standalone/module/affine.cpp)
+  local entry part constant wrap=$A/module-$NAME-$id-affine
+  case $id in
+    GEAE8P) entry=80238B60 part=80238A00 constant=80346898 ;;
+    GEAP8P) entry=8023BFE4 part=8023BE00 constant=80349FA8 ;;
+    GEAJ8P) entry=802386E4 part=80238600 constant=80346318 ;;
+  esac
+  mkdir -p $wrap
+  local cc=$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/clang
+  $cc++ --target=aarch64-linux-android24 -std=c++20 -O3 -mtune=cortex-a77 $PREFIX_MAP -Wall -Wextra -Werror -fPIC -fvisibility=hidden \
+    -fno-exceptions -fno-rtti -fno-threadsafe-statics -ffp-contract=off -DSKIES_AFFINE_ENTRY=0x${entry}u \
+    -DSKIES_AFFINE_CONSTANT=0x${constant}u -Ilib/ModernGekko/include -c standalone/module/affine.cpp -o $wrap/affine.o
+  $cc --target=aarch64-linux-android24 -DSKIES_AFFINE_PART=func_${part}_budget -c standalone/module/affine.S -o $wrap/entry.o
   cmake -G Ninja -S $V/module-template -B $A/module-$NAME-$id \
     -DCMAKE_TOOLCHAIN_FILE=$NDK/build/cmake/android.toolchain.cmake -DANDROID_ABI=arm64-v8a \
     -DANDROID_PLATFORM=android-24 -DGENERATED_DIR=$gen -DGXRUNTIME_DIR=$V/GXRuntime \
     -DCHASSIS_ABI_DIR=$V/Source/Core/Core/PowerPC/StaticRecomp -DGAME_ID=$id -DCMAKE_BUILD_TYPE=Release \
     -DRECOMPCORE_MODULE_ENABLE_IPO=ON -DRECOMPCORE_MODULE_OPT_LEVEL=2 "-DCMAKE_C_FLAGS=-mtune=cortex-a77 $PREFIX_MAP" \
-    -DCMAKE_SHARED_LINKER_FLAGS=-Wl,-z,max-page-size=16384 "${tables[@]}" > $A/module-$NAME-$id.cmake.log 2>&1
+    "-DCMAKE_SHARED_LINKER_FLAGS=-Wl,-z,max-page-size=16384 -Wl,--wrap=func_${part}_budget $(realpath $wrap)/entry.o $(realpath $wrap)/affine.o" "${tables[@]}" > $A/module-$NAME-$id.cmake.log 2>&1
   ninja -C $A/module-$NAME-$id > $A/module-$NAME-$id.log 2>&1
   mkdir -p $A/jniLibs-$NAME/arm64-v8a
   $NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip --strip-debug \

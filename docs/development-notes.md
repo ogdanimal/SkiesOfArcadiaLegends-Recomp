@@ -4430,7 +4430,8 @@ what attacks wait for (*Attacks without a freeze on every platform*, at the end)
 - A switch already in the environment is kept, so one can be turned off alone: `SKIES_INTERP_AUDIO=0`.
 - The log says `[host] Steam Deck tuning: on` or `off`; without that line it doesn't apply.
 - `SKIES_AFFINE` is read by the module, not the host: `tools/module-linux.sh` links `standalone/module/affine.*` around
-  the matrix routine (USA `0x80238b60`; the script has the others). `tools/sa-affine-test.sh` compares the two.
+  the matrix routine (USA `0x80238b60`; the script has the others). `tools/sa-affine-test.sh` compares the two. Since
+  2026-12-25 on every x86-64 Linux with FMA and on Android (*The matrix routine everywhere*, at the end).
 - `SKIES_COPY` is the module's too: `standalone/module/copy.cpp` around the game's `memcpy` (`0x80005520`), which
   copies byte by byte and was 15% of the work just after a special attack at 4x, 2.5% later. It does up to 62 bytes of a
   time slice at once with the same registers, flags and cycles, and the slices end where they did (the same test: 200,000
@@ -4861,6 +4862,8 @@ Seen over the burning port (Ramirez, the reporter's slot 5): at 60 fps puffs of 
 
 - With a large font or display size the tabs were cut off and boxes stood outside the panel. The tab row scrolls now, long
   rows stay inside, and the buttons at the bottom stack when they don't fit (`recompcore-android-settings-narrow.patch`).
+- The launcher's line below the buttons ("This game was imported by an older version ...") ran under the picture: it was as
+  wide as its column, so its `maxWidth` didn't count. It wraps now (`recompcore-android-launcher-message-width.patch`).
 
 ## 60 fps: the pieces at the picture's edge, and which piece is which (2026-12-24, game patch ws52)
 
@@ -4931,3 +4934,18 @@ Seen over the burning port (Ramirez, the reporter's slot 5): at 60 fps puffs of 
 - A PC, Pirates' Wrath: 14 to 21% less of the game thread's time in the second after the model breaks, about 5% less over the
   whole fight (two runs each, on a busy machine).
   `SKIES_COPY_LOOP=0` turns it off. The log's `[copyloop]` line counts.
+
+## The matrix routine everywhere (2026-12-25)
+
+- `PSMTXConcat` is the largest single function of the game's thread: 5 to 8% in a town, a fight and on the world map. Its
+  faster version (`standalone/module/affine.cpp`) was for the Steam Deck's tuning only. It gives the same bits, flags and
+  cycles, so it is on by default now, and `tools/android-ws-build.sh` links it too (NEON). `SKIES_AFFINE=0` turns it off.
+- Not on Windows and macOS: their linkers have no `--wrap`. Not on processors without FMA: there it runs the old one.
+- NEON: a plain multiply first, then fused steps, in the module's order (`-ffp-contract=off`, so nothing else is fused).
+  Flush to zero is on in the game and must be accepted; inputs outside 2^-40 to 2^40 go to the old routine, so no step
+  comes near a denormal.
+- `tools/sa-affine-test.sh`: 100,000 cases the same on each disc, half of them with flush to zero. With `NDK=...` it builds
+  the test for Android and runs it on the device.
+- In a running fight (34 s, each disc): the same cycles, dispatches and pictures with it off and on. (The crystal effect of
+  Vigoro's fight differs in 1 to 3 pictures between any two runs, off or on.)
+- A PC, Pirates' Wrath: 6 to 12% less of the game thread's time in the heavy second, 4% over the whole fight.

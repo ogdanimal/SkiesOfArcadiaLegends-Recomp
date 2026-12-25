@@ -1,0 +1,18 @@
+--- a/Source/Android/app/src/main/java/org/dolphinemu/dolphinemu/skies/SkiesLauncherActivity.kt
++++ b/Source/Android/app/src/main/java/org/dolphinemu/dolphinemu/skies/SkiesLauncherActivity.kt
+@@ -372,10 +372,13 @@
+         message = TextView(this).apply {
+             textSize = 14f
+             setTextColor(Color.argb(235, 220, 228, 242))
+-            maxWidth = (resources.displayMetrics.widthPixels * 0.5f).toInt()
++            maxWidth = (resources.displayMetrics.widthPixels * 0.45f).toInt()
+             setPadding((12 * density).toInt(), (8 * density).toInt(), 0, 0)
+         }
+-        column.addView(message)
++        // Its own width, so that maxWidth counts (a view as wide as the column ignores it): a long line
++        // wraps on the scrim instead of running under the characters
++        column.addView(message, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT,
++            LinearLayout.LayoutParams.WRAP_CONTENT))
+         screen.addView(column, FrameLayout.LayoutParams.MATCH_PARENT,
+             FrameLayout.LayoutParams.MATCH_PARENT)
+         setContentView(screen)
