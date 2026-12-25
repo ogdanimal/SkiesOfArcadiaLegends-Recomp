@@ -44,11 +44,13 @@
 // colour registers: the Red Alarm's pulsing light and turning beacon),
 // SKIES_INTERP_RIGID (an object that moved as one rigid body, the map with the camera: its draws without a partner of
 // their shape, or that jumped, follow that motion, and a draw that doesn't follow it finds its partner by it).
-// SKIES_INTERP_CUT_ANGLE (degrees, default 18, 0 off: a camera cut has no in-between) and _CUT_MOVE (percent, 30). SKIES_INTERP_STRICT=1 (a test, with SKIES_INTERP_T=0): what had no partner isn't drawn, so the in-between
+// SKIES_INTERP_CUT_ANGLE (degrees, default 18, 0 off: a camera cut has no in-between) and _CUT_MOVE (percent, 30). SKIES_INTERP_GAME_CAMERA (cuts in the field by the
+// game's own camera; =0: guessed from the draws, as in battles). SKIES_INTERP_STRICT=1 (a test, with SKIES_INTERP_T=0): what had no partner isn't drawn, so the in-between
 // should equal the previous frame (development notes, "60 fps after v0.93").
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "host.h"
 #include "audio_pressure.h"
+#include "tuning_disc.h"
 
 #include <algorithm>
 #include <array>
@@ -192,6 +194,10 @@ struct Frame
   // textures they had. The game rewrites some in place every frame (the glyph ring the menus' text goes
   // through), and by the replay RAM holds the next frame's: other letters (issue #37).
   u32 texture_frame = 0;
+  // [Skies] The game's own camera of this picture (the field's camera manager): the eye, and pitch / yaw (65536 a turn)
+  bool has_camera = false;
+  float eye[3] = {};
+  s32 pitch = 0, yaw = 0;
 
   void Clear()
   {
@@ -209,6 +215,7 @@ struct Frame
     serial = 0;
     has_start = false;
     texture_frame = 0;
+    has_camera = false;
   }
 };
 
@@ -2458,12 +2465,61 @@ void BuildPlan(const Frame& cur_frame, const Frame& prev_frame, BlendPlan* plan)
     }
     plan->cut = rest_before && have &&
                 ((cos_angle < cut_cos && part > 0.15) || (part > cut_move && s_last_part < 0.05));
+    const bool guessed_cut = plan->cut;
+    // The game's camera, where it is known, decides instead: how far it turned, and moved as a part of the mean distance
+    // of what it shows. (The guess above took something that stood still for the room in Vyse's house, and one picture
+    // mixed both shots.) SKIES_INTERP_GAME_CAMERA=0: the guess.
+    double turn = 0.0, move = 0.0;
+    const bool known = cur_frame.has_camera && prev_frame.has_camera;
+    if (known)
+    {
+      const auto direction = [](const Frame& f, double* d) {
+        const double p = (f.pitch & 0xFFFF) * (6.283185307179586 / 65536.0), y = (f.yaw & 0xFFFF) * (6.283185307179586 / 65536.0);
+        d[0] = std::sin(y) * std::cos(p), d[1] = std::sin(p), d[2] = std::cos(y) * std::cos(p);
+      };
+      double a[3], b[3];
+      direction(prev_frame, a), direction(cur_frame, b);
+      turn = std::acos(std::clamp(a[0] * b[0] + a[1] * b[1] + a[2] * b[2], -1.0, 1.0)) * 57.29577951308232;
+      double far = 0.0;
+      size_t seen = 0;
+      const size_t step = std::max<size_t>(1, cur_frame.prims.size() / 256);
+      for (size_t i = 0; i < cur_frame.prims.size(); i += step)
+      {
+        const Prim& prim = cur_frame.prims[i];
+        if (prim.task == 0 || prim.pos_format != FORMAT_FLOAT || prim.pos_count != 3)
+          continue;
+        const u8* q = cur_frame.stream.data() + prim.data_offset + prim.pos_offset;
+        const double x = ReadFloat(q), y = ReadFloat(q + 4), z = ReadFloat(q + 8), d = std::sqrt(x * x + y * y + z * z);
+        if (std::isfinite(d))
+          far += d, ++seen;
+      }
+      const double dx = cur_frame.eye[0] - prev_frame.eye[0], dy = cur_frame.eye[1] - prev_frame.eye[1],
+                   dz = cur_frame.eye[2] - prev_frame.eye[2];
+      move = far > 0.0 ? std::sqrt(dx * dx + dy * dy + dz * dz) * static_cast<double>(seen) / far : 0.0;
+      // All 61 cuts of five cutscenes came from a camera that stood still, and turned 5 degrees or more or moved by a good
+      // part of the distance; other steps there were 1.8 degrees and 6% at most. While the camera moves (into
+      // first person up to 8.4 degrees a picture, a ride) a cut has to stand out from the step before it.
+      static u64 s_known_serial = 0;  // the last pair's current frame, and its step
+      static double s_turn = 0.0, s_move = 0.0;
+      const bool before = prev_frame.serial != 0 && prev_frame.serial == s_known_serial;
+      if (before && s_turn < 0.5 && s_move < 0.01)
+        plan->cut = turn > 5.0 || move > 0.15;
+      else
+        plan->cut = (turn > 18.0 && (!before || turn > 4.0 * s_turn)) || (move > 0.3 && (!before || move > 4.0 * s_move));
+      static const bool off = [] {
+        const char* env = std::getenv("SKIES_INTERP_GAME_CAMERA");
+        return env && env[0] == '0';
+      }();
+      if (off)
+        plan->cut = guessed_cut;
+      s_known_serial = cur_frame.serial, s_turn = turn, s_move = move;
+    }
     static const bool cut_log = std::getenv("SKIES_INTERP_CUT_LOG") != nullptr;  // (a test)
     if (cut_log)
-      std::fprintf(stderr, "[cutlog] %llu have %d angle %.2f part %.4f rest %d cut %d prims %zu\n",
+      std::fprintf(stderr, "[cutlog] %llu have %d angle %.2f part %.4f rest %d cut %d known %d turn %.3f move %.5f prims %zu\n",
                    static_cast<unsigned long long>(cur_frame.serial), have ? 1 : 0,
                    std::acos(std::clamp(cos_angle, -1.0f, 1.0f)) * 57.29578f, part, rest_before ? 1 : 0, plan->cut ? 1 : 0,
-                   cur_frame.prims.size());
+                   known ? 1 : 0, turn, move, cur_frame.prims.size());
     s_stat_camera_cuts += plan->cut ? 1 : 0;
     s_last_serial = cur_frame.serial;
     s_last_part = part;
@@ -3223,6 +3279,26 @@ bool ApplyPlan(const Frame& cur_frame, const Frame& prev_frame, const BlendPlan&
   return plan.total != 0 && paired * 2 >= plan.total && !plan.cut;
 }
 
+// [Skies] The camera the game drew this picture with, in the field (towns, dungeons, cutscenes)
+void NoteCamera(Frame* frame)
+{
+  const TuningDisc* disc = FindTuningDisc(ModuleGameId());
+  if (!disc || Read32(disc->mode) != 6)
+    return;
+  const u32 mode = Read32(disc->camera);
+  if (mode < 2 || mode > 10)
+    return;
+  for (u32 k = 0; k < 3; ++k)
+  {
+    frame->eye[k] = std::bit_cast<float>(Read32(disc->camera + 0x10 + 4 * k));
+    if (!std::isfinite(frame->eye[k]))
+      return;
+  }
+  frame->pitch = static_cast<s32>(Read32(disc->camera + 0x1C));
+  frame->yaw = static_cast<s32>(Read32(disc->camera + 0x20));
+  frame->has_camera = true;
+}
+
 u64 s_serial = 0;  // the game's thread: each finished recording's (BlendPlan's key)
 
 double s_plan_ms = 0.0;  // the last blend's BuildPlan (SKIES_LATE_TRACE)
@@ -3931,6 +4007,7 @@ InterpHandoff InterpFrameEndGame()
     handoff.real_only = s_fresh_needed != 0;
   }
   s_current->serial = ++s_serial;
+  NoteCamera(s_current);
   handoff.frame = s_current;
   // The next frame starts with the registers as they are now (this XFB copy done)
   s_current = TakeFrame();

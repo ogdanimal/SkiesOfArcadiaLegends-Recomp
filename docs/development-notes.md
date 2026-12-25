@@ -4711,26 +4711,27 @@ Seen over the burning port (Ramirez, the reporter's slot 5): at 60 fps puffs of 
 
 ## 60 fps: a picture between two camera shots (issue #24, 2026-12-24)
 
-- **Seen:** at some camera cuts in cutscenes one in-between showed a view that isn't in the game, from a place between
-  the two shots. In the throne room (`me230a`, from the Empress's close-up to the whole room) the Empress was missing
-  from it and Fina stood at the throne.
-- **Cause:** a cut was known by the camera's turn alone, more than 18 degrees in one picture. This one turns 14.7
-  degrees, the next one like it 5.7: the camera goes somewhere else and looks the same way.
-- **Now** a cut is also a camera that stood still and then moved the picture by more than 30% of its distance in one step
-  (the mean over about 256 draws of the map). It gets no in-between; the real picture stays for that one step.
-- **Limits chosen from a log of every picture** (`SKIES_INTERP_CUT_LOG=1`):
+- **Seen:** at many camera cuts in cutscenes one in-between mixed both shots: a view that isn't in the game, with people in
+  places where they never stand. In Vyse's house (`me002a`) at both ends of Fina's close-up, in the throne room (`me230a`)
+  from the Empress to the whole room.
+- **Cause:** a cut was found by the camera's turn, and that was guessed from the largest objects drawn. In a small room the
+  guess can take something else for the room and see no move at all. Cuts that hardly turn were missed too.
+- **Now** (`interp60.cpp`) the game's own camera decides in towns, dungeons and cutscenes: the eye and the angles of the
+  field's camera manager (`tuning_disc.h`, `camera`, per disc), noted with each picture. A cut gets no in-between; the real
+  picture stays for that one step.
+- **Limits, from a log of every picture** (`SKIES_INTERP_CUT_LOG=1`; the move is a part of the mean distance of what is seen):
 
-  | | moved in one picture |
-  |---|---|
-  | the two missed cuts | 60%, 56% |
-  | the cuts found before | 31% to 71% |
-  | other pictures in four cutscenes | 2.6% at most |
-  | the fastest camera moves in a world map fight | up to 51%, but they build up over several pictures |
+  | five scenes | turn in one picture | move |
+  |---|---|---|
+  | 61 cuts, each from a camera that stood still | 0 to 180 degrees | 1% to many times |
+  | the smallest of them | 14.1 degrees with 5%, 5.0 with 20%, 0.5 with 140% | |
+  | all other pictures | 1.8 degrees at most | 6% at most |
 
-  A move counts only if the picture before moved by less than 5%, so the fight's fast camera moves keep their
-  in-betweens: the new rule adds no cut there.
-- `SKIES_INTERP_CUT_MOVE=<percent>` changes the limit, `0` turns the rule off.
-- Cuts to a wholly different set, where no camera motion can be found, never had an in-between: too few draws match.
+  From a still camera more than 5 degrees or 15% is a cut. While the camera moves it takes 18 degrees or 30%, and four times
+  the step before.
+- Battles have another camera: there the guess stays, now also for a camera that stood still and moved the picture by more
+  than 30% without turning (`SKIES_INTERP_CUT_MOVE=<percent>`, 0 = off). It adds no cut in a world map fight.
+- `SKIES_INTERP_GAME_CAMERA=0` is the guess everywhere.
 
 ## The game's packed files: unpacked with about a third of the work (2026-12-24)
 
