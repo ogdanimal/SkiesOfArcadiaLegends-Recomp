@@ -5016,4 +5016,10 @@ Seen over the burning port (Ramirez, the reporter's slot 5): at 60 fps puffs of 
   discs each: the same cycles, wait skips, disc reads and 12 MB of memory at the end; the USA's pictures too.
 - Snapdragon 865, USA, only the first part of this: first 5 s at 1.00x instead of 0.96x, sound gaps at the card load 9 to
   10 -> 1.
+- One place a loop. `unpack_wait` had two at first, after each of its two questions: they took turns, so every visit was "another
+  place than the last", nothing was skipped, and each visit copied the 3,560 bytes of `CPUState` twice. 850,000 visits in the
+  0.4 s of the card load: on the Snapdragon 865 the fields there took 26 to 42 ms instead of 17 to 21 (sound gaps 30 -> 205
+  ms). Not the core's clock: it was at its top in the gaps, and a thread kept awake changed nothing. Now one place, and the state is compared where
+  it is and copied only when it changed. First 15 s, USA: 103.9 -> 12.2 million dispatches (16.6 with two places).
+  Off and on again: the first 15 s, and 45 s with a fight on the world map, three discs: the same.
 - Not taken: the memory card's eleven loops. They read the clock for the reset button, so no two trips are the same.

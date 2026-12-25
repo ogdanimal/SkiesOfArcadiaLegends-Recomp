@@ -46,9 +46,10 @@ struct TuningDisc
   // The view's sides (USA lbl_80345850): +8 right, +0x10 up, at depth 1 times the screen's scales at +0x28 and +0x2C
   std::uint32_t view_sides;
   // More loops that ask for the drive's or a file's state until it is done (LoadWait, cpu.cpp): the sound system's start,
-  // the sound job (five), a packed file's header, and the game patch's unpack_wait (two, unpack.c: they move with the patch,
-  // so the call before each place is looked at). The two functions they ask, and MusyX's wait for its full queue.
-  std::uint32_t waits[9], drive_state, read_state, sound_queue;
+  // the sound job (five), a packed file's header, and the game patch's unpack_wait (unpack.c: it moves with the patch, so the
+  // call before each place is looked at). One place a loop: two in one take turns, and nothing is ever skipped. Then the two
+  // functions they ask, and MusyX's wait for its full queue.
+  std::uint32_t waits[8], drive_state, read_state, sound_queue;
 };
 
 inline constexpr TuningDisc TUNING_DISCS[] = {
@@ -57,21 +58,21 @@ inline constexpr TuningDisc TUNING_DISCS[] = {
      {0x80215d78, 0x80215de4}, {0x4bfbb919, 0x4bfbb8ad}, -28472, -27936, -27912, -27920, 0x803180e0,
      0x801dc498, 6, 115, 7, 105, 5, 0, 0x801c6b74, 341024, 570720, 312906, 608064, 0x53e0, 0x40140, 0x1880, 0x80347860, 0x80311970,
      0x80309ec8, 0x8034737c, 0x80347eb0, 0x80345850,
-     {0x8021a018, 0x80216cec, 0x802180dc, 0x8021811c, 0x80218768, 0x802187a0, 0x801c6d10, 0x80253be4, 0x80253bf8},
+     {0x8021a018, 0x80216cec, 0x802180dc, 0x8021811c, 0x80218768, 0x802187a0, 0x801c6d10, 0x80253be4},
      0x801d168c, 0x8023cd10, 0x80284ba8},
     {"GEAP8P", 0x8034acec, 0x80315154, 0x8034aa54, 0x803150e0, {0x801c871c, 0x801c9044},
      {0x8021b610, 0x8021bc08, 0x8021bdac}, {0x4bfb7731, 0x4bfb7139, 0x4bfb6f95},
      {0x802185ec, 0x80218658}, {0x4bfba755, 0x4bfba6e9}, -28368, -27912, -27888, -27896, 0x8031b6a0,
      0x801de124, 6, 115, 7, 105, 5, 0x2180, 0x801c8cf4, 341024, 570720, 312906, 608064, 0x53e0, 0x40140, 0x1880, 0x8034af88, 0x80314ff0,
      0x8030d548, 0x8034aa94, 0x8034b590, 0x80348e10,
-     {0x8021c88c, 0x80219560, 0x8021a950, 0x8021a990, 0x8021afdc, 0x8021b014, 0x801c8e90, 0x80256320, 0x80256334},
+     {0x8021c88c, 0x80219560, 0x8021a950, 0x8021a990, 0x8021afdc, 0x8021b014, 0x801c8e90, 0x80256320},
      0x801d2d3c, 0x8023f364, 0x80287394},
     {"GEAJ8P", 0x80347048, 0x80311544, 0x80346dbc, 0x803114e0, {0x801c668c, 0x801c6fb4},
      {0x80218b14, 0x8021910c, 0x802192b0}, {0x4bfb8d2d, 0x4bfb8735, 0x4bfb8591},
      {0x80215af0, 0x80215b5c}, {0x4bfbbd51, 0x4bfbbce5}, -28472, -27944, -27920, -27928, 0x80317b60,
      0x801dc29c, 6, 115, 7, 105, 5, 0xf0, 0x801c6c64, 345237, 599392, 302146, 567104, 0x51c0, 0x447a0, 0x15e0, 0x803472d8, 0x803113f0,
      0x80309948, 0x80346dfc, 0x80347930, 0x803452d0,
-     {0x80219d90, 0x80216a64, 0x80217e54, 0x80217e94, 0x802184e0, 0x80218518, 0x801c6e00, 0x80253694, 0x802536a8},
+     {0x80219d90, 0x80216a64, 0x80217e54, 0x80217e94, 0x802184e0, 0x80218518, 0x801c6e00, 0x80253694},
      0x801d183c, 0x8023c894, 0x80284658},
 };
 

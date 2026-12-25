@@ -995,18 +995,28 @@ struct LoadWait
   CPUState state;
   u64 tick = 0, end = 0, runs = 0, step = 0, trips = 0;
   u32 site = 0;
+  bool known = false;  // state is this place's
+
+  // All but the clock
+  bool Same(const CPUState& c) const
+  {
+    constexpr size_t clock = offsetof(CPUState, timebase), after = clock + sizeof(c.timebase);
+    const auto *a = reinterpret_cast<const char*>(&c), *b = reinterpret_cast<const char*>(&state);
+    return std::memcmp(a, b, clock) == 0 && std::memcmp(a + after, b + after, sizeof(c) - after) == 0;
+  }
 
   bool Skip(CPUState& c, u32 pc, u64 dispatches)
   {
-    CPUState now;
-    std::memcpy(&now, &c, sizeof(now));
-    now.timebase = 0;
     // At 3x and 4x (the processor clocked up) in its own cycles, before they become the clock's
     const u64 took = g_processor_cycles - tick, ran = dispatches - runs;
-    const bool same = site == pc && end == g_next_event && std::memcmp(&now, &state, sizeof(now)) == 0;
+    // Compared where it is and copied only when it changed: this runs at every trip until one is skipped
+    const bool here = site == pc, kept = here && known && Same(c);
+    const bool same = kept && end == g_next_event;
     const bool again = same && took == step >> 16 && ran == (step & 0xffff);
     step = same && ran < 0x10000 ? took << 16 | ran : 0;
-    std::memcpy(&state, &now, sizeof(now));
+    if (here && !kept)
+      std::memcpy(&state, &c, sizeof(state));
+    known = here;
     site = pc;
     end = g_next_event;
     tick = g_processor_cycles;
@@ -1039,7 +1049,7 @@ struct LoadWait
 // Its places: a 64-bit filter first, as the main loop asks at every return of a function
 struct LoadWaits
 {
-  u32 places[14] = {};
+  u32 places[13] = {};
   u64 filter = 0;
   u32 asks[2] = {}, queue = 0;
 
