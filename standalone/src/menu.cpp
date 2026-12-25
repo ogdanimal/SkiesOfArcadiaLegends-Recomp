@@ -1794,6 +1794,16 @@ void Write()
   g_overclock = !fast                  ? 1.0f :
                 place == Place::Field ? (quarters <= 5 ? 1.0f : std::max(1.25f, speed - 1.0f)) :
                                         std::max(1.0f, speed / 2.0f);
+  // A world map frame needs nearly all of its one retrace: one that runs over stays for three fields and the next for
+  // one, which the 60 fps mode shows as judder. A fifth more clock there ends it (still 30 frames a second, the same
+  // pictures). SKIES_MAP_CLOCK=1: without.
+  static const float map_clock = [] {
+    const char* env = std::getenv("SKIES_MAP_CLOCK");
+    return env ? std::clamp(static_cast<float>(std::atof(env)), 1.0f, 2.0f) : 1.2f;
+  }();
+  g_overclock_yields = !fast && place == Place::Field && InterpMode() >= 1 && Read32(MAP_ID) == camera::WORLD_MAP;
+  if (g_overclock_yields)
+    g_overclock = map_clock;
   // 60 fps is held off while the game runs fast, as in the Dolphin build: its frames come quicker
   // than in-between ones could add to. A spell or special attack in a battle at speed plays at normal
   // speed (the game patch's qol_normal_speed, ws28), so interpolation comes back for it.
@@ -2561,6 +2571,7 @@ double s_fps = 0.0;
 }  // namespace
 
 float g_overclock = 1.0f;
+bool g_overclock_yields = false;
 
 bool MenuTap(float x, float y)
 {

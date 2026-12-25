@@ -1132,6 +1132,10 @@ void RunCpu()
       continue;
     }
 
+    if (g_overclock_yields && (pc == disc.music_wait[0] || pc == disc.music_wait[1] || pc == disc.music_wait[2] ||
+                               (pc == disc.poll && s_wait.after_loader == pc)))
+      g_overclock = 1.0f;  // until the next pad poll (menu.cpp)
+
     if ((pc == disc.music_wait[0] || pc == disc.music_wait[1] || pc == disc.music_wait[2]) &&
         (!musicwait::voice || (g_overclock == 1.0f && !s_watch_address)) &&
         musicwait::wait(disc, c, pc, g_cycles, g_next_event, [](u32 a) { return Read32(a); }, dispatches))

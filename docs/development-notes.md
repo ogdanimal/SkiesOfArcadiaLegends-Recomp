@@ -4816,6 +4816,24 @@ Seen over the burning port (Ramirez, the reporter's slot 5): at 60 fps puffs of 
   | the same on the Thor | 48 | 29 | 12 to 14 |
 
 - On a Mac the second setting almost never acts (the present delay is 0 there) and does no harm.
+- **The rest of it, and why ws52 made it worse:** a world map frame needs about 15.3 of the 16.7 ms it has (one retrace of
+  the emulated processor's time). One that runs over stays for three fields and the next for one. ws52's code adds 0.2 ms
+  to a frame there and its wider edge 0.3 ms: 49 such frames in 40 s where ws51 had 20 (Mac and Pocket 5 in 60 s: 70 and
+  30, the same on both, as it is the emulated processor's time and not the device's).
+- **Now** the emulated processor runs at 1.2x on the world map in the 60 fps mode (`menu.cpp`, `g_overclock`; nowhere
+  else, not at the faster field speeds, which have their own). USA, 40 s of steering by clock:
+
+  | clock | 1 (ws51) | 1 (ws52) | 1.05 | 1.1 | 1.2 |
+  |---|---|---|---|---|---|
+  | frames with three fields, of 1,170 | 20 | 49 | 11 | 6 | 0 |
+
+  Japan, 31 s: 41 -> 0. Europe, 31 s: 10 -> 7, all seven in the first 4 s while the map still loads.
+
+- **The same game:** as many frames, the same pictures (18 of 18 compared), the same amount of recompiled code run.
+  Fights roll once a frame, so they come as often, if not always at the same moment (the same in 4 of 5 runs).
+- While the game waits for a file or for music the clock goes back to 1 (`g_overclock_yields`), as those waits are only
+  folded there. `SKIES_MAP_CLOCK=1` turns it off, another number sets it.
+- **To count:** `SKIES_INTERP_TRACE=1` logs `retrace 3 of frame N: held`, and each frame's end in game time.
 
 ## 60 fps: characters fell apart in a battle's fast camera swings (2026-12-24)
 

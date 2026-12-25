@@ -548,6 +548,9 @@ int MenuVolume();  // percent
 // The emulated CPU's clock factor for the speed options (1 = the Gekko's; cpu.cpp divides the
 // cycles it charges by it)
 extern float g_overclock;
+// Only to steady the world map's frames: back to 1 while the game waits for a file or for music, whose waits are folded
+// at the Gekko's clock only
+extern bool g_overclock_yields;
 // Guest time over wall time for the last half second (1 = full speed; main.cpp)
 double EmulationSpeed();
 // How far the game was behind the wall clock at its last field, in ms (0 when it had time to spare)

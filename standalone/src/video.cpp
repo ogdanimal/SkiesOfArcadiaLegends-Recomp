@@ -1935,8 +1935,9 @@ void FrameEndVideo(const FrameEnd& end)
   {
     s_shown.push_back(Shown{end.xfb, end.frame, false, 0, end.wall});
     if (InterpTrace())
-      Log("[interp-trace] frame %llu end: xfb %08x; VI shows %08x\n", static_cast<unsigned long long>(end.frame),
-          end.xfb, end.vi_xfb);
+      Log("[interp-trace] frame %llu end: xfb %08x; VI shows %08x; at %.3f ms\n",
+          static_cast<unsigned long long>(end.frame), end.xfb, end.vi_xfb,
+          static_cast<double>(end.interp.cycles) * 1000.0 / CPU_HZ);
     while (s_shown.size() > 3)
       s_shown.pop_front();
     s_retrace_presents = true;
@@ -2302,6 +2303,9 @@ void RetraceVideo(std::chrono::steady_clock::time_point wall)
   ++current->retraces;
   if (current->retraces == 3)
     current->third = wall;
+  if (current->retraces > 2 && InterpTrace())
+    Log("[interp-trace] retrace %u of frame %llu: held\n", current->retraces,
+        static_cast<unsigned long long>(current->frame));
   bool interp;
   if (current->retraces == 1)
     interp = current->interp;
