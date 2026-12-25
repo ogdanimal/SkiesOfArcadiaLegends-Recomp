@@ -4843,3 +4843,44 @@ Seen over the burning port (Ramirez, the reporter's slot 5): at 60 fps puffs of 
 
 - With a large font or display size the tabs were cut off and boxes stood outside the panel. The tab row scrolls now, long
   rows stay inside, and the buttons at the bottom stack when they don't fit (`recompcore-android-settings-narrow.patch`).
+
+## 60 fps: the pieces at the picture's edge, and which piece is which (2026-12-24, game patch ws52)
+
+- **Missing pieces at the edge.** The game leaves out every model outside the picture (`fn_80288C68`). An in-between of a
+  turning camera shows a strip that is in neither picture's list. While the camera turns (0.1 to 50 degrees a picture)
+  the frontend now asks for a wider test: half the last turn on each side, at most 1.6 times as wide (`WidenEdges`). Standing
+  still, and at 30 fps, the test is the game's own. What is really shown doesn't change: the real pictures are the same to
+  the pixel in every test.
+- **Which piece is which.** Two fighters of a kind are one object with the same models and textures. When a part came
+  into the picture or left it, the others were paired with the wrong fighter's. The game patch now numbers the models as each
+  task tests them (`ws_part`), and pieces are paired by that number first (`Prim::part`). A piece only one picture has never
+  pairs with another; it moves with its object.
+- **A whole kind of piece unpaired.** Pieces with the same texture were lined up together even when they belonged to
+  different objects. When half of them or more belonged to an object the last picture didn't draw, the "usual distance" was
+  endless and none of them were paired: a deck's railing stood a picture ahead of the deck. Each object's pieces are lined up
+  by themselves now (`SKIES_INTERP_BY_OBJECT=0`: as before).
+- **Test** (`SKIES_INTERP_T=0 SKIES_INTERP_STRICT=1`: each in-between must be the picture before; USA, in-betweens that
+  differ, and wrong pixels):
+
+  | Scene | Before | Now |
+  |---|---|---|
+  | turning in first person (Tenkou Island) | 20 of 244, 1,907 px | 1, 24 px |
+  | boss fight | 167 of 528, 1,231,547 px | 153, 1,157,525 px |
+  | world map fight | 291 of 610, 3,226,690 px | 275, 3,197,750 px |
+  | house | 0 of 652 | 0 |
+
+  What is left are spells whose shapes and colours are new in every picture.
+- **Cost on a Steam Deck** (four runs each, processor time): 0.9% more in a fight at 60 fps, 0.7% while turning, nothing at 30.
+- `SKIES_INTERP_EDGE=0` and `SKIES_INTERP_PARTS=0` turn the first two off.
+
+## Widescreen: what goes to the screen and back (2026-12-24, game patch ws52)
+
+- `njProjectScreen` gives a point's place on the screen. Drawn in 2D from there, x must be in HUD units
+  (`ws_project_hud`). Turned back into a 3D point (`fn_800A1EB0` -> `fn_801DCDC0`, its exact inverse), it must be left alone.
+- All callers were read once. Wrong ones: the boards of `fn_800B522C` and `fn_800B8028` were squeezed though they go back to
+  3D (a third too far out); the world map's name plates and the ribbons of light were not, though they are drawn in 2D
+  (three quarters of the way).
+- **Seen:** the name plate (Crescent Isle) now has the island's distance, as at 4:3. The boards and the ribbons are known
+  from the code only: Yeligar's Voltigar and Obispo's Squid Ink are the same to the pixel before and after.
+- **Force a ship enemy's attack in a test:** its plan is at the pointer in `80347048`, 0x14 bytes a phase. Poking
+  `FFFF0000 0000000S FFFF0000` into the first four before the first commands makes it use weapon S in each phase of turn 1.

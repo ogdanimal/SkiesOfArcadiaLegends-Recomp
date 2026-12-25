@@ -129,6 +129,9 @@ struct Prim
   u32 func = 0;     // the task's function (its class), against a task freed and another made at its address
   u32 ordinal = 0;  // the object's draws numbered in the order it made them (recorded blocks by recording order)
   u32 draw = 0;     // its command in Frame::draws
+  // [Skies] Which of the object's models it belongs to (the game patch's ws_part: the models the object tested in this
+  // picture, numbered; the top bit: that model was left out, and this is of an untested one after it), 0 if not known
+  u32 part = 0, model = 0;
   // [Skies] The colours the draw sends direct (CP colour 0 and 1: offset within a vertex, 0xFF if not direct, and
   // their ComponentFormat), blended with the positions (ApplyPlan)
   u8 col_off[2] = {0xFF, 0xFF};
@@ -272,7 +275,7 @@ u64 s_stat_jumps_explained = 0;  // [Skies] paired draws past the jump test that
 u64 s_stat_collapsed = 0, s_stat_matrix_snaps = 0;  // draws and matrices snapped as turning round (issue #35)
 u64 s_stat_camera_paired = 0;  // [Skies] draws re-paired by the camera's motion (issue #24)
 u64 s_stat_camera_cuts = 0;    // [Skies] in-betweens dropped as camera cuts
-u64 s_stat_tasked = 0, s_stat_kept_apart = 0, s_stat_by_number = 0, s_stat_moved = 0, s_stat_rigid_repaired = 0;  // draws with a known object; pairings refused as two objects'
+u64 s_stat_tasked = 0, s_stat_kept_apart = 0, s_stat_by_number = 0, s_stat_by_part = 0, s_stat_moved = 0, s_stat_rigid_repaired = 0;  // draws with a known object; pairings refused as two objects'
 // Which game object drew each draw (the game's thread). Skies runs every object as a task (decomp
 // docs/draw.md: TaskRunAll calls each task's function, which updates and draws it), and the running task is
 // at 0x80311A7C (USA), so a draw made inside TaskRunAll's call belongs to that task. Most draws go straight into
@@ -284,12 +287,15 @@ u64 s_stat_tasked = 0, s_stat_kept_apart = 0, s_stat_by_number = 0, s_stat_moved
 // its loop (DeferredTask); the 2D layer and the frame's own drawing get 0. The pairing below never pairs two different
 // objects' draws: alike sprites of two objects that depth sorting swaps (#18, #24) stay apart. Each object's draws
 // are numbered in the order it made them (blocks by recording order, not the depth-sorted replay's).
-std::unordered_map<u32, std::pair<u32, u32>> s_dl_tasks;  // block address (physical) -> task, its block number, this frame
-u32 s_dl_task = 0;                        // the top-level display list being replayed
+std::unordered_map<u32, std::pair<InterpObject, u32>> s_dl_tasks;  // block address (physical) -> object, its block number, this frame
+InterpObject s_dl_task;                   // the top-level display list being replayed
 u32 s_dl_block = 0, s_dl_draw = 0;        // its number among its object's blocks; draws in it so far
 std::unordered_map<u32, u32> s_task_blocks, s_task_draws;  // task -> blocks recorded, direct draws made, this frame
 bool s_in_dl = false;
-u32 s_top_task = 0;                       // the top-level command being applied
+InterpObject s_top_task;                  // the top-level command being applied
+// [Skies] The game patch's words for the 60 fps mode (ws52, patches/game/widescreen.c; free ones in earlier patches):
+// ws_part (the task, its count, the part, the model) and ws_edge
+constexpr u32 WS_PART = 0x80002E88, WS_EDGE = 0x80002E98;
 // SKIES_INTERP_TASKS=0: don't use the objects (to compare). Read on first use, not at static init:
 // Android sets env.txt's variables after the library's static initializers have run.
 bool TasksOn()
@@ -860,8 +866,13 @@ int Align(int n_cur, int n_prev, const Distance& distance, const PairFn& pair, c
     float nearest = 1e30f;
     for (int j = std::max(0, i - 1); j <= std::min(n_prev - 1, i + 1); ++j)
       nearest = std::min(nearest, distance(i, j));
-    typical.push_back(nearest);
+    // [Skies] Not one whose neighbours are all kept apart from it: with half of a kind so (another object's, new in the
+    // picture) the gap was endless, every cell of the table full, and none of the kind was paired (a deck's railing)
+    if (nearest < 1e30f)
+      typical.push_back(nearest);
   }
+  if (typical.empty())
+    typical.push_back(0.0f);
   std::nth_element(typical.begin(), typical.begin() + typical.size() / 2, typical.end());
   const float gap = std::max(4.0f * typical[typical.size() / 2], 1.0f);
   // [Skies] As many items as before: any order but the diagonal has two gaps at least (as many new items as gone ones),
@@ -1187,6 +1198,12 @@ struct FrameLists
   u64 serial = 0;
   u64 used = 0;
   std::vector<u32> by_object;                 // object-tagged draws: (task, ordinal, index) order
+  struct Part
+  {
+    u32 task, part, ordinal, index;  // (part without its top bit)
+    bool operator<(const Part& o) const { return std::tie(task, part, ordinal, index) < std::tie(o.task, o.part, o.ordinal, o.index); }
+  };
+  std::vector<Part> parts;                    // draws whose model is known, sorted
   std::vector<std::pair<u32, u32>> tasks;     // float draws of an object: (task, index), sorted
   std::vector<std::pair<u64, u32>> colours;   // colour and light loads before a draw: (prim << 32 | address << 8 | count, load index), sorted
 };
@@ -1216,6 +1233,11 @@ const FrameLists& ListsFor(const Frame& frame)
   lists.by_object.resize(objects.size());
   for (size_t i = 0; i < objects.size(); ++i)
     lists.by_object[i] = objects[i].second;
+  lists.parts.clear();
+  for (u32 i = 0; i < frame.prims.size(); ++i)
+    if (const Prim& prim = frame.prims[i]; prim.task != 0 && prim.part != 0)
+      lists.parts.push_back({prim.task, prim.part & 0x7FFFFFFFu, prim.ordinal, i});
+  std::sort(lists.parts.begin(), lists.parts.end());
   lists.tasks.clear();
   for (size_t index = 0; index < frame.prims.size(); ++index)
     if (frame.prims[index].task != 0 && frame.prims[index].pos_format == FORMAT_FLOAT)
@@ -1523,10 +1545,142 @@ void BuildPlan(const Frame& cur_frame, const Frame& prev_frame, BlendPlan* plan)
     const char* env = std::getenv("SKIES_INTERP_ORDINAL");
     return !env || env[0] != '0';
   }();
+  // [Skies] First by the game's own numbers: which of its object's models a draw belongs to (Prim::part). Two fighters of a
+  // kind are one object with the same models and textures; when some parts of one came into the picture or left it, the
+  // others were paired with the wrong fighter's or the wrong leg's. An object's numbers count when each stands for the
+  // same model in both frames and what they pair is where the camera's motion puts it (else, say when one of its fighters
+  // went, all is paired as below). A part only one frame has is new or gone: never another's partner; it moves with the
+  // object. SKIES_INTERP_PARTS=0: not by them (to compare).
+  static std::vector<u8> exact;  // by cur_frame.prims index: paired so
+  exact.assign(cur_frame.prims.size(), 0);
+  static std::vector<u32> exact_tasks;  // sorted
+  exact_tasks.clear();
+  static const bool parts_on = [] {
+    const char* env = std::getenv("SKIES_INTERP_PARTS");
+    return !env || env[0] != '0';
+  }();
+  if (parts_on)
+  {
+    using Part = FrameLists::Part;
+    const std::vector<Part>& cur_by = cur_lists.parts;
+    const std::vector<Part>& prev_by = prev_lists.parts;
+    const bool view = cur_frame.view_known && prev_frame.view_known && cur_frame.camera_mode == prev_frame.camera_mode;
+    const BlendPlan::Moved motion = view ? ViewMotion(cur_frame.view, prev_frame.view) : BlendPlan::Moved{};
+    // Whether a pair is too far apart (the size of a jump as in VertexJumps), once the camera's motion is taken off
+    const auto far_apart = [&](const Prim& c, const Prim& q) {
+      if (c.pos_format != FORMAT_FLOAT || c.pos_count != 3)
+        return false;
+      const u8* x = cur_frame.stream.data() + c.data_offset + c.pos_offset;
+      const u8* y = prev_frame.stream.data() + q.data_offset + q.pos_offset;
+      if (!view)
+        return VertexJumps(x, y, 3);
+      const float cv[3] = {ReadFloat(x), ReadFloat(x + 4), ReadFloat(x + 8)};
+      const std::array<float, 3> m = MoveBack(motion, cv);
+      const float slack = std::max(50.0f, 0.1f * std::sqrt(cv[0] * cv[0] + cv[1] * cv[1] + cv[2] * cv[2]));
+      for (u32 k = 0; k < 3; ++k)
+        if (!(std::fabs(m[k] - ReadFloat(y + k * 4)) <= slack))
+          return true;
+      return false;
+    };
+    const auto alike = [](const Prim& p, const Prim& q) {
+      return p.num_vertices == q.num_vertices && p.vertex_size == q.vertex_size && p.pos_offset == q.pos_offset &&
+             p.pos_format == q.pos_format && p.pos_count == q.pos_count;
+    };
+    static std::vector<std::pair<u32, u32>> pairs;
+    static std::vector<u32> lone_cur, lone_prev;
+    size_t i = 0, j = 0;
+    while (i < cur_by.size() && j < prev_by.size())
+    {
+      const u32 task = cur_by[i].task;
+      if (task != prev_by[j].task)
+      {
+        (task < prev_by[j].task ? i : j)++;
+        continue;
+      }
+      pairs.clear();
+      lone_cur.clear();
+      lone_prev.clear();
+      size_t shared = 0, cur_parts = 0, prev_parts = 0;
+      bool sound = cur_frame.prims[cur_by[i].index].func == prev_frame.prims[prev_by[j].index].func;
+      const auto end_of = [task](const std::vector<Part>& list, size_t at) {
+        size_t end = at;
+        while (end < list.size() && list[end].task == task && list[end].part == list[at].part)
+          ++end;
+        return end;
+      };
+      while ((i < cur_by.size() && cur_by[i].task == task) || (j < prev_by.size() && prev_by[j].task == task))
+      {
+        const u32 cur_part = i < cur_by.size() && cur_by[i].task == task ? cur_by[i].part : ~0u;
+        const u32 prev_part = j < prev_by.size() && prev_by[j].task == task ? prev_by[j].part : ~0u;
+        const size_t i_end = cur_part <= prev_part ? end_of(cur_by, i) : i;
+        const size_t j_end = prev_part <= cur_part ? end_of(prev_by, j) : j;
+        cur_parts += i_end > i, prev_parts += j_end > j;
+        if (cur_part == prev_part)
+        {
+          const Prim &c = cur_frame.prims[cur_by[i].index], &q = prev_frame.prims[prev_by[j].index];
+          ++shared;
+          sound = sound && c.model == q.model;
+          // The model left out in one of the frames: only what follows it (an untested model's draws) is in both
+          const size_t n = i_end - i, m = j_end - j, both = std::min(n, m);
+          const bool tail = ((c.part ^ q.part) >> 31) != 0 && ((c.part >> 31) != 0 ? n <= m : m <= n);
+          if (n == m || tail)
+            for (size_t k = 0; k < both; ++k)
+              pairs.emplace_back(cur_by[i_end - both + k].index, prev_by[j_end - both + k].index);
+          if (tail)
+          {
+            for (size_t k = i; k < i_end - both; ++k)
+              lone_cur.push_back(cur_by[k].index);
+            for (size_t k = j; k < j_end - both; ++k)
+              lone_prev.push_back(prev_by[k].index);
+          }
+        }
+        else
+        {
+          for (size_t k = i; k < i_end; ++k)
+            lone_cur.push_back(cur_by[k].index);
+          for (size_t k = j; k < j_end; ++k)
+            lone_prev.push_back(prev_by[k].index);
+        }
+        i = i_end;
+        j = j_end;
+      }
+      size_t far = 0;
+      for (const auto& [c, q] : pairs)
+        far += alike(cur_frame.prims[c], prev_frame.prims[q]) && far_apart(cur_frame.prims[c], prev_frame.prims[q]);
+      if (!sound || 2 * shared < std::min(cur_parts, prev_parts) || 4 * far > pairs.size())
+        continue;
+      exact_tasks.push_back(task);
+      for (const auto& [c, q] : pairs)
+      {
+        const Prim &prim = cur_frame.prims[c], &old = prev_frame.prims[q];
+        if (!alike(prim, old) || far_apart(prim, old))
+          continue;
+        partner[c] = &old;
+        cur_identity[c] = prev_identity[q] = exact[c] = 1;
+        ++s_stat_by_part;
+      }
+      for (const u32 c : lone_cur)
+        cur_identity[c] = 1;
+      for (const u32 q : lone_prev)
+        prev_identity[q] = 1;
+    }
+  }
+  const auto by_parts = [](u32 task) { return std::binary_search(exact_tasks.begin(), exact_tasks.end(), task); };
   if (ordinal_on)
   {
-    const std::vector<u32>& cur_by = cur_lists.by_object;
-    const std::vector<u32>& prev_by = prev_lists.by_object;
+    // (an object paired by its parts: the draws whose part isn't known)
+    static std::vector<u32> cur_rest, prev_rest;
+    const auto rest = [&](const Frame& frame, const std::vector<u32>& all, const std::vector<u8>& done, std::vector<u32>* out) -> const std::vector<u32>& {
+      if (exact_tasks.empty())
+        return all;
+      out->clear();
+      for (const u32 index : all)
+        if (!done[index] && !(frame.prims[index].part != 0 && by_parts(frame.prims[index].task)))
+          out->push_back(index);
+      return *out;
+    };
+    const std::vector<u32>& cur_by = rest(cur_frame, cur_lists.by_object, cur_identity, &cur_rest);
+    const std::vector<u32>& prev_by = rest(prev_frame, prev_lists.by_object, prev_identity, &prev_rest);
     const auto alike = [](const Prim& p, const Prim& q) {
       return p.func == q.func && p.ordinal == q.ordinal && p.num_vertices == q.num_vertices &&
              p.vertex_size == q.vertex_size && p.pos_offset == q.pos_offset && p.pos_format == q.pos_format &&
@@ -1574,44 +1728,20 @@ void BuildPlan(const Frame& cur_frame, const Frame& prev_frame, BlendPlan* plan)
       j = j_end;
     }
   }
-  static std::vector<const Prim*> cur_list, prev_list;
+  static std::vector<const Prim*> cur_list, prev_list, cur_all, prev_all;
   static std::vector<std::array<float, 3>> cur_first, prev_first;
   const std::vector<u32>& cur_order = cur_frame.prim_order;
   const std::vector<u32>& prev_order = prev_frame.prim_order;
-  size_t a = 0, b = 0;
-  while (a < cur_order.size() && b < prev_order.size())
-  {
-    // The next key both frames draw.
-    const u64 key = cur_frame.prims[cur_order[a]].key;
-    const u64 prev_key = prev_frame.prims[prev_order[b]].key;
-    if (key != prev_key)
-    {
-      if (key < prev_key)
-        ++a;
-      else
-        ++b;
-      continue;
-    }
-    cur_list.clear();
-    prev_list.clear();
-    for (; a < cur_order.size() && cur_frame.prims[cur_order[a]].key == key; ++a)
-    {
-      if (!cur_identity[cur_order[a]])
-        cur_list.push_back(&cur_frame.prims[cur_order[a]]);
-    }
-    for (; b < prev_order.size() && prev_frame.prims[prev_order[b]].key == key; ++b)
-    {
-      if (!prev_identity[prev_order[b]])
-        prev_list.push_back(&prev_frame.prims[prev_order[b]]);
-    }
+  // The draws of one key in cur_list and prev_list
+  const auto align_lists = [&] {
     if (cur_list.empty() || prev_list.empty())
-      continue;
+      return;
     const int n_cur = static_cast<int>(cur_list.size()), n_prev = static_cast<int>(prev_list.size());
     if (cur_list[0]->pos_format != FORMAT_FLOAT || (n_cur == 1 && n_prev == 1))
     {
       for (int i = 0; i < std::min(n_cur, n_prev); ++i)
         set_partner(cur_list[i], prev_list[i]);
-      continue;
+      return;
     }
     // [Skies] Each draw's mean vertex, decoded once (the Dolphin build: the first vertex). Two planks of Maramba's pier
     // (issue #24) shared a first vertex and were paired, the pair jumped and the pier's whole texture snapped a frame
@@ -1701,6 +1831,70 @@ void BuildPlan(const Frame& cur_frame, const Frame& prev_frame, BlendPlan* plan)
       return 0.1f * std::sqrt(f[0] * f[0] + f[1] * f[1] + f[2] * f[2]);
     };
     Align(n_cur, n_prev, distance, [&](int i, int j) { set_partner(cur_list[i], prev_list[j]); }, gap_floor);
+  };
+  size_t a = 0, b = 0;
+  while (a < cur_order.size() && b < prev_order.size())
+  {
+    // The next key both frames draw.
+    const u64 key = cur_frame.prims[cur_order[a]].key;
+    const u64 prev_key = prev_frame.prims[prev_order[b]].key;
+    if (key != prev_key)
+    {
+      if (key < prev_key)
+        ++a;
+      else
+        ++b;
+      continue;
+    }
+    cur_list.clear();
+    prev_list.clear();
+    for (; a < cur_order.size() && cur_frame.prims[cur_order[a]].key == key; ++a)
+    {
+      if (!cur_identity[cur_order[a]])
+        cur_list.push_back(&cur_frame.prims[cur_order[a]]);
+    }
+    for (; b < prev_order.size() && prev_frame.prims[prev_order[b]].key == key; ++b)
+    {
+      if (!prev_identity[prev_order[b]])
+        prev_list.push_back(&prev_frame.prims[prev_order[b]]);
+    }
+    // [Skies] Each object's draws by themselves, when all have a known one: two objects' are never paired, but lined up
+    // together they pushed each other's out of reach (the table's band) and out of order. A deck's railing in one object's
+    // 12 draws, then in two objects' 6 each: its corner stayed unpaired and stood a frame ahead of the deck.
+    // SKIES_INTERP_BY_OBJECT=0: together (to compare).
+    static const bool by_object_on = [] {
+      const char* env = std::getenv("SKIES_INTERP_BY_OBJECT");
+      return !env || env[0] != '0';
+    }();
+    const auto by_task = [](const Prim* x, const Prim* y) { return x->task < y->task; };
+    const auto unknown = [](const Prim* x) { return x->task == 0; };
+    const auto several = [](const std::vector<const Prim*>& list) {
+      return std::any_of(list.begin(), list.end(), [&](const Prim* x) { return x->task != list[0]->task; });
+    };
+    if (!by_object_on || !(several(cur_list) || several(prev_list)) ||
+        std::any_of(cur_list.begin(), cur_list.end(), unknown) || std::any_of(prev_list.begin(), prev_list.end(), unknown))
+    {
+      align_lists();
+      continue;
+    }
+    std::stable_sort(cur_list.begin(), cur_list.end(), by_task);
+    std::stable_sort(prev_list.begin(), prev_list.end(), by_task);
+    cur_all.swap(cur_list);
+    prev_all.swap(prev_list);
+    for (auto c = cur_all.begin(), q = prev_all.begin(); c != cur_all.end() && q != prev_all.end();)
+    {
+      const auto c_end = std::upper_bound(c, cur_all.end(), *c, by_task);
+      const auto q_end = std::upper_bound(q, prev_all.end(), *q, by_task);
+      if ((*c)->task == (*q)->task)
+      {
+        cur_list.assign(c, c_end);
+        prev_list.assign(q, q_end);
+        align_lists();
+        c = c_end, q = q_end;
+      }
+      else
+        ((*c)->task < (*q)->task ? c = c_end : q = q_end);
+    }
   }
   // SKIES_INTERP_REPAIR=0 skips the two passes below (to compare).
   static const bool repair_on = [] {
@@ -1723,7 +1917,8 @@ void BuildPlan(const Frame& cur_frame, const Frame& prev_frame, BlendPlan* plan)
   {
     const Prim& prim = cur_frame.prims[index];
     const Prim* old = partner[index];
-    if (!old || prim.pos_format != FORMAT_FLOAT || old->pos_format != FORMAT_FLOAT || old->pos_count != prim.pos_count)
+    if (!old || exact[index] || prim.pos_format != FORMAT_FLOAT || old->pos_format != FORMAT_FLOAT ||
+        old->pos_count != prim.pos_count)
       continue;
     if (VertexJumps(first_position(cur_frame, prim), first_position(prev_frame, *old), prim.pos_count))
     {
@@ -2160,7 +2355,7 @@ void BuildPlan(const Frame& cur_frame, const Frame& prev_frame, BlendPlan* plan)
       if (theirs.size() < 4)
         continue;
       // An object paired by number (the same draws as before, none jumping) is right as it is
-      if (cur_identity[mine.first[0].second])
+      if (cur_identity[mine.first[0].second] || by_parts(task))
         continue;
       BlendPlan::Moved own;
       const bool own_good = fit_for(task, &own);
@@ -2310,6 +2505,11 @@ void BuildPlan(const Frame& cur_frame, const Frame& prev_frame, BlendPlan* plan)
     if (!partner[index] || prim.task == 0 || prim.pos_format != FORMAT_FLOAT || prim.pos_count != 3 ||
         !same_layout(prim, *partner[index]) || !repair_object(prim.task))
       continue;
+    if (exact[index])
+    {
+      followed[static_cast<size_t>(partner[index] - prev_frame.prims.data())] = 1;
+      continue;
+    }
     const BlendPlan::Moved& fit = repair_fit;
     const auto miss = [&](const Prim& candidate) {
       float sum = 0.0f;
@@ -3626,7 +3826,8 @@ void NoteDraw(const u8* p, u32 len)
 
   if (pos_type == 1 && num_vertices != 0)
   {
-    const u32 task = s_in_dl ? s_dl_task : s_top_task;
+    const InterpObject& object = s_in_dl ? s_dl_task : s_top_task;
+    const u32 task = object.task;
     const u32 ordinal = !task ? 0u : s_in_dl ? 0x80000000u | (s_dl_block << 12) | (s_dl_draw & 0xFFFu) : s_task_draws[task]++;
     s_dl_draw += s_in_dl ? 1 : 0;
     frame.prims.push_back(Prim{static_cast<u32>(frame.stream.size() + 3), num_vertices,
@@ -3634,6 +3835,8 @@ void NoteDraw(const u8* p, u32 len)
                                static_cast<u8>(pos_format), static_cast<u8>(pos_count), key, texture,
                                task, task ? Read32(task) : 0u, ordinal});
     frame.prims.back().draw = static_cast<u32>(frame.draws.size() - 1);
+    frame.prims.back().part = object.part;
+    frame.prims.back().model = object.model;
     frame.prims.back().col_off[0] = direct_at[2];
     frame.prims.back().col_off[1] = direct_at[3];
     frame.prims.back().col_fmt[0] = static_cast<u8>((va >> 14) & 7);
@@ -3649,7 +3852,7 @@ void NoteDraw(const u8* p, u32 len)
     }
   }
   // Not the vertex data itself: CPU-skinned models change it every frame.
-  const u32 load_task = TasksOn() ? (s_in_dl ? s_dl_task : s_top_task) : 0u;
+  const u32 load_task = TasksOn() ? (s_in_dl ? s_dl_task : s_top_task).task : 0u;
   const u32 load_func = load_task ? Read32(load_task) : 0u;
   for (size_t index : s_unkeyed)
   {
@@ -3960,12 +4163,20 @@ bool Replay(const Frame& frame, const std::vector<u8>& stream, int slot)
 #endif
 }  // namespace
 
+// [Skies] The object with the model it is drawing: the last one it tested (ws_part)
+static InterpObject WithPart(u32 task)
+{
+  if (!task || Read32(WS_PART) == 0 || Read32(WS_PART) != Read32(Tasks().running))
+    return {task};
+  return {task, Read32(WS_PART + 8), Read32(WS_PART + 12)};
+}
+
 void InterpDisplayListRecorded(u32 base)
 {
   if (s_on_game && s_recording && TasksOn())
   {
     const u32 task = DrawTask();
-    s_dl_tasks[base & 0x01FFFFFFu] = {task, task ? s_task_blocks[task]++ : 0u};
+    s_dl_tasks[base & 0x01FFFFFFu] = {WithPart(task), task ? s_task_blocks[task]++ : 0u};
   }
 }
 
@@ -3974,7 +4185,7 @@ void InterpDisplayListCall(u32 address, int depth, bool begin)
   if (depth != 0)
     return;
   s_in_dl = begin;
-  s_dl_task = 0;
+  s_dl_task = {};
   s_dl_block = 0;
   s_dl_draw = 0;
   if (!begin)
@@ -3987,10 +4198,10 @@ void InterpDisplayListCall(u32 address, int depth, bool begin)
   }
 }
 
-u32 InterpDrawTask()
+InterpObject InterpDrawTask()
 {
   if (!s_on_game || !s_recording || !TasksOn())
-    return 0;
+    return {};
   // At every 32-byte FIFO burst: while the same function (stack pointer, the two innermost return
   // addresses) is writing, the answer can't have changed
   static u32 last_sp = 0, last_ret = 0, last_ret2 = 0, last_running = 0, last_task = 0;
@@ -4012,12 +4223,12 @@ u32 InterpDrawTask()
     last_running = running;
     last_task = DrawTask(&last_deferred);
   }
-  return last_task;
+  return WithPart(last_task);
 }
 
-void InterpTopLevelTask(u32 task)
+void InterpTopLevelTask(const InterpObject& object)
 {
-  s_top_task = task;
+  s_top_task = object;
 }
 
 void InterpCommand(const u8* p, u32 len)
@@ -4086,6 +4297,46 @@ void InterpAudioPush(int queue_ms)
                         duration_cast<microseconds>(now.time_since_epoch()).count());
 }
 
+namespace
+{
+// [Skies] An in-between shows a bit of what only the picture before had at its edge; a model the game has left out since is
+// missing there. The game patch's ws_edge (ws52; a free word in earlier ones) lets the game leave models out later by a
+// factor: as much as the last turn makes for the in-between that is furthest from the new picture. 1: as the game has it
+// (the camera stands still), 0: no in-betweens (the game doesn't number its models either, ws_part). frame: the picture just recorded, or null.
+void WidenEdges(const Frame* frame)
+{
+  static const bool on = [] {
+    const char* env = std::getenv("SKIES_INTERP_EDGE");
+    return !env || env[0] != '0';
+  }();
+  static double s_view[12];
+  static u32 s_mode = 0;  // the last picture's, 0: its view isn't known
+  float edge = frame ? 1.0f : 0.0f;
+  const TuningDisc* disc = FindTuningDisc(ModuleGameId());
+  if (on && disc && frame && frame->view_known && s_mode == frame->camera_mode)
+  {
+    const BlendPlan::Moved motion = ViewMotion(frame->view, s_view);
+    const double turn = std::acos(std::clamp(0.5 * (static_cast<double>(motion.r[0]) + motion.r[4] + motion.r[8] - 1.0), -1.0, 1.0));
+    const auto read = [&](u32 at) { return std::fabs(static_cast<double>(std::bit_cast<float>(Read32(disc->view_sides + at)))); };
+    const double across = read(0x08) / read(0x28), up = read(0x10) / read(0x2C);  // the tangents of half the view's angles
+    // (from 0.1 degrees on; over 50 it is another shot)
+    if (turn > 0.0017 && turn < 0.873 && across > 0.05 && across < 20.0 && up > 0.05 && up < 20.0)
+    {
+      const double back = turn * (Mode() == 2 ? 0.85 : 0.5);
+      const auto wider = [&](double side) { return std::tan(std::min(std::atan(side) + back, 1.5)) / side; };
+      edge = static_cast<float>(std::min(std::max(wider(across), wider(up)), 1.6));
+    }
+  }
+  s_mode = frame && frame->view_known ? frame->camera_mode : 0;
+  if (s_mode)
+    std::copy(std::begin(frame->view), std::end(frame->view), s_view);
+  if (frame && Read32(WS_PART) != 0)
+    Write32(WS_PART, 0);  // the models of each picture are numbered from 1
+  if (Read32(WS_EDGE) != std::bit_cast<u32>(edge))
+    Write32(WS_EDGE, std::bit_cast<u32>(edge));
+}
+}  // namespace
+
 InterpHandoff InterpFrameEndGame()
 {
   InterpHandoff handoff;
@@ -4099,7 +4350,10 @@ InterpHandoff InterpFrameEndGame()
     InterpReset();
   }
   if (!s_on_game)
+  {
+    WidenEdges(nullptr);
     return handoff;
+  }
   if (!s_current)
     s_current = TakeFrame();
   // The render worker still owns presentation and frame rotation. Do not
@@ -4148,6 +4402,7 @@ InterpHandoff InterpFrameEndGame()
   }
   s_current->serial = ++s_serial;
   NoteCamera(s_current);
+  WidenEdges(limited ? nullptr : s_current);
   handoff.frame = s_current;
   // The next frame starts with the registers as they are now (this XFB copy done)
   s_current = TakeFrame();
@@ -4219,17 +4474,17 @@ void LogStats()
   if (s_stats)
   {
     Log("[interp] per blend %.1f draws, %.1f matrix loads (%.1f blended, %.1f changed), %.1f with "
-        "positions (%.1f blended, %.1f changed, %.2f paired across a texture change, %.2f snapped turning, %.2f matrices snapped turning, %.1f with their object, %.1f paired by number, %.2f moved with their object, %.2f re-paired by it, %.2f re-paired by its or the camera's motion, %.2f kept apart, %.2f load groups by object, %.2f colours held, %.2f jumps explained, %.2f new pieces, %.3f camera cuts); ms per frame: keep real %.2f, blend %.2f, enter "
+        "positions (%.1f blended, %.1f changed, %.2f paired across a texture change, %.2f snapped turning, %.2f matrices snapped turning, %.1f with their object, %.1f paired by number, %.1f by part, %.2f moved with their object, %.2f re-paired by it, %.2f re-paired by its or the camera's motion, %.2f kept apart, %.2f load groups by object, %.2f colours held, %.2f jumps explained, %.2f new pieces, %.3f camera cuts); ms per frame: keep real %.2f, blend %.2f, enter "
         "%.2f, feed %.2f, keep in-between %.2f, leave %.2f\n",
         s_stat_draws / 600.0, s_stat_loads / 600.0, s_stat_loads_blended / 600.0,
         s_stat_words_changed / 600.0, s_stat_prims / 600.0, s_stat_prims_blended / 600.0,
         s_stat_prims_changed / 600.0, s_stat_repaired / 600.0, s_stat_collapsed / 600.0, s_stat_matrix_snaps / 600.0,
-        s_stat_tasked / 600.0, s_stat_by_number / 600.0, s_stat_moved / 600.0, s_stat_rigid_repaired / 600.0, s_stat_camera_paired / 600.0, s_stat_kept_apart / 600.0, s_stat_loads_by_object / 600.0, s_stat_colours_held / 600.0, s_stat_jumps_explained / 600.0, s_stat_new_pieces / 600.0, s_stat_camera_cuts / 600.0, s_ms[0] / 600, s_ms[1] / 600, s_ms[2] / 600, s_ms[3] / 600,
+        s_stat_tasked / 600.0, s_stat_by_number / 600.0, s_stat_by_part / 600.0, s_stat_moved / 600.0, s_stat_rigid_repaired / 600.0, s_stat_camera_paired / 600.0, s_stat_kept_apart / 600.0, s_stat_loads_by_object / 600.0, s_stat_colours_held / 600.0, s_stat_jumps_explained / 600.0, s_stat_new_pieces / 600.0, s_stat_camera_cuts / 600.0, s_ms[0] / 600, s_ms[1] / 600, s_ms[2] / 600, s_ms[3] / 600,
         s_ms[4] / 600, s_ms[5] / 600);
   }
   s_stat_loads = s_stat_prims = s_stat_loads_blended = s_stat_prims_blended = s_stat_words_changed =
       s_stat_draws = s_stat_prims_changed = s_stat_repaired = s_stat_collapsed = s_stat_matrix_snaps =
-      s_stat_tasked = s_stat_by_number = s_stat_moved = s_stat_rigid_repaired = s_stat_camera_paired = s_stat_kept_apart = s_stat_loads_by_object = s_stat_colours_held = s_stat_jumps_explained = s_stat_new_pieces = s_stat_camera_cuts = 0;
+      s_stat_tasked = s_stat_by_number = s_stat_by_part = s_stat_moved = s_stat_rigid_repaired = s_stat_camera_paired = s_stat_kept_apart = s_stat_loads_by_object = s_stat_colours_held = s_stat_jumps_explained = s_stat_new_pieces = s_stat_camera_cuts = 0;
   std::fill(std::begin(s_ms), std::end(s_ms), 0.0);
 }
 }  // namespace
