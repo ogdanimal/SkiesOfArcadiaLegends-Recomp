@@ -4973,3 +4973,19 @@ Seen over the burning port (Ramirez, the reporter's slot 5): at 60 fps puffs of 
 - `ps_sum0/1` keep whichever of two different NaNs the compiler puts first, as before; the test leaves them out.
 - The code cache's key has the float mode in it, so old objects are not used again.
 - The functions changed, so the speed profiles (`pgo/*.profdata`) must be recorded again before a release build.
+
+## The model vertices' loop (2026-12-25)
+
+- `fn_802A21C4` turns a model's vertices (position and normal, 24 bytes in and out) by the current matrix: 4.5% (its loop)
+  of the game's thread in a town, 3.6% in a fight. The loop is the same 32 instructions on the three discs (USA 802A227C,
+  Europe 802A4C4C, Japan 802A1D2C), found by a fingerprint of its code.
+- The module leaves it every 256 cycles, after 8 vertices, and the host dispatches its top again. `vertexloop.h` does those
+  dispatches: the same registers, memory, FPSCR class and cycles, never past the next event. No linker trick, so it is there
+  on every platform and with every module. The first and last vertices of a call (eight together) stay the module's.
+- The module's order of steps. On ARM the fused steps are NEON's; on x86-64 they are done in doubles with SSE2, so any
+  processor will do, and a sum that lies half-way between two singles goes to the module. So does any number outside
+  2^-40 to 2^40 but zero. That range has no room: with a wider one a sum could be a denormal.
+- `SKIES_VERTEX_LOOP=verify`, Pirates' Wrath: 521,074 dispatches on the USA disc, 456,937 on the European, 655,583 on the
+  Japanese, none different. USA town and fight: the same dispatches, cycles and pictures with it off and on.
+- A PC, a village: the routine takes 4.45% of the game's thread instead of 6.54%. `SKIES_VERTEX_LOOP=0` turns it off. The
+  log's `[vertexloop]` line counts.

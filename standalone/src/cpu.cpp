@@ -6,6 +6,7 @@
 #include "dsp_wait.h"
 #include "host.h"
 #include "copyloop.h"
+#include "vertexloop.h"
 #include "state.h"
 
 #include "StaticRecompABI.h"
@@ -1116,6 +1117,22 @@ struct CopyCheck
     copyloop::search_dispatches += armed;
     at = count = 0;
   }
+  void PredictVertices(const CPUState& c)
+  {
+    vertexloop::Matrix matrix;
+    if (!vertexloop::Usable(c) || !vertexloop::Take(c, matrix))
+      return;
+    std::memcpy(&want, &c, sizeof(want));
+    at = c.gpr[4] & 0x01FFFFFFu;
+    count = vertexloop::TURNS * vertexloop::STRIDE;
+    std::array<u8, 4096> before;
+    std::memcpy(before.data(), g_ram + at, count);
+    armed = vertexloop::Once(want, matrix, g_ram);
+    want.downcount = c.downcount - static_cast<s64>(vertexloop::CYCLES);
+    std::memcpy(bytes.data(), g_ram + at, count);
+    std::memcpy(g_ram + at, before.data(), count);
+    vertexloop::checked += armed;
+  }
   void Compare(u32 pc, const CPUState& c)
   {
     if (!armed)
@@ -1123,6 +1140,7 @@ struct CopyCheck
     ++copyloop::checked;
     if (!std::memcmp(&want, &c, sizeof(want)) && !std::memcmp(bytes.data(), g_ram + at, count))
       return;
+    vertexloop::errors += pc == vertexloop::top;
     if (++copyloop::errors > 4)
       return;
     size_t k = 0;
@@ -1133,7 +1151,7 @@ struct CopyCheck
   }
 };
 
-// A dispatch at one of copyloop.h's loops that the module does itself: the first one of a loop (how much it does), the
+// A dispatch at one of copyloop.h's or vertexloop.h's loops that the module does itself: the first one of a loop (how much it does), the
 // last one, and all of them with verify. In a function of its own to keep all this out of RunCpu's loop.
 #if defined(_MSC_VER) && !defined(__clang__)
 __declspec(noinline)
@@ -1144,9 +1162,11 @@ void DispatchCopy(CPUState& c, u32 pc, copyloop::Loop* copy)
 {
   const copyloop::Before before{c.gpr[4], c.gpr[6], c.gpr[5]};
   CopyCheck check;
-  if (copyloop::mode == 2)
+  if (pc == vertexloop::top)
+    check.PredictVertices(c);
+  else if (copyloop::mode == 2)
   {
-    if (!copy)
+    if (pc == copyloop::SEARCH)
       check.PredictSearch(c);
     else if (copy->bytes && c.gpr[5] > copy->bytes && copyloop::Usable(*copy, c, copy->bytes))
       check.Predict(*copy, c);
@@ -1167,6 +1187,7 @@ void RunCpu()
 {
   CPUState& c = g_cpu;
   copyloop::Setup();
+  vertexloop::Setup();
   if (s_module->on_state_loaded)
     s_module->on_state_loaded(&c);
   u64 pollTick=0,pollRuns=0,pollEnd=0,pollStride=0,folded=0;
@@ -1329,6 +1350,32 @@ void RunCpu()
       continue;
     }
 
+    // [vertexloop.h] The model vertices' loop, the same way
+    if (pc == vertexloop::top && !s_watch_address)
+    {
+      vertexloop::Matrix matrix;
+      if (vertexloop::mode == 1 && g_next_event > g_cycles && g_next_event != ~0ull && vertexloop::Usable(c) &&
+          vertexloop::Take(c, matrix))
+      {
+        u64 done = 0;
+        for (; g_cycles < g_next_event && c.ctr > vertexloop::TURNS && vertexloop::Once(c, matrix, g_ram); ++done)
+          Charge(c, vertexloop::CYCLES);
+        if (done)
+        {
+          dispatches += done;
+          ++vertexloop::goes;
+          vertexloop::dispatches += done;
+          continue;
+        }
+      }
+      if (vertexloop::mode == 2)
+      {
+        DispatchCopy(c, pc, nullptr);
+        ++dispatches;
+        continue;
+      }
+    }
+
     const bool decoded = pc - decoder <= 0x54c && mapdecode::current && !s_watch_address && map_decode(c, pc);
     if (!decoded && !s_module->dispatch(&c, pc))
       Fatal("no recompiled code at %08x\n", pc);
@@ -1356,6 +1403,9 @@ void RunCpu()
       copyloop::loops[0].bytes, copyloop::loops[1].bytes, static_cast<unsigned long long>(copyloop::dispatches),
       static_cast<unsigned long long>(copyloop::folds), static_cast<unsigned long long>(copyloop::checked),
       static_cast<unsigned long long>(copyloop::errors));
+  Log("[vertexloop] mode %d at %08x: %llu dispatches in %llu goes; %llu checked, %llu differ\n", vertexloop::mode, vertexloop::top,
+      static_cast<unsigned long long>(vertexloop::dispatches), static_cast<unsigned long long>(vertexloop::goes),
+      static_cast<unsigned long long>(vertexloop::checked), static_cast<unsigned long long>(vertexloop::errors));
   Log("[copyloop] heap search: %llu dispatches in %llu goes\n", static_cast<unsigned long long>(copyloop::search_dispatches),
       static_cast<unsigned long long>(copyloop::search_goes));
   Log("[loadwait] %llu trips\n", static_cast<unsigned long long>(s_load_wait.trips));
