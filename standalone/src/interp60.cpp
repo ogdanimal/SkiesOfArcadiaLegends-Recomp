@@ -3998,7 +3998,7 @@ struct Budget
   u32 trial_wait = TRIAL_FIRST;
   bool trial = false;  // that replay is due, its cost not counted yet
   u32 trial_tries = 0;  // frames it found nothing to blend in (the one before wasn't recorded)
-  double frame = 0.0;  // the last frame's real-time budget, seconds
+  double frame = 0.0;  // recent real-time budget per frame, seconds
   u32 late = 0;  // frames in a row behind the clock
   double late_from = 0.0;  // how far, ms, at the first of them
   u32 late_hold = 0;  // off because of that: the frame they may come back at
@@ -4039,8 +4039,10 @@ bool ReplayFits(u64 cycles, double late_ms)
   const double budget = static_cast<double>(cycles - previous.last_cycles) / CPU_HZ;
   if (budget > 0.25)
     return b.on;  // a long gap (loading, a pause): says nothing about the scene
-  b.frame = budget;
-  // Averaged over about ten frames: the throttle catches up after a single slow frame
+  // Averaged over about ten frames: the throttle catches up after a single slow frame. The budget too: where the scene
+  // changes (into and out of a fight, another place) two pictures can come 0.5 to 9 ms apart, which the average work never
+  // fits, and 60 fps went off for a second.
+  b.frame = b.frame == 0.0 ? budget : b.frame * 0.9 + budget * 0.1;
   b.work = b.work == 0.0 ? work : b.work * 0.9 + work * 0.1;
   // FrameMode 2: the in-betweens adapt (every few refreshes), so only the frame's own work counts here
   const double need = b.work + (b.display ? 0.0 : b.replay);
@@ -4054,7 +4056,7 @@ bool ReplayFits(u64 cycles, double late_ms)
     b.late_from = late_ms;
   else if (b.late >= late_frames && late_ms < b.late_from - 5.0)
     b.late = 0;  // catching up: counted again from here
-  if (b.on && need > 0.95 * budget)
+  if (b.on && need > 0.95 * b.frame)
   {
     b.on = false;
     b.fitting = 0;
@@ -4062,7 +4064,7 @@ bool ReplayFits(u64 cycles, double late_ms)
     b.trial = false;
     b.trial_at = b.trial_wait;
     Log("[interp] replays off: %.1f ms of work and %.1f of replay in a %.1f ms frame\n", b.work * 1e3,
-        b.replay * 1e3, budget * 1e3);
+        b.replay * 1e3, b.frame * 1e3);
   }
   else if (b.on && b.late >= late_frames)
   {
@@ -4073,12 +4075,12 @@ bool ReplayFits(u64 cycles, double late_ms)
     b.trial_at = b.late_hold = b.late_wait;
     b.late_wait = std::min(b.late_wait * 2, TRIAL_LAST);
     Log("[interp] replays off: %.0f ms behind the clock (%.1f ms of work and %.1f of replay in a %.1f ms frame)\n",
-        late_ms, b.work * 1e3, b.replay * 1e3, budget * 1e3);
+        late_ms, b.work * 1e3, b.replay * 1e3, b.frame * 1e3);
   }
   else if (!b.on)
   {
     const bool held = b.frames < b.late_hold || b.late != 0;
-    b.fitting = need < 0.88 * budget && !held ? b.fitting + 1 : 0;
+    b.fitting = need < 0.88 * b.frame && !held ? b.fitting + 1 : 0;
     if (b.fitting >= 30)
     {
       b.on = true;
@@ -4091,7 +4093,7 @@ bool ReplayFits(u64 cycles, double late_ms)
     {
       b.trial_wait = std::min(b.trial_wait * 2, TRIAL_LAST);
       b.trial_at = b.frames + b.trial_wait;
-      b.trial = !b.display && b.work < 0.88 * budget;  // else the work alone doesn't fit
+      b.trial = !b.display && b.work < 0.88 * b.frame;  // else the work alone doesn't fit
       b.trial_tries = 0;
     }
   }

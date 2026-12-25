@@ -4994,6 +4994,16 @@ Seen over the burning port (Ramirez, the reporter's slot 5): at 60 fps puffs of 
   60 fps mode, two pairs: village 16.7 and 16.3 -> 15.7 and 14.8 ms a field, world map no difference. `SKIES_VERTEX_LOOP=0`
   turns it off. The log's `[vertexloop]` line counts.
 
+## 60 fps went off for a second at scene changes (2026-12-25)
+
+- `ReplayFits` (interp60.cpp) held the work, an average of about ten frames, against the length of one frame. In play that is
+  33 ms (2,938 of 3,000 frames); where the scene changes two pictures can come 0.5 to 9 ms apart. "1.3 ms of work and 2.8 of
+  replay in a 3.6 ms frame": the in-betweens went off, and need 30 frames that fit to come back. On a Snapdragon 8 Gen 2 one
+  or two times in two minutes with three or four fights.
+- The frame's length is averaged the same way now. With 6 ms added to every in-between (`SKIES_INTERP_STALL=1-99999:6`), 60 s
+  with a fight on the world map: USA 2 times off -> none (67 in-betweens left out -> 0), Europe 3 -> 1 (95 -> 31; that one is a
+  fight's start with 25 ms of work on the software renderer). With 40 ms for 200 frames it goes off and comes back as before.
+
 ## Waiting loops at the start and at a load (2026-12-25)
 
 - In play the host dispatches about 1.1 million module pieces a second; in the first 1.5 seconds 22 to 25 million and while a
@@ -5022,4 +5032,6 @@ Seen over the burning port (Ramirez, the reporter's slot 5): at 60 fps puffs of 
   ms). Not the core's clock: it was at its top in the gaps, and a thread kept awake changed nothing. Now one place, and the state is compared where
   it is and copied only when it changed. First 15 s, USA: 103.9 -> 12.2 million dispatches (16.6 with two places).
   Off and on again: the first 15 s, and 45 s with a fight on the world map, three discs: the same.
+  Snapdragon 865: sound gaps at the card load 5 to 6 (20 to 24 ms) without the skip, 0 to 3 (up to 12 ms) with it; before
+  the third second 90 (248 ms) and none. Snapdragon 8 Gen 2, three discs: one gap of 1 ms.
 - Not taken: the memory card's eleven loops. They read the clock for the reset button, so no two trips are the same.
