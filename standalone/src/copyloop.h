@@ -31,6 +31,7 @@ struct Loop
 inline std::array<Loop, 2> loops = {{{0x80005538, {0x8C040001, 0x9C060001, 0x34A5FFFF, 0x4082FFF4}, 1},
                                      {0x8000555C, {0x8C04FFFF, 0x9C06FFFF, 0x34A5FFFF, 0x4082FFF4}, -1}}};
 constexpr u32 SEARCH = 0x80005BD0;
+constexpr u32 PAGE = SEARCH >> 12;  // all three are in it
 constexpr std::array<u32, 11> SEARCH_CODE = {0x80040008, 0x7C070000, 0x41810018, 0x7C070050, 0x7C050000, 0x4081000C,
                                              0x7C050378, 0x7C832378, 0x80840004, 0x28040000, 0x4082FFD8};
 inline bool search_here = false;

@@ -4934,6 +4934,10 @@ Seen over the burning port (Ramirez, the reporter's slot 5): at 60 fps puffs of 
 - A PC, Pirates' Wrath: 14 to 21% less of the game thread's time in the second after the model breaks, about 5% less over the
   whole fight (two runs each, on a busy machine).
   `SKIES_COPY_LOOP=0` turns it off. The log's `[copyloop]` line counts.
+- Its bookkeeping must stay out of `RunCpu`'s loop: millions of dispatches a second pay for every line there. All its
+  addresses are in one page (`copyloop::PAGE`), so any other dispatch pays one compare; what the module does itself at
+  one of them goes through `DispatchCopy`. Town, 29 s, five pairs of runs each: the first version cost 1.2% of the
+  game's thread, this one takes 2.9% less than it and 1.7% less than before the copy loop. The same dispatches and cycles.
 
 ## The matrix routine everywhere (2026-12-25)
 

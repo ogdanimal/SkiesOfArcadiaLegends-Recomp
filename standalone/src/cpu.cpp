@@ -1133,6 +1133,36 @@ struct CopyCheck
   }
 };
 
+// A dispatch at one of copyloop.h's loops that the module does itself: the first one of a loop (how much it does), the
+// last one, and all of them with verify. In a function of its own to keep all this out of RunCpu's loop.
+#if defined(_MSC_VER) && !defined(__clang__)
+__declspec(noinline)
+#else
+__attribute__((noinline))
+#endif
+void DispatchCopy(CPUState& c, u32 pc, copyloop::Loop* copy)
+{
+  const copyloop::Before before{c.gpr[4], c.gpr[6], c.gpr[5]};
+  CopyCheck check;
+  if (copyloop::mode == 2)
+  {
+    if (!copy)
+      check.PredictSearch(c);
+    else if (copy->bytes && c.gpr[5] > copy->bytes && copyloop::Usable(*copy, c, copy->bytes))
+      check.Predict(*copy, c);
+  }
+  if (!s_module->dispatch(&c, pc))
+    Fatal("no recompiled code at %08x\n", pc);
+  const s64 charge = -c.downcount;
+  if (copy)
+    copyloop::Learn(*copy, before, c, charge);
+  check.Compare(pc, c);
+  c.downcount = 0;
+  Charge(c, charge > 0 ? static_cast<u64>(charge) : 1);
+  c.exception = 0;
+  c.program_exception = 0;
+}
+
 void RunCpu()
 {
   CPUState& c = g_cpu;
@@ -1199,8 +1229,9 @@ void RunCpu()
       continue;
     }
 
-    if (g_overclock_yields && (pc == disc.music_wait[0] || pc == disc.music_wait[1] || pc == disc.music_wait[2] ||
-                               (pc == disc.poll && s_wait.after_loader == pc)))
+    if ((pc == disc.music_wait[0] || pc == disc.music_wait[1] || pc == disc.music_wait[2] ||
+         (pc == disc.poll && s_wait.after_loader == pc)) &&
+        g_overclock_yields)
       g_overclock = 1.0f;  // until the next pad poll (menu.cpp)
 
     if ((pc == disc.music_wait[0] || pc == disc.music_wait[1] || pc == disc.music_wait[2]) &&
@@ -1254,7 +1285,9 @@ void RunCpu()
     }
     // [copyloop.h] The game's memcpy: whole dispatches of its loop at once, up to the next event. Not the last one,
     // which returns to the caller.
-    copyloop::Loop* const copy = copyloop::At(pc);
+    // (one compare for every other dispatch: there are millions a second)
+    const bool copy_page = pc >> 12 == copyloop::PAGE;
+    copyloop::Loop* const copy = copy_page ? copyloop::At(pc) : nullptr;
     if (copy && copy->bytes && copyloop::mode == 1 && !s_watch_address && c.gpr[5] > copy->bytes &&
         g_next_event > g_cycles && g_next_event != ~0ull)
     {
@@ -1274,7 +1307,7 @@ void RunCpu()
         continue;
       }
     }
-    const bool search = pc == copyloop::SEARCH && copyloop::search_here;
+    const bool search = copy_page && pc == copyloop::SEARCH && copyloop::search_here;
     if (search && copyloop::mode == 1 && !s_watch_address && g_next_event > g_cycles && g_next_event != ~0ull)
     {
       u64 done = 0;
@@ -1288,12 +1321,13 @@ void RunCpu()
         continue;
       }
     }
-    const copyloop::Before copy_before{c.gpr[4], c.gpr[6], c.gpr[5]};
-    CopyCheck copy_check;
-    if (copy && copyloop::mode == 2 && copy->bytes && c.gpr[5] > copy->bytes && copyloop::Usable(*copy, c, copy->bytes))
-      copy_check.Predict(*copy, c);
-    else if (search && copyloop::mode == 2)
-      copy_check.PredictSearch(c);
+    if (copy_page && (copy || search))
+    {
+      DispatchCopy(c, pc, copy);
+      ++dispatches;
+      Watch(pc);
+      continue;
+    }
 
     const bool decoded = pc - decoder <= 0x54c && mapdecode::current && !s_watch_address && map_decode(c, pc);
     if (!decoded && !s_module->dispatch(&c, pc))
@@ -1303,10 +1337,6 @@ void RunCpu()
 
     // The module's per-block cycle charges, at least one cycle per dispatch.
     const s64 charge = -c.downcount;
-    if (copy)
-      copyloop::Learn(*copy, copy_before, c, charge);
-    if (copy || search)
-      copy_check.Compare(pc, c);
     c.downcount = 0;
     Charge(c, charge > 0 ? static_cast<u64>(charge) : 1);
 
