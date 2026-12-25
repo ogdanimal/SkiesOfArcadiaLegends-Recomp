@@ -4805,3 +4805,36 @@ Seen over the burning port (Ramirez, the reporter's slot 5): at 60 fps puffs of 
   | world map: pictures over 25 ms, with loading | 56, 54 | 32, 32 |
   | ship battle, 34 s: pictures over 25 ms, with loading | 37 | 20 |
   | sound gaps | 0 | 0 |
+
+- **The same on a Retroid Pocket 5**, with the time each picture reached the screen (Android's compositor, 52 s on the
+  world map):
+
+  | | both off | carry only | both on |
+  |---|---|---|---|
+  | fields a second | 59.43 | 59.98 | 59.98 |
+  | pictures that stood two refreshes, Pocket 5 | 50 | 29 | 14 |
+  | the same on the Thor | 48 | 29 | 12 to 14 |
+
+- On a Mac the second setting almost never acts (the present delay is 0 there) and does no harm.
+
+## 60 fps: characters fell apart in a battle's fast camera swings (2026-12-24)
+
+- **Seen:** when the camera swings in battle (20 to 49 degrees in one picture), the in-between showed arms and legs beside
+  the body of a character coming into view, and the deck where it only is a picture later.
+- **Why it wasn't seen before:** the guess for camera cuts took these swings for cuts and drew no in-between at all, so
+  they ran at 30.
+- **Cuts in battle** now come from the battle's own camera (`NoteCamera`, `tuning_disc.h` `battle_camera`): another
+  attack's or spell's camera took over with a turn over 5 degrees or a move over 15% of the distance, or a move over 15% that stands out
+  from the step before. Measured: swings stay within 10%, cuts move by 16% or more.
+- **The camera's motion** between two pictures is now taken from the game's own two view matrices (battle: `battle_camera`
+  +0; elsewhere the matrix stack's bottom, `view_pointer`). Before, it was fitted from the biggest object drawn. That was a
+  character in the battle's slow opening move, and failed when only a few map pieces were found again.
+- **Parts coming into view:** the game leaves out a character's parts one by one at the picture's edge. In a swing most of
+  them are new, and alike strips were paired with the wrong ones. Where the camera's motion explains how most of an object
+  moved (turns over 3 degrees), such parts now follow that motion.
+- **Test:** `SKIES_INTERP_T=0 SKIES_INTERP_STRICT=1` must give the picture before. Of the boss fight's 490 in-betweens the
+  big misses are gone (580: half the picture was black). What is left are spells whose colours change at once. The other two discs: 35% (Europe) and 21% (Japan) fewer
+  wrong pixels in the same fight. The town (698) is the
+  same as before to the pixel. A world map fight (604) has 12% fewer wrong pixels. In the house 3 of 613 differ (54 pixels at
+  most), in the throne room 1 of 444 (a name plate goes away).
+- `SKIES_INTERP_GAME_CAMERA=0` turns off the cuts and the motion from the game's camera, `SKIES_INTERP_LIMBS=0` the last part.

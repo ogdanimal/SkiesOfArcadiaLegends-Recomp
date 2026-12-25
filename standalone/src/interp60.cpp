@@ -194,10 +194,13 @@ struct Frame
   // textures they had. The game rewrites some in place every frame (the glyph ring the menus' text goes
   // through), and by the replay RAM holds the next frame's: other letters (issue #37).
   u32 texture_frame = 0;
-  // [Skies] The game's own camera of this picture (the field's camera manager): the eye, and pitch / yaw (65536 a turn)
-  bool has_camera = false;
+  // [Skies] The game's own camera of this picture (NoteCamera): the game's mode it belongs to (0 not known), the eye, the
+  // direction, and in battle which attack's or spell's camera it is
+  u32 camera_mode = 0, shot = 0;
   float eye[3] = {};
-  s32 pitch = 0, yaw = 0;
+  double look[3] = {};
+  bool view_known = false;  // and its whole view: 3 rows of 4, world to view
+  double view[12] = {};
 
   void Clear()
   {
@@ -215,7 +218,8 @@ struct Frame
     serial = 0;
     has_start = false;
     texture_frame = 0;
-    has_camera = false;
+    camera_mode = 0, shot = 0;
+    view_known = false;
   }
 };
 
@@ -993,6 +997,7 @@ struct BlendPlan
     std::array<float, 3> from, to;
     float limit = 0.0f;  // the miss a draw that follows the motion stays within
     bool rigid = false;  // most points follow it as good as exactly: a map or a ship, not a body with limbs
+    bool by_camera = false;  // [Skies] not the object's own: the camera's, which explains how most of it moved
   };
   std::vector<Moved> moved;
   // SKIES_INTERP_STRICT (a test): the loads and draws that had no partner (new in the current frame), hidden
@@ -1120,6 +1125,22 @@ std::array<float, 3> MoveBack(const BlendPlan::Moved& fit, const float* c)
   return {fit.r[0] * d[0] + fit.r[1] * d[1] + fit.r[2] * d[2] + fit.to[0],
           fit.r[3] * d[0] + fit.r[4] * d[1] + fit.r[5] * d[2] + fit.to[1],
           fit.r[6] * d[0] + fit.r[7] * d[1] + fit.r[8] * d[2] + fit.to[2]};
+}
+
+// [Skies] How a thing that stands still in the world moves in the picture between two views (3 rows of 4, world to view)
+BlendPlan::Moved ViewMotion(const double* cur, const double* prev)
+{
+  BlendPlan::Moved motion{};
+  for (u32 a = 0; a < 3; ++a)
+  {
+    for (u32 b = 0; b < 3; ++b)
+      motion.r[a * 3 + b] = static_cast<float>(prev[a * 4] * cur[b * 4] + prev[a * 4 + 1] * cur[b * 4 + 1] +
+                                               prev[a * 4 + 2] * cur[b * 4 + 2]);
+    motion.from[a] = static_cast<float>(cur[a * 4 + 3]);
+    motion.to[a] = static_cast<float>(prev[a * 4 + 3]);
+  }
+  motion.rigid = true;
+  return motion;
 }
 
 // SKIES_INTERP_STRICT=1 (a test, with SKIES_INTERP_T=0): what had no partner in the previous frame (new) isn't drawn,
@@ -2003,6 +2024,10 @@ void BuildPlan(const Frame& cur_frame, const Frame& prev_frame, BlendPlan* plan)
     a = b;
   }
   std::sort(by_size.begin(), by_size.end(), std::greater<>());
+  static const bool game_camera_on = [] {
+    const char* env = std::getenv("SKIES_INTERP_GAME_CAMERA");
+    return !env || env[0] != '0';
+  }();
   int camera_state = -1;  // not looked for yet, 0 none, 1 found
   u32 camera_task = 0;
   BlendPlan::Moved camera;
@@ -2010,6 +2035,11 @@ void BuildPlan(const Frame& cur_frame, const Frame& prev_frame, BlendPlan* plan)
     if (camera_state < 0)
     {
       camera_state = 0;
+      // [Skies] The motion between the game's own two views where they are known: a fit can be a character's (the biggest
+      // object while the deck is small in the picture), and there is none when too few of the map's pieces are found again
+      // (a battle's camera turning 36 degrees in a picture)
+      if (game_camera_on && cur_frame.view_known && prev_frame.view_known && cur_frame.camera_mode == prev_frame.camera_mode)
+        camera_state = 1, camera = ViewMotion(cur_frame.view, prev_frame.view);
       for (size_t c = 0; c < by_size.size() && c < 3 && camera_state == 0; ++c)
         if (by_size[c].first >= 16 && fit_for(by_size[c].second, &camera))
           camera_state = 1, camera_task = by_size[c].second;
@@ -2021,12 +2051,74 @@ void BuildPlan(const Frame& cur_frame, const Frame& prev_frame, BlendPlan* plan)
     const char* env = std::getenv("SKIES_INTERP_CAMERA_PAIR");
     return !env || env[0] != '0';
   }();
+  // [Skies] An object's motion; for a body whose limbs move too much for one fit, the camera's, when that explains how most
+  // of its paired draws moved in a fast camera move (a character while a battle's camera swings; not a gauge or a menu)
+  static const bool limbs_on = [] {
+    const char* env = std::getenv("SKIES_INTERP_LIMBS");
+    return !env || env[0] != '0';
+  }();
+  static std::unordered_map<u32, std::pair<bool, float>> with_camera;  // whether, and the limit
+  with_camera.clear();
+  const auto motion_for = [&](u32 task, BlendPlan::Moved* out) {
+    const auto turns = [](const BlendPlan::Moved& m, float cosine) { return 0.5f * (m.r[0] + m.r[4] + m.r[8] - 1.0f) <= cosine; };
+    const bool own = fit_for(task, out);
+    BlendPlan::Moved cam;
+    // (0.9986: 3 degrees)
+    if (!limbs_on || (own && out->rigid && !turns(*out, 0.9986f)) || !camera_fit(&cam) || !turns(cam, 0.9986f))
+      return own;
+    if (task == camera_task)
+    {
+      out->rigid = out->by_camera = own;
+      return own;
+    }
+    const auto [it, first] = with_camera.try_emplace(task, false, 0.0f);
+    if (first)
+    {
+      size_t with = 0, all = 0;
+      double far = 0.0;
+      static std::vector<float> misses;
+      misses.clear();
+      for (const auto& [unused, i] : task_run(cur_tasks, task))
+      {
+        const Prim& part = cur_frame.prims[i];
+        if (!partner[i] || !layout_matches(part, *partner[i]))
+          continue;
+        const u8* c = cur_frame.stream.data() + part.data_offset + part.pos_offset;
+        const u8* q = prev_frame.stream.data() + partner[i]->data_offset + part.pos_offset;
+        const float cv[3] = {ReadFloat(c), ReadFloat(c + 4), ReadFloat(c + 8)};
+        const std::array<float, 3> m = MoveBack(cam, cv);
+        float miss = 0.0f, move = 0.0f;
+        far += std::sqrt(cv[0] * cv[0] + cv[1] * cv[1] + cv[2] * cv[2]);
+        for (u32 k = 0; k < 3; ++k)
+        {
+          const float pv = ReadFloat(q + k * 4);
+          miss += (m[k] - pv) * (m[k] - pv), move += (cv[k] - pv) * (cv[k] - pv);
+        }
+        ++all;
+        if (miss < 0.0625f * move)  // within a quarter of the way
+          ++with, misses.push_back(std::sqrt(miss));
+      }
+      it->second.first = all >= 8 && with * 2 > all;
+      if (it->second.first)
+      {
+        // (the limit as fit_for's: within 1% of the distance, or three times the typical miss)
+        std::nth_element(misses.begin(), misses.begin() + with / 2, misses.end());
+        it->second.second = std::max(static_cast<float>(0.01 * far / all), 3.0f * misses[with / 2]);
+      }
+    }
+    if (!it->second.first)
+      return own;
+    if (!own)
+      *out = cam, out->limit = it->second.second;
+    out->rigid = out->by_camera = true;
+    return true;
+  };
   const auto move_with_object = [&](size_t index) {
     const Prim& prim = cur_frame.prims[index];
     if (!rigid_moves || prim.task == 0 || prim.pos_format != FORMAT_FLOAT || prim.pos_count != 3)
       return false;
     BlendPlan::Moved fit;
-    if (!fit_for(prim.task, &fit))
+    if (!motion_for(prim.task, &fit))
       return false;
     fit.index = static_cast<u32>(index);
     plan->moved.push_back(fit);
@@ -2183,7 +2275,7 @@ void BuildPlan(const Frame& cur_frame, const Frame& prev_frame, BlendPlan* plan)
     if (task != repair_task)
     {
       repair_task = task;
-      repair_good = task_run(cur_tasks, task).size() >= 32 && fit_for(task, &repair_fit);
+      repair_good = task_run(cur_tasks, task).size() >= 32 && motion_for(task, &repair_fit);
     }
     return repair_good;
   };
@@ -2256,7 +2348,8 @@ void BuildPlan(const Frame& cur_frame, const Frame& prev_frame, BlendPlan* plan)
     followed[static_cast<size_t>(follows - prev_frame.prims.data())] = 1;
   }
   const auto rigid_object = [&] {  // (repair_fit's; 20 degrees: the motion's own blend would shrink too)
-    return repair_fit.rigid && 0.5f * (repair_fit.r[0] + repair_fit.r[4] + repair_fit.r[8] - 1.0f) >= 0.94f;
+    return repair_fit.rigid &&
+           (repair_fit.by_camera || 0.5f * (repair_fit.r[0] + repair_fit.r[4] + repair_fit.r[8] - 1.0f) >= 0.94f);
   };
   const auto moving_past = [&](const Prim& prim, const Prim& old) {
     float c[3] = {}, p[3] = {};
@@ -2286,10 +2379,13 @@ void BuildPlan(const Frame& cur_frame, const Frame& prev_frame, BlendPlan* plan)
     const Prim& prim = cur_frame.prims[index];
     if (!same_layout(prim, *partner[index]))
       continue;
+    // (A character coming into the picture in a fast swing of a battle's camera, 34 degrees: strips of its arms and legs,
+    // in the picture before still left out by the game, were paired with others, seemed to turn round, and took all with
+    // their texture along: arms and legs beside the body. A stray that would collapse follows the body too.)
     if (new_pieces_on && rigid_moves && prim.task != 0 && prim.pos_format == FORMAT_FLOAT && prim.pos_count == 3 &&
-        repair_object(prim.task) && rigid_object() &&
-        ((strays[index] && (followed[static_cast<size_t>(partner[index] - prev_frame.prims.data())] ||
-                            moving_past(prim, *partner[index]))) ||
+        repair_object(prim.task) && (rigid_object() || strays[index]) &&
+        ((strays[index] && rigid_object() &&
+          (followed[static_cast<size_t>(partner[index] - prev_frame.prims.data())] || moving_past(prim, *partner[index]))) ||
          Collapses(cur_frame.stream.data() + prim.data_offset,
                    prev_frame.stream.data() + (better[index] ? better[index] : partner[index])->data_offset, prim, 0.5f)) &&
         move_with_object(index))
@@ -2470,15 +2566,10 @@ void BuildPlan(const Frame& cur_frame, const Frame& prev_frame, BlendPlan* plan)
     // of what it shows. (The guess above took something that stood still for the room in Vyse's house, and one picture
     // mixed both shots.) SKIES_INTERP_GAME_CAMERA=0: the guess.
     double turn = 0.0, move = 0.0;
-    const bool known = cur_frame.has_camera && prev_frame.has_camera;
+    const bool known = cur_frame.camera_mode != 0 && cur_frame.camera_mode == prev_frame.camera_mode;
     if (known)
     {
-      const auto direction = [](const Frame& f, double* d) {
-        const double p = (f.pitch & 0xFFFF) * (6.283185307179586 / 65536.0), y = (f.yaw & 0xFFFF) * (6.283185307179586 / 65536.0);
-        d[0] = std::sin(y) * std::cos(p), d[1] = std::sin(p), d[2] = std::cos(y) * std::cos(p);
-      };
-      double a[3], b[3];
-      direction(prev_frame, a), direction(cur_frame, b);
+      const double *a = prev_frame.look, *b = cur_frame.look;
       turn = std::acos(std::clamp(a[0] * b[0] + a[1] * b[1] + a[2] * b[2], -1.0, 1.0)) * 57.29577951308232;
       double far = 0.0;
       size_t seen = 0;
@@ -2502,7 +2593,12 @@ void BuildPlan(const Frame& cur_frame, const Frame& prev_frame, BlendPlan* plan)
       static u64 s_known_serial = 0;  // the last pair's current frame, and its step
       static double s_turn = 0.0, s_move = 0.0;
       const bool before = prev_frame.serial != 0 && prev_frame.serial == s_known_serial;
-      if (before && s_turn < 0.5 && s_move < 0.01)
+      // In battle the camera swings by up to 49 degrees in the first picture but stays within 10% of the distance: that is
+      // no cut. The cuts there moved by 16% or more, or another attack's or spell's camera took over.
+      if (cur_frame.camera_mode == 7)
+        plan->cut = (cur_frame.shot != prev_frame.shot && (turn > 5.0 || move > 0.15)) ||
+                    (move > 0.15 && (!before || move > 4.0 * s_move)) || (turn > 60.0 && (!before || turn > 4.0 * s_turn));
+      else if (before && s_turn < 0.5 && s_move < 0.01)
         plan->cut = turn > 5.0 || move > 0.15;
       else
         plan->cut = (turn > 18.0 && (!before || turn > 4.0 * s_turn)) || (move > 0.3 && (!before || move > 4.0 * s_move));
@@ -2512,14 +2608,15 @@ void BuildPlan(const Frame& cur_frame, const Frame& prev_frame, BlendPlan* plan)
       }();
       if (off)
         plan->cut = guessed_cut;
-      s_known_serial = cur_frame.serial, s_turn = turn, s_move = move;
+      // A cut is no movement: the next picture may be a cut too (the first two after a world map fight)
+      s_known_serial = cur_frame.serial, s_turn = plan->cut ? 0.0 : turn, s_move = plan->cut ? 0.0 : move;
     }
     static const bool cut_log = std::getenv("SKIES_INTERP_CUT_LOG") != nullptr;  // (a test)
     if (cut_log)
-      std::fprintf(stderr, "[cutlog] %llu have %d angle %.2f part %.4f rest %d cut %d known %d turn %.3f move %.5f prims %zu\n",
+      std::fprintf(stderr, "[cutlog] %llu have %d angle %.2f part %.4f rest %d cut %d known %d shot %d turn %.3f move %.5f prims %zu\n",
                    static_cast<unsigned long long>(cur_frame.serial), have ? 1 : 0,
                    std::acos(std::clamp(cos_angle, -1.0f, 1.0f)) * 57.29578f, part, rest_before ? 1 : 0, plan->cut ? 1 : 0,
-                   known ? 1 : 0, turn, move, cur_frame.prims.size());
+                   known ? static_cast<int>(cur_frame.camera_mode) : 0, cur_frame.shot != prev_frame.shot ? 1 : 0, turn, move, cur_frame.prims.size());
     s_stat_camera_cuts += plan->cut ? 1 : 0;
     s_last_serial = cur_frame.serial;
     s_last_part = part;
@@ -3279,24 +3376,67 @@ bool ApplyPlan(const Frame& cur_frame, const Frame& prev_frame, const BlendPlan&
   return plan.total != 0 && paired * 2 >= plan.total && !plan.cut;
 }
 
-// [Skies] The camera the game drew this picture with, in the field (towns, dungeons, cutscenes)
+// [Skies] The camera the game drew this picture with: the field's (towns, dungeons, cutscenes, ship battles, world map) or
+// the battle's
 void NoteCamera(Frame* frame)
 {
+  static u32 s_next_shot = 0;  // read at a picture's end, the battle's camera in charge is the next picture's
   const TuningDisc* disc = FindTuningDisc(ModuleGameId());
-  if (!disc || Read32(disc->mode) != 6)
+  if (!disc)
     return;
-  const u32 mode = Read32(disc->camera);
-  if (mode < 2 || mode > 10)
+  const auto read = [](u32 address) { return std::bit_cast<float>(Read32(address)); };
+  const u32 game = Read32(disc->mode);
+  u32 eye = 0;
+  if (game == 6)
+  {
+    const u32 mode = Read32(disc->camera);
+    if (mode < 2 || mode > 10)
+      return;
+    eye = disc->camera + 0x10;
+    const double turn = 6.283185307179586 / 65536.0, p = (Read32(disc->camera + 0x1C) & 0xFFFF) * turn,
+                 y = (Read32(disc->camera + 0x20) & 0xFFFF) * turn;
+    frame->look[0] = std::sin(y) * std::cos(p), frame->look[1] = std::sin(p), frame->look[2] = std::cos(y) * std::cos(p);
+  }
+  else if (game == 7)
+  {
+    const u32 state = Read32(disc->battle_state);
+    frame->shot = s_next_shot;
+    s_next_shot = Read32(disc->battle_camera + 0x40);
+    if (state < 4 || state > 7)
+      return;
+    eye = disc->battle_camera + 0x4C;
+    for (u32 k = 0; k < 3; ++k)
+      frame->look[k] = read(disc->battle_camera + 0x20 + 4 * k);
+    const double length = std::sqrt(frame->look[0] * frame->look[0] + frame->look[1] * frame->look[1] + frame->look[2] * frame->look[2]);
+    if (!(length > 0.9 && length < 1.1))
+      return;
+    for (double& v : frame->look)
+      v /= length;
+  }
+  else
     return;
   for (u32 k = 0; k < 3; ++k)
   {
-    frame->eye[k] = std::bit_cast<float>(Read32(disc->camera + 0x10 + 4 * k));
+    frame->eye[k] = read(eye + 4 * k);
     if (!std::isfinite(frame->eye[k]))
       return;
   }
-  frame->pitch = static_cast<s32>(Read32(disc->camera + 0x1C));
-  frame->yaw = static_cast<s32>(Read32(disc->camera + 0x20));
-  frame->has_camera = true;
+  frame->camera_mode = game;
+  const u32 view = game == 7 ? disc->battle_camera : Read32(disc->view_pointer);
+  if (view < 0x80003000u || view >= 0x817FFF00u || view % 4)
+    return;
+  for (u32 k = 0; k < 12; ++k)
+    frame->view[k] = read(view + 4 * k);
+  // (three rows of length 1 at right angles, or it isn't a view)
+  bool good = true;
+  for (u32 a = 0; a < 3; ++a)
+    for (u32 b = a; b < 3; ++b)
+    {
+      const double* x = frame->view + a * 4;
+      const double* y = frame->view + b * 4;
+      good &= std::fabs(x[0] * y[0] + x[1] * y[1] + x[2] * y[2] - (a == b ? 1.0 : 0.0)) < 0.001;
+    }
+  frame->view_known = good && std::isfinite(frame->view[3] + frame->view[7] + frame->view[11]);
 }
 
 u64 s_serial = 0;  // the game's thread: each finished recording's (BlendPlan's key)
