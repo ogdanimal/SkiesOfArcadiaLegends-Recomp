@@ -5004,4 +5004,16 @@ Seen over the burning port (Ramirez, the reporter's slot 5): at 60 fps puffs of 
   power-on into the first fight, 34 s, off and on: USA 126.1 -> 85.4 million dispatches, Europe 128.0 -> 76.1 million, Japan
   121.4 -> 74.0 million; the same cycles, wait skips, disc reads, pictures (one of Japan's 184 differs, one that varies
   between two runs of the same program too) and 12 MB of memory at the end.
-- It doesn't know the wait of the first second (`0x8021A018`), nor most of the frame-end wait at the card load.
+- Then the places it didn't know: the sound system's start (`0x8021A018`, the whole first second), five more of the sound
+  job, a packed file's header, the game patch's own `unpack_wait` (the skip looks at the call before each place, as that one
+  moves with the patch), MusyX's full queue (`0x80284BA8`), and the frame-end wait while any packed file's next part comes
+  (state 7; the special fold knows three files). Million dispatches a second, USA, to 0.5 / 1.0 / 1.5 / 6 / 9 / 14 s: 21.8 /
+  24.7 / 23.1 / 6.5 / 11.2 / 1.1 -> 0.6 / 0.7 / 0.8 / 0.6 / 2.4 / 1.0.
+- The overclock counts in whole numbers of 2^-32 cycles now, not in a `double`: many trips at once end at the same cycle as
+  one by one. Fights at 2x to 4x still never repeat exactly, with the skip or without: the battle speed follows the wall
+  clock (`GiveWay`, `EffectiveQuarters`).
+- Off and on, all of it: a dungeon, a ship battle, the world map at 30 and at 60 fps, Pirates' Wrath and the first 34 s, three
+  discs each: the same cycles, wait skips, disc reads and 12 MB of memory at the end; the USA's pictures too.
+- Snapdragon 865, USA, only the first part of this: first 5 s at 1.00x instead of 0.96x, sound gaps at the card load 9 to
+  10 -> 1.
+- Not taken: the memory card's eleven loops. They read the clock for the reset button, so no two trips are the same.

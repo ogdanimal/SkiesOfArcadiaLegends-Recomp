@@ -12,12 +12,14 @@
 #include "StaticRecompABI.h"
 #include "interp/interp.h"
 
+#include <algorithm>
 #include <cstdarg>
 #include <cstddef>
 #include <cstdio>
 #include <cstdlib>
 #include "music_wait.h"
 #include <cstring>
+#include <iterator>
 #include <string>
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
@@ -280,7 +282,20 @@ bool s_decrementer_pending = false;
 u64 s_dec_start_cycles = 0;
 u32 s_dec_start_value = 0;
 u64 s_tb_remainder = 0;
-double s_overclock_cycles = 0.0;  // the fraction of a cycle the overclock left over
+// The overclock (g_overclock) in whole numbers of 2^-32 cycles, so that many trips of a loop counted at once (LoadWait)
+// end at the very same cycle as one by one: the fraction it left over, and a processor cycle's share
+u64 s_overclock_left = 0;
+u64 OverclockShare()
+{
+  static float speed = 1.0f;
+  static u64 share = 1ull << 32;
+  if (speed != g_overclock)
+  {
+    speed = g_overclock;
+    share = static_cast<u64>(4294967296.0 / speed + 0.5);
+  }
+  return share;
+}
 
 // The OS exception vectors (SDK __OSExceptionLocations order = exception number).
 constexpr u32 kVectors[] = {0x100, 0x200, 0x300, 0x400, 0x500, 0x600, 0x700, 0x800,
@@ -757,7 +772,10 @@ void CpuDoState(StateIO& p)
   p.Do(s_dec_start_cycles);
   p.Do(s_dec_start_value);
   p.Do(s_tb_remainder);
-  p.Do(s_overclock_cycles);
+  double left = static_cast<double>(s_overclock_left) / 4294967296.0;
+  p.Do(left);
+  if (p.Reading())
+    s_overclock_left = left >= 0.0 && left < 1.0 ? static_cast<u64>(left * 4294967296.0) : 0;
   if (p.Reading())
   {
     g_cpu.downcount = 0;
@@ -894,7 +912,7 @@ void CpuFromDolphin(const DolphinState& d)
   s_dec_start_value = static_cast<u32>(d.U("coretiming/fake_dec_start_value"));
   s_dec_start_cycles = d.U("coretiming/fake_dec_start_ticks");
   s_decrementer_pending = (d.U("ppc/ppcState/Exceptions") & EXCEPTION_DECREMENTER) != 0;
-  s_overclock_cycles = 0.0;
+  s_overclock_left = 0;
   const std::span<const u8> l1 = d.Bytes("hw/memory/l1_cache");
   if (l1.size() < sizeof(s_locked_cache))
     throw dsr::ParseError("the state's L1 cache is smaller than the locked cache");
@@ -962,11 +980,13 @@ void SkipTo(CPUState& c, u64 when)
 // At the frame-end wait with nothing to do: the loop's head, the loader entered from the loop, or
 // the return from it, while the retrace count is the last handled one and the loader's queue is
 // empty. With interrupts off the count can't move, so the loop runs as it is.
-// The addresses are the USA's (tuning_disc.h has the others'); SKIES_LOAD_WAIT=0 turns it off: the loops that ask the drive for a file until it is there: its next
-// part (0x801C6578 and 0x801C6EA0; a battle's models and a place's after it), and music and sound banks (music_wait.h
-// has the three calls; it knows a few files and jumps to the event itself, this takes the rest). They only look: a trip that leaves every
+// LoadWait: the loops that ask the drive or a file for its state until it is done, their places in tuning_disc.h (USA
+// addresses here): a file's next part (0x801C6578 and 0x801C6EA0, and the game patch's unpack_wait), music and sound banks
+// (music_wait.h has three of the calls; it knows a few files and jumps to the event itself, this takes the rest), the sound
+// system's start, the frame-end wait on a packed file, and MusyX's full queue. They only look: a trip that leaves every
 // register as it was and takes as long as the one before is the same again until the next event, so whole trips are
 // skipped up to just before it. Not while Start + B + X are held: 0x801DBF94 times those for the reset.
+// SKIES_LOAD_WAIT=0 turns it off.
 u64 g_processor_cycles = 0;  // run, not skipped
 
 struct LoadWait
@@ -990,32 +1010,70 @@ struct LoadWait
     end = g_next_event;
     tick = g_processor_cycles;
     runs = dispatches;
-    const bool clocked = g_overclock != 1.0f;
-    const double turn = static_cast<double>(took) / g_overclock;
-    u64 turns = 0;
-    if (again && took)
-      turns = clocked ? static_cast<u64>((g_next_event - g_cycles - 1) / turn) : (g_next_event - g_cycles - 1) / took;
-    if (clocked && turns)
-      --turns;  // the fraction kept from cycle to cycle
+    if (!again || !took || took >> 24)
+      return false;
+    // As many as end before the event
+    const u64 left = std::min<u64>(g_next_event - g_cycles, 1u << 30);
+    u64 turns, cycles;
+    if (g_overclock != 1.0f)
+    {
+      const u64 turn = took * OverclockShare();
+      turns = ((left << 32) - 1 - s_overclock_left) / turn;
+      s_overclock_left += turns * turn;
+      cycles = s_overclock_left >> 32;
+      s_overclock_left &= 0xffffffff;
+    }
+    else
+    {
+      turns = (left - 1) / took;
+      cycles = turns * took;
+    }
     if (!turns)
       return false;
-    u64 cycles = turns * took;
-    if (clocked)
-    {
-      s_overclock_cycles += turns * turn;
-      cycles = static_cast<u64>(s_overclock_cycles);
-      s_overclock_cycles -= static_cast<double>(cycles);
-    }
     SkipTo(c, g_cycles + cycles);
     trips += turns;
     return true;
   }
 };
-bool IsLoadWait(const TuningDisc& disc, u32 pc)
+// Its places: a 64-bit filter first, as the main loop asks at every return of a function
+struct LoadWaits
 {
-  return pc == disc.load_wait[0] || pc == disc.load_wait[1] || pc == disc.music_wait[0] || pc == disc.music_wait[1] ||
-         pc == disc.music_wait[2];
-}
+  u32 places[14] = {};
+  u64 filter = 0;
+  u32 asks[2] = {}, queue = 0;
+
+  void Setup(const TuningDisc& disc)
+  {
+    u32 n = 0;
+    for (const u32 pc : disc.load_wait)
+      places[n++] = pc;
+    for (const u32 pc : disc.music_wait)
+      places[n++] = pc;
+    for (const u32 pc : disc.waits)
+      places[n++] = pc;
+    static_assert(std::size(disc.load_wait) + std::size(disc.music_wait) + std::size(disc.waits) == std::size(places));
+    asks[0] = disc.drive_state;
+    asks[1] = disc.read_state;
+    queue = disc.sound_queue;
+    filter = 1ull << (queue >> 2 & 63);
+    for (const u32 pc : places)
+      filter |= 1ull << (pc >> 2 & 63);
+  }
+
+  // c.lr == pc: just back from the call before it
+  bool At(const CPUState& c, u32 pc) const
+  {
+    if (!(filter >> (pc >> 2 & 63) & 1))
+      return false;
+    if (pc == queue)
+      return true;
+    if (c.gpr[3] == 0 || std::find(std::begin(places), std::end(places), pc) == std::end(places))
+      return false;
+    const u32 call = Read32(pc - 4);  // bl
+    const u32 to = pc - 4 + (static_cast<s32>(call << 6) >> 6 & ~3);
+    return (call & 0xfc000003) == 0x48000001 && (to == asks[0] || to == asks[1]);
+  }
+};
 constexpr u32 RESET_BUTTONS = 0x1600;
 
 // mapdecode.h, compared with the game's own code first with SKIES_MAP_DECODE=verify
@@ -1076,9 +1134,9 @@ inline void Charge(CPUState& c, u64 cycles)
   if (g_overclock != 1.0f)
   {
     // The speed options' overclock (menu.cpp): the same code in fewer guest cycles
-    s_overclock_cycles += static_cast<double>(cycles) / g_overclock;
-    cycles = static_cast<u64>(s_overclock_cycles);
-    s_overclock_cycles -= static_cast<double>(cycles);
+    s_overclock_left += cycles * OverclockShare();
+    cycles = s_overclock_left >> 32;
+    s_overclock_left &= 0xffffffff;
   }
   g_cycles += cycles;
   s_tb_remainder += cycles;
@@ -1201,6 +1259,8 @@ void RunCpu()
   const TuningDisc& disc = Tuning();
   mapdecode::setup(disc);
   const bool load_wait = !(load_option && load_option[0] == '0') && FindTuningDisc(ModuleGameId());
+  LoadWaits waits;
+  waits.Setup(disc);
   const auto map_decode = disc.decoder_shift == TUNING_DISCS[1].decoder_shift ? MapDecode<TUNING_DISCS[1].decoder_shift> :
                           disc.decoder_shift == TUNING_DISCS[2].decoder_shift ? MapDecode<TUNING_DISCS[2].decoder_shift> :
                                                                                 MapDecode<0>;
@@ -1265,10 +1325,13 @@ void RunCpu()
       continue;
     }
 
-    if (load_wait && IsLoadWait(disc, pc) && c.lr == pc && c.gpr[3] != 0 &&
-        !s_watch_address && (c.msr & PPC_MSR_EE) && g_next_event > g_cycles && g_next_event != ~0ull &&
-        Read32(Read32(disc.pad_now)) != RESET_BUTTONS)
-      s_load_wait.Skip(c, pc, dispatches);
+    if (c.lr == pc && load_wait && waits.At(c, pc) && !s_watch_address && (c.msr & PPC_MSR_EE) &&
+        g_next_event > g_cycles && g_next_event != ~0ull)
+    {
+      const u32 pads = Read32(disc.pad_now);
+      if (!pads || Read32(pads) != RESET_BUTTONS)
+        s_load_wait.Skip(c, pc, dispatches);
+    }
 
     // Fold whole repeat trips and stop strictly before the next event.
     if (pc == disc.poll && s_wait.after_loader == pc && c.lr == pc &&
@@ -1277,19 +1340,25 @@ void RunCpu()
         Read32(s_wait.counter) == Read32(s_wait.last))
     {
       const u32 q = Read32(s_wait.queue);
-      if (q >= 0x80004000 && q <= 0x817fff00 && !(q & 3) &&
-          Read32(q+132) == 0 && Read32(q+76) != 0 &&
-          Read32(q+68) != 1 && Read32(q) == 3 && Read32(q+16) == 1 &&
-          (Read8(q+92) == 2 || Read8(q+92) == 4 || (Read8(q+92) == 7 && mapdecode::current && (!mapdecode::current->model || foldModel))) && Read32(s_wait.queue+4) == 1)
+      const bool drive = q >= 0x80004000 && q <= 0x817fff00 && !(q & 3) && Read32(q+132) == 0 && Read32(q+76) != 0 &&
+                         Read32(q+68) != 1 && Read32(q) == 3 && Read32(q+16) == 1 && Read32(s_wait.queue+4) == 1;
+      const u8 state = drive ? Read8(q+92) : 0;
+      if (state == 7 && !mapdecode::current)
       {
-        const auto key = q | (Read8(q+92) >> 1);
+        // The next part of any other packed file: a trip like the one before, as at the loading loops
+        if (load_wait)
+          s_load_wait.Skip(c, pc, dispatches);
+      }
+      else if (state == 2 || state == 4 || (state == 7 && (!mapdecode::current->model || foldModel)))
+      {
+        const auto key = q | (state >> 1);
         const auto step = g_cycles - pollTick;
         static const bool poll_trace = std::getenv("SKIES_POLL_TRACE") != nullptr;
         if (poll_trace && key == pollKey)
-          Log("[poll] %u: %llu dispatches, %llu cycles\n", Read8(q+92), static_cast<unsigned long long>(dispatches - pollRuns),
+          Log("[poll] %u: %llu dispatches, %llu cycles\n", state, static_cast<unsigned long long>(dispatches - pollRuns),
               static_cast<unsigned long long>(step));
         const bool same = key == pollKey && pollEnd == g_next_event &&
-                          (Read8(q+92) == 7 ? (dispatches == pollRuns+disc.unpack_runs && step == disc.unpack_cycles) : (dispatches == pollRuns+disc.drive_runs && step >= 90 && step <= 160));
+                          (state == 7 ? (dispatches == pollRuns+disc.unpack_runs && step == disc.unpack_cycles) : (dispatches == pollRuns+disc.drive_runs && step >= 90 && step <= 160));
         if (same && pollStride == step)
         {
           const auto turns = (g_next_event-g_cycles-1)/step;
