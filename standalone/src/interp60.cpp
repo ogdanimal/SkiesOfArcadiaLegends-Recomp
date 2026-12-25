@@ -49,6 +49,7 @@
 // game's own camera; =0: guessed from the draws, as in battles). SKIES_INTERP_STRICT=1 (a test, with SKIES_INTERP_T=0): what had no partner isn't drawn, so the in-between
 // should equal the previous frame (development notes, "60 fps after v0.93").
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "byte_stream.h"
 #include "host.h"
 #include "audio_pressure.h"
 #include "tuning_disc.h"
@@ -170,7 +171,7 @@ struct Draw
 
 struct Frame
 {
-  std::vector<u8> stream;
+  ByteStream stream;
   std::vector<Load> loads;
   std::vector<Prim> prims;
   std::vector<Draw> draws;
@@ -298,6 +299,8 @@ InterpObject s_top_task;                  // the top-level command being applied
 // [Skies] The game patch's words for the 60 fps mode (ws52, patches/game/widescreen.c; free ones in earlier patches):
 // ws_part (the task, its count, the part, the model) and ws_edge
 constexpr u32 WS_PART = 0x80002E88, WS_EDGE = 0x80002E98;
+// ws55's: the task being run (patches/game/task_call.S), 0 in earlier patches
+constexpr u32 WS_TASK = 0x80002E84;
 // SKIES_INTERP_TASKS=0: don't use the objects (to compare). Read on first use, not at static init:
 // Android sets env.txt's variables after the library's static initializers have run.
 bool TasksOn()
@@ -352,6 +355,15 @@ const DeferredList& Deferred()
   }();
   return found;
 }
+// The task whose function runs now. The game's own word (all there is before ws55) also takes a task that the running one
+// has just started, so a fighter that starts an effect and then draws itself was the effect to us: no partner in this
+// picture nor the next.
+u32 RunningTask()
+{
+  const u32 task = Read32(WS_TASK);
+  return task ? task : Read32(Tasks().running);
+}
+
 // Whether the code the task function was in when it called down (its callee's saved return address, at its frame + 4)
 // is the task's own function (+0x00, the class): a stale copy of another entry is another class's, or same-class
 // entries save r30 in the same slot, where the current one has overwritten it.
@@ -366,6 +378,8 @@ bool InTaskFunction(u32 task, u32 task_frame)
 }
 u32 DeferredTask(u32 sp, u32 task_frame, u32 deferred_frame)
 {
+  if (const u32 task = Read32(WS_TASK))
+    return task;
   const DeferredList& d = Deferred();
   if (!d.list)
     return 0;
@@ -421,7 +435,7 @@ u32 DrawTask(bool* deferred = nullptr)
       return 0;
     const u32 ret = Read32(next + 4);
     if (ret >= t.run_all && ret < t.run_all + 0x244)
-      return Read32(t.running);
+      return RunningTask();
     // Its call of a task (bctrl at +0x108); its own calls of DrawSubmit replay recorded blocks, which carry their objects
     if (ret == t.run_deferred + 0x10C)
     {
@@ -2911,7 +2925,7 @@ void BuildPlan(const Frame& cur_frame, const Frame& prev_frame, BlendPlan* plan)
     }
     static const bool cut_log = std::getenv("SKIES_INTERP_CUT_LOG") != nullptr;  // (a test)
     if (cut_log)
-      std::fprintf(stderr, "[cutlog] %llu have %d angle %.2f part %.4f rest %d cut %d known %d shot %d turn %.3f move %.5f prims %zu\n",
+      Log("[cutlog] %llu have %d angle %.2f part %.4f rest %d cut %d known %d shot %d turn %.3f move %.5f prims %zu\n",
                    static_cast<unsigned long long>(cur_frame.serial), have ? 1 : 0,
                    std::acos(std::clamp(cos_angle, -1.0f, 1.0f)) * 57.29578f, part, rest_before ? 1 : 0, plan->cut ? 1 : 0,
                    known ? static_cast<int>(cur_frame.camera_mode) : 0, cur_frame.shot != prev_frame.shot ? 1 : 0, turn, move, cur_frame.prims.size());
@@ -2919,6 +2933,28 @@ void BuildPlan(const Frame& cur_frame, const Frame& prev_frame, BlendPlan* plan)
     s_last_serial = cur_frame.serial;
     s_last_part = part;
     s_last_rest = have && cos_angle >= rest_cos;  // (no camera found: not known to be at rest)
+  }
+  // SKIES_INTERP_CUT_LOG=1: whose draws have no partner, by the function of their object (the three with the most)
+  static const bool cut_log = std::getenv("SKIES_INTERP_CUT_LOG") != nullptr;
+  if (cut_log)
+  {
+    std::unordered_map<u32, u32> alone;
+    u32 count = 0;
+    for (size_t i = 0; i < cur_frame.prims.size(); ++i)
+      if (!partner[i])
+        ++count, ++alone[cur_frame.prims[i].task ? Read32(cur_frame.prims[i].task) : 0u];
+    std::string most;
+    for (int n = 0; n < 3 && !alone.empty(); ++n)
+    {
+      const auto top = std::max_element(alone.begin(), alone.end(), [](const auto& x, const auto& y) { return x.second < y.second; });
+      char text[32];
+      std::snprintf(text, sizeof(text), " %08x:%u", top->first, top->second);
+      most += text;
+      alone.erase(top);
+    }
+    if (count >= 50)
+      Log("[cutlog] %llu alone %u of %zu, by function%s\n", static_cast<unsigned long long>(cur_frame.serial), count, cur_frame.prims.size(),
+          most.c_str());
   }
   plan->total = cur_frame.prims.size();
   for (const Load& load : cur_frame.loads)
@@ -3519,7 +3555,7 @@ bool ApplyPlan(const Frame& cur_frame, const Frame& prev_frame, const BlendPlan&
   }
   s_stat_collapsed += d.collapsed_count;
 
-  *out = cur_frame.stream;
+  out->assign(cur_frame.stream.begin(), cur_frame.stream.end());
   s_arrays_blended = false;
   s_copy_blended.assign(cur_frame.array_copies.size(), 0);
   size_t paired = 0;
@@ -3671,7 +3707,12 @@ bool ApplyPlan(const Frame& cur_frame, const Frame& prev_frame, const BlendPlan&
         std::memmove(out->data() + prim.data_offset + v * prim.vertex_size + prim.pos_offset, first, size * prim.pos_count);
     }
   }
-  return plan.total != 0 && paired * 2 >= plan.total && !plan.cut;
+  const bool enough = plan.total != 0 && paired * 2 >= plan.total;
+  static const bool cut_log = std::getenv("SKIES_INTERP_CUT_LOG") != nullptr;
+  if (cut_log && !enough)
+    Log("[cutlog] %llu no in-between: %zu of %zu draws paired\n", static_cast<unsigned long long>(cur_frame.serial), static_cast<size_t>(paired),
+        static_cast<size_t>(plan.total));
+  return enough && !plan.cut;
 }
 
 // [Skies] The camera the game drew this picture with: the field's (towns, dungeons, cutscenes, ship battles, world map) or
@@ -4266,7 +4307,7 @@ bool Replay(const Frame& frame, const std::vector<u8>& stream, int slot)
 // [Skies] The object with the model it is drawing: the last one it tested (ws_part)
 static InterpObject WithPart(u32 task)
 {
-  if (!task || Read32(WS_PART) == 0 || Read32(WS_PART) != Read32(Tasks().running))
+  if (!task || Read32(WS_PART) == 0 || Read32(WS_PART) != RunningTask())
     return {task};
   return {task, Read32(WS_PART + 8), Read32(WS_PART + 12)};
 }
@@ -4312,7 +4353,7 @@ InterpObject InterpDrawTask()
   const u32 ret = back_ok ? Read32(back + 4) : 0;
   const u32 back2 = back_ok ? Read32(back) : 0;
   const u32 ret2 = back2 >= 0x80000000u && back2 < 0x81800000u ? Read32(back2 + 4) : 0;
-  const u32 running = Read32(Tasks().running);
+  const u32 running = RunningTask();
   // In the deferred pass the running task stays as it was while the deferred ones change (same stack, same callers):
   // asked again each time there
   if (sp != last_sp || ret != last_ret || ret2 != last_ret2 || running != last_running || last_deferred)
@@ -4363,10 +4404,10 @@ void InterpCommand(const u8* p, u32 len)
       break;  // recorded as it is
     NoteXF(static_cast<u16>(address), static_cast<u8>(count));
     const u32 header = ((count - 1) << 16) | address;
-    frame.stream.push_back(0x10);
-    for (int shift = 24; shift >= 0; shift -= 8)
-      frame.stream.push_back(static_cast<u8>(header >> shift));
-    frame.stream.insert(frame.stream.end(), src, src + count * 4);  // already big-endian
+    const u8 command[5] = {0x10, static_cast<u8>(header >> 24), static_cast<u8>(header >> 16), static_cast<u8>(header >> 8),
+                           static_cast<u8>(header)};
+    frame.stream.Append(command, 5);
+    frame.stream.Append(src, count * 4);  // already big-endian
     return;
   }
   case 0x61:
@@ -4379,7 +4420,7 @@ void InterpCommand(const u8* p, u32 len)
       NoteDraw(p, len);
     break;
   }
-  frame.stream.insert(frame.stream.end(), p, p + len);
+  frame.stream.Append(p, len);
   if (frame.stream.size() + frame.array_data.size() > MAX_RECORDED_BYTES)
   {
     frame.Clear();  // an empty frame is never replayed

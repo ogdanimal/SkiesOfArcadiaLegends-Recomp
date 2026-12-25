@@ -82,7 +82,8 @@ Japanese).
 
 - **Widescreen** 16:9 with the HUD at the screen edges, **Match screen** for any other shape
   (ultrawide 21:9 up to 32:9, 16:10, a phone's 20:9), or the original 4:3 (identical to the
-  original game). On an ultrawide, a higher Resolution keeps the picture sharp across the width.
+  original game). Full screen on a 4:3 screen starts with the original 4:3, everything else with 16:9. On an
+  ultrawide, a higher Resolution keeps the picture sharp across the width.
 - **HUD placement** on a wide picture: at the screen edges, in a centred 21:9 or 16:9 area (easier to
   take in on an ultrawide), or the original 4:3 layout in the middle.
 - **60 fps** by frame interpolation, or the original 30.

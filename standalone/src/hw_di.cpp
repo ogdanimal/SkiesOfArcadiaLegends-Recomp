@@ -580,6 +580,15 @@ bool DmaRead(u64 disc_offset, u32 source_length)
     ReadSample before;
     if (timing)
       before.Sample();
+    // A big read takes 10 ms and more on a phone, on this thread. One right after a frame's end kept the frame's 60 fps
+    // replay waiting (it's posted with the game's next token or retrace): the in-between came late, and the picture before
+    // stayed for two refreshes. The video thread makes it meanwhile. SKIES_READ_REPLAY=0: as before.
+    static const bool release = [] {
+      const char* value = std::getenv("SKIES_READ_REPLAY");
+      return !value || std::string_view(value) != "0";
+    }();
+    if (release && length >= 64 * 1024)
+      VideoReleaseDeferred();
     const auto start = timing ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
     const bool ok = dst && DiscRead(disc_offset, dst, length, timing ? &stats : nullptr);
     static const bool model = []{

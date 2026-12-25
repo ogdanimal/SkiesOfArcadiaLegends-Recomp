@@ -10,6 +10,7 @@
 // draw done waits for it to have parsed everything before (VideoFence) before the CPU sees it:
 // the game rebuilds display lists and vertex data once the GPU has passed its frame's tokens.
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "byte_stream.h"
 #include "dolphin_state.h"
 #include "host.h"
 #include "state.h"
@@ -463,7 +464,7 @@ bool ParseDisplayList(u32 address, u32 size, int depth)
 }
 
 // FIFO bytes not yet forming a whole command
-std::vector<u8> s_pending;
+ByteStream s_pending;
 // The length s_pending's first command needs before parsing can go on, 0 when unknown (then it is parsed)
 u32 s_pending_needed = 0;
 // For 60 fps (interp60.cpp): the game object drawing when each 32-byte chunk of s_pending came in
@@ -543,7 +544,7 @@ void ProcessCommands()
   // An incomplete first command consumed no bytes. Keep every offset intact.
   if (pos == 0)
     return;
-  s_pending.erase(s_pending.begin(), s_pending.begin() + pos);
+  s_pending.DropFront(pos);
   // The chunk holding the new first byte stays, at offset 0
   size_t k = 0;
   while (k + 1 < s_pending_tasks.size() && s_pending_tasks[k + 1].first <= pos)
@@ -582,7 +583,7 @@ void RunGpu()
       if (!CompactTasks() || s_pending_tasks.empty() || !(s_pending_tasks.back().second == task))
         s_pending_tasks.emplace_back(static_cast<u32>(s_pending.size()), task);
     }
-    s_pending.insert(s_pending.end(), src, src + 32);
+    s_pending.Append(src, 32);
     s_fifo.rp = s_fifo.rp == s_fifo.end ? s_fifo.base : s_fifo.rp + 32;
     s_fifo.distance -= 32;
   }
@@ -713,9 +714,14 @@ void GpuDoState(StateIO& p)
   p.Do(s_copy_size);
   p.Do(s_copy_dest);
   p.Do(s_copy_stride);
-  p.Do(s_pending);
+  std::vector<u8> pending(s_pending.begin(), s_pending.end());
+  p.Do(pending);
   if (p.Reading())
+  {
+    s_pending.clear();
+    s_pending.Append(pending.data(), pending.size());
     s_pending_needed = 0;
+  }
 }
 
 // A Dolphin state's GPU side: the gather pipe, the CP FIFO and registers, the PE (a token or finish
@@ -790,7 +796,8 @@ void GpuFromDolphin(const DolphinState& d)
   const u64 read = d.U("video/fifo/read_ptr_offset"), write = d.U("video/fifo/write_ptr_offset");
   if (read > write || write > buffer.size())
     throw dsr::ParseError("the state's GPU FIFO buffer is out of order");
-  s_pending.assign(buffer.begin() + static_cast<long>(read), buffer.begin() + static_cast<long>(write));
+  s_pending.clear();
+  s_pending.Append(buffer.data() + read, write - read);
   s_pending_needed = 0;
   UpdateCpInterrupt();
 }

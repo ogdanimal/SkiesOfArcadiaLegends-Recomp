@@ -3,6 +3,7 @@ extern "C" int restore_disposable(const void*, unsigned, void*, unsigned);
 // display copy, controllers and sound. Headless builds and --headless runs keep the same entry
 // points with no window.
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "byte_stream.h"
 #include "dc_blocker.h"
 #if defined(__linux__)
 #include <time.h>
@@ -116,7 +117,7 @@ double s_drain_ms = 0;  // SKIES_PRESENT_PACING: time this frame in aurora_backe
 bool s_threaded = false;
 struct VideoItem
 {
-  std::vector<u8> bytes;       // GX commands
+  ByteStream bytes;            // GX commands
   std::function<void()> work;  // or host work
   bool stop = false;           // or the end: the game's thread is done
 };
@@ -127,8 +128,8 @@ std::deque<VideoItem> s_queue;
 u64 s_posted = 0;                  // items posted (the game's thread)
 u64 s_done = 0;                    // items done (the video thread; under the mutex)
 size_t s_queued_bytes = 0;         // command bytes waiting
-std::vector<std::vector<u8>> s_spare_buffers;  // command buffers to use again
-std::vector<u8> s_stage;           // the game's thread: commands not yet posted
+std::vector<ByteStream> s_spare_buffers;  // command buffers to use again
+ByteStream s_stage;                // the game's thread: commands not yet posted
 // Include referenced display-list bytes in the work estimate. They are absent
 // from the staging buffer, which holds only the nine-byte call.
 u64 s_stage_list_bytes = 0;
@@ -1137,7 +1138,7 @@ void VideoCommands(const u8* data, u32 size, bool reads_ram)
     ParseCommands(data, size);
   else
   {
-    s_stage.insert(s_stage.end(), data, data + size);
+    s_stage.Append(data, size);
     s_stage_reads_ram |= reads_ram;
     if (s_stage.size() >= STAGE_BYTES || s_stage_list_bytes >= 64 * 1024)
       FlushStage();
@@ -1150,6 +1151,12 @@ void VideoCommands(const u8* data, u32 size, bool reads_ram)
 void VideoPostDeferred(std::function<void()> work)
 {
   s_deferred.push_back(std::move(work));
+}
+
+void VideoReleaseDeferred()
+{
+  if (s_threaded && !s_deferred.empty())
+    PostDeferred();
 }
 
 void VideoFence()

@@ -354,6 +354,8 @@ void VideoPost(std::function<void()> work);
 void VideoSync(const std::function<void()>& work);
 // Host work that may run behind the game: posted after the next VideoFence, retrace or frame end
 void VideoPostDeferred(std::function<void()> work);
+// That work now: the game's thread is about to be busy with something long of the host's
+void VideoReleaseDeferred();
 // The game's thread waits until the video thread has parsed everything posted (a token, a draw done)
 void VideoFence();
 // Held while the game's side reads controllers and the keyboard through Aurora and SDL (the video

@@ -190,7 +190,7 @@ in the decomp's `docs/camera.md`. B + X + Start held for half a second is the ga
 
 | Key | Values (default) | Applied by |
 |---|---|---|
-| `Widescreen` | 1 = 16:9, 2 = Match screen (the window's shape, 4:3 to 32:9), 0 = original 4:3 (first boot: the DOL's) | `Core/SkiesSettings.cpp` -> `ws_config.display_aspect` (0x80002A08) and Dolphin's aspect |
+| `Widescreen` | 1 = 16:9, 2 = Match screen (the window's shape, 4:3 to 32:9), 0 = original 4:3 (not set: 1, or 0 full screen on a 4:3 screen, menu.cpp `PictureChoice`) | `Core/SkiesSettings.cpp` -> `ws_config.display_aspect` (0x80002A08) and Dolphin's aspect |
 | `Hud` | 2 = at the picture's edges, 3 = in a centred 21:9 area, 1 = in a 16:9 area (a narrower picture keeps its own edges), 0 = the original 4:3 layout (2) | `Core/SkiesSettings.cpp` -> `ws_hud_aspect` (0x80002E9C: 0, 64:27, 16:9, -1) |
 | `FrameMode` | 0 = 30 fps, 1 = 60 fps interpolated (first boot: the old switches); 2 = Display refresh, an in-between picture for every refresh (the new engine only; the Dolphin engine treats it as 1) | `FrameInterpolator::RequestEnabled`; new engine: `interp60.cpp`, `video.cpp` *FrameMode 2* |
 | `MaxFrameRate` | new engine, FrameMode 2: at most this many pictures a second (0 = the display's rate; no menu row) | `video.cpp` `DisplayPeriod` |
@@ -5108,15 +5108,17 @@ clouds with no ship, each for one picture right after a cut.
 - One camera move after a cut changed a little (me247a, `7F0B49E3`): opcode 0x79 aims the start of its path with the lens it
   finds (320 / tan(lens / 2)), which was still the last shot's. Same ends, same length, same time.
 
-**The pictures before a fight at 60 fps (`SKIES_ARAM_UP=1`, off, 2026-12-25).** On the world map one picture of two refreshes 1.5 s
-before every fight (Snapdragon 8 Gen 2).
+**The pictures of two refreshes around a map fight at 60 fps (2026-12-25, a Snapdragon 8 Gen 2 phone).** 55 to 57 in a run
+with four fights, the same ones in every run:
 
-- While the screen shatters the game installs the battle's music, then the party's first words, each inside one picture. The
-  small `.info` files are already read without the drive's jumps (`EntryInfoRead`). The rest is the copy into sound memory:
-  0.63 MB in 160 parts, 10 ms, and 4 ms for the words.
-- With the switch a copy's interrupt comes after a sixteenth of its time in the field's state 10: the picture is ready after
-  42 ms instead of 51, the words' after 37 instead of 41. The fight starts at the same time. It acts 289 to 292 times a
-  fight on the three discs. A fight can go another way (the time decides what the enemy picks), as with every faster load.
-- Off until a phone shows that it helps.
-- On the way back to the map the pieces of the map give no long picture. The two long ones are the scene's files and its sound
-  banks, both in the black.
+- 39 or 40: a picture without an in-between because of what it shows (a camera cut, or fewer than half of the draws have a
+  partner in the picture before). `SKIES_INTERP_CUT_LOG=1` says which, and whose draws have none. One is 1.5 s before every
+  fight: the map makes way for the pieces of the shattering screen, so it has nothing to stand between.
+- 12: the game stops for its files at the fight's start and on the way back.
+- 3 to 6: a big read right after a frame's end. The read runs on the game's thread for 10 ms and more, and the frame's
+  replay for 60 fps is posted with the game's next token or retrace, so it waited for the read. Now `DmaRead` posts it before
+  a read of 64 KB or more (`VideoReleaseDeferred`; `SKIES_READ_REPLAY=0`: as before). Every picture and in-between is the
+  same on the three discs; the gain on a phone is still to be measured.
+- No picture is lost after it's made. `AURORA_LATE_PRESENT_MS=0` changes nothing.
+- Tried and taken out again: a faster copy into sound memory while the screen shatters (`SKIES_ARAM_UP`, 773a21a). It acted
+  in every fight, and the picture before the fight stayed as it was in 8 of 8.

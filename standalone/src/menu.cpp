@@ -565,6 +565,25 @@ float ScreenAspect()
                     MAX_SCREEN_ASPECT);
 }
 
+// [Skies] Widescreen as it's set; not set: 16:9, but the original 4:3 on a 4:3 screen (a handheld's 1280x960, an old
+// monitor), where 16:9 leaves a quarter of the screen black. Only full screen: a window's shape says nothing about it.
+int PictureChoice()
+{
+  const int set = Get(WIDESCREEN);
+  if (set >= 0)
+    return set;
+#if defined(__ANDROID__)
+  constexpr bool fullscreen = true;
+#else
+  const bool fullscreen = VideoFullscreen();
+#endif
+  unsigned width = 0, height = 0;
+  if (!fullscreen || !VideoSurfaceSize(&width, &height) || width == 0 || height == 0)
+    return 1;
+  const float aspect = static_cast<float>(width) / static_cast<float>(height);
+  return aspect > 1.28f && aspect < 1.38f ? 0 : 1;
+}
+
 // Anti-aliasing: the MSAA counts the device renders (Aurora probes them: WebGPU's 1 and 4, plus 2 and
 // 8 where its Dawn and the GPU allow, as the Dolphin build's backends list them)
 // (asked once the window is open; fixed for the run)
@@ -600,8 +619,7 @@ Values ReadValues()
 {
   Values values;
   values.fullscreen = VideoFullscreen();
-  const int widescreen = Get(WIDESCREEN);
-  values.widescreen = widescreen < 0 ? 1 : widescreen;
+  values.widescreen = PictureChoice();
   const int hud = Get(HUD);
   values.hud = hud < 0 ? 2 : hud;
   values.ship_hud = std::clamp(Get(SHIP_HUD), 0, 2);
@@ -2653,9 +2671,7 @@ void MenuApplyGame()
   autosave::Poll();
   if (Read32(WS_CONFIG_ADDRESS) == WS_CONFIG_MAGIC)
   {
-    int widescreen = Get(WIDESCREEN);
-    if (widescreen < 0)
-      widescreen = 1;  // the patch's own default
+    const int widescreen = PictureChoice();
     const float aspect = widescreen == MATCH_SCREEN ? ScreenAspect() : widescreen ? WIDE_ASPECT : 0.0f;
     const u32 address = WS_CONFIG_ADDRESS + WS_DISPLAY_ASPECT_OFFSET;
     if (Read32(address) != std::bit_cast<u32>(aspect))
