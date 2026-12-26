@@ -1,0 +1,21 @@
+diff --git a/tools/moderngekko_launcher.cpp b/tools/moderngekko_launcher.cpp
+index 19da712..5f94a6b 100644
+--- a/tools/moderngekko_launcher.cpp
++++ b/tools/moderngekko_launcher.cpp
+@@ -1425,10 +1425,15 @@ int RunLauncher(int argc, char** argv, LauncherRestart* restart)
+   SDL_SetHint(SDL_HINT_WINDOWS_INTRESOURCE_ICON, "1");
+   SDL_SetHint(SDL_HINT_WINDOWS_INTRESOURCE_ICON_SMALL, "1");
+ #endif
+-  const float scale = SDL_GetDisplayContentScale(SDL_GetPrimaryDisplay());
++  float scale = SDL_GetDisplayContentScale(SDL_GetPrimaryDisplay());
+   // With a background picture the window is wide: the art on the right, the controls on the left.
+   const fs::path background_path = release_directory / "launcher-background.png";
+   const bool has_background = fs::is_regular_file(background_path);
++  // No larger than the screen's free area with the title bar (1080 lines at 150 % have room for 126 %): everything
++  // in the window follows the scale, so it only gets smaller.
++  if (SDL_Rect area{}; SDL_GetDisplayUsableBounds(SDL_GetPrimaryDisplay(), &area) && area.w > 0 && area.h > 0)
++    scale = std::min({scale, area.w / (has_background ? 1280.0f : 820.0f),
++                      (area.h - 32.0f * scale) / (has_background ? 760.0f : 700.0f)});
+   SDL_Window* window = SDL_CreateWindow(MODERNGEKKO_FRONTEND_NAME,
+                                         static_cast<int>((has_background ? 1280 : 820) * scale),
+                                         static_cast<int>((has_background ? 760 : 700) * scale),

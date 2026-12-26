@@ -5365,3 +5365,13 @@ with four fights, the same ones in every run:
   picture time stays the same, so it isn't the default.
 - On a Pocket 5 (USA, 60 fps, three runs each, without the empty strips on either side) the default saves the video thread 0.4 ms
   a picture: 8.2 to 7.8 ms in a fight, 10.9 to 10.6 ms in a town. No pixel changes. The time between pictures is the same.
+
+## A full disk, the shader list and the launcher's window (2026-12-26)
+- Settings, states and card saves are written to a `.tmp` file that then takes the old one's place. The check came before the last
+  buffer was written, so on a full disk an empty settings file replaced the good one (39 bytes became 0). They close the file first now.
+- `release/initial_pipeline_cache.db` was older than the characters' alpha shadow: none of its clear rows had the version the program
+  loads, and the shadow's own shaders were missing, so the first pictures with it were drawn without. 22 rows more, 4 old ones less
+  (`tools/merge-pipeline-cache.py`). **When a patch raises a `...PipelineConfigVersion` or adds a new kind of draw, make the list again.**
+  Test: start with an empty cache folder (`XDG_DATA_HOME`) and compare the first picture after a state.
+- The launcher's window was 1280x760 times the system's scale, whatever the screen: on 1920x1080 at 150 % its title bar was above the
+  screen. The scale is now at most what fits.

@@ -190,6 +190,7 @@ bool WriteAtomic(const fs::path& path, std::span<const u8> bytes, std::string* e
   {
     std::ofstream file(temp, std::ios::binary | std::ios::trunc);
     file.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+    file.close();  // writes the rest: a full disk shows here
     if (!file)
     {
       *error = "couldn't write " + temp.string();

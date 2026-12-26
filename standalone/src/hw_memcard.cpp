@@ -182,6 +182,7 @@ bool WriteFileAtomic(const fs::path& path, const std::vector<u8>& bytes)
     if (!f)
       return false;
     f.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+    f.close();  // writes the rest: a full disk shows here
     if (!f)
       return false;
   }

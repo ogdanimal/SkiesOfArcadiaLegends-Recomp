@@ -131,6 +131,7 @@ struct IniFile
       std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
       for (const std::string& line : lines)
         out << line << '\n';
+      out.close();  // a full disk shows only once the buffer is written: the good file must stay then
       if (!out)
       {
         Log("[settings] cannot write %s\n", tmp.string().c_str());
