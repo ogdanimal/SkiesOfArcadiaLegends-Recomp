@@ -1,0 +1,725 @@
+Tests only, never in a build for players: starts the game in a scene of the story and photographs its camera cuts.
+From the repository's root: git apply tools/scene-viewer.patch, build, then git apply -R tools/scene-viewer.patch.
+
+SKIES_WARP="chapter:H;scene:me018a;run:me018ag22"  chapter (B to L), flags (flag:+0x244), a scene, a label of its script
+SKIES_SHOTS=1            logs each camera command: its key (the one in video.cpp's CUTS), map, picture, second
+SKIES_SHOT_KEYS=KEY,..   pictures (SKIES_DUMP_DIR) only from these cuts on, six each
+SKIES_RING_KEYS=KEY,..   with SKIES_DUMP_EVERY=1: keeps two pictures before to three after each of these cuts
+SKIES_ORDER=file         tries rows of patches/game/cutscene_order.S without a new game patch
+SKIES_PRESS_FILE         a press of A every 1.2 s from 17 s on, for the texts
+
+diff --git a/standalone/CMakeLists.txt b/standalone/CMakeLists.txt
+index 2cffcb2..7ff7ca7 100644
+--- a/standalone/CMakeLists.txt
++++ b/standalone/CMakeLists.txt
+@@ -97,6 +97,7 @@ set(SKIES_STANDALONE_SOURCES
+   src/hw_memcard.cpp
+   src/hw_ai.cpp
+   src/video.cpp
++  src/warp.cpp
+   src/settings.cpp
+   src/menu.cpp
+   src/input.cpp
+diff --git a/standalone/src/host.h b/standalone/src/host.h
+index 81180b5..2be5c74 100644
+--- a/standalone/src/host.h
++++ b/standalone/src/host.h
+@@ -4,6 +4,7 @@
+ // Hardware models follow Dolphin's (GPL-2.0-or-later; HW/*.cpp, VideoCommon/CommandProcessor.cpp,
+ // PixelEngine.cpp), cut down to what a retail game drives.
+ #pragma once
++#include <atomic>
+ 
+ #include "core/cpu.h"
+ 
+@@ -380,6 +381,10 @@ const char* VideoRendererName();  // the graphics API in use ("Direct3D 12", ...
+ void TouchPadSet(u16 buttons, s8 stick_x, s8 stick_y, s8 c_x, s8 c_y, u8 trigger_l, u8 trigger_r);
+ // [Skies] TouchControls (the menu, any thread): 0 Auto, 1 Always, 2 Off; the touch controls read it
+ void TouchModeSet(int mode, int opacity_percent, int size_percent);
++void WarpApply();
++inline unsigned long long g_shot_frame = 0, g_shot_until = ~0ull;
++inline unsigned long long g_ring_cuts[64];
++inline std::atomic<int> g_ring_count{0};
+ int TouchMode();  // mode | opacity << 8 | size << 16, for the view
+ 
+ // Cheat codes (cheats.cpp): the enabled Action Replay / Gecko memory writes of Cheats/<disc ID>.ini (then GameSettings/)
+diff --git a/standalone/src/video.cpp b/standalone/src/video.cpp
+index dc68ac7..31b5ce8 100644
+--- a/standalone/src/video.cpp
++++ b/standalone/src/video.cpp
+@@ -718,7 +718,7 @@ bool DumpWanted(u64 frame)
+ {
+   if (!s_dump_frames.empty())
+     return std::find(s_dump_frames.begin(), s_dump_frames.end(), frame) != s_dump_frames.end();
+-  return s_dump_every != 0 && frame >= s_dump_from && (frame % s_dump_every) == 0;
++  return s_dump_every != 0 && frame >= s_dump_from && frame <= g_shot_until && (frame % s_dump_every) == 0;
+ }
+ 
+ void DumpFrame(u64 frame, const char* suffix)
+@@ -754,6 +754,19 @@ void DumpFrame(u64 frame, const char* suffix)
+   }
+   std::fwrite(rgb.data(), 1, rgb.size(), f);
+   std::fclose(f);
++  static const bool ring = std::getenv("SKIES_RING_KEYS") != nullptr;
++  if (ring && frame >= 4)
++  {
++    const u64 old = frame - 4;
++    bool keep = false;
++    for (int i = 0; i < g_ring_count.load(); ++i)
++      keep = keep || (old + 2 >= g_ring_cuts[i] && old <= g_ring_cuts[i] + 3);
++    if (!keep)
++    {
++      std::snprintf(path, sizeof(path), "%s/frame_%06llu%s.ppm", s_dump_dir.c_str(), static_cast<unsigned long long>(old), suffix);
++      std::remove(path);
++    }
++  }
+ }
+ 
+ // Aurora's window (the only one)
+@@ -2243,6 +2256,8 @@ void VideoFrameEnd()
+   else if (s_frames_here == 300)
+     GpuStartSurvived();
+   ApplyPokes();
++  g_shot_frame = s_frames;
++  WarpApply();
+   CheatsApply();
+   MenuVideoFrame();
+   DiPicture();
+diff --git a/standalone/src/warp.cpp b/standalone/src/warp.cpp
+new file mode 100644
+index 0000000..ad23cd1
+--- /dev/null
++++ b/standalone/src/warp.cpp
+@@ -0,0 +1,632 @@
++// SKIES_WARP (tests and bug reproduction, not a player feature): put the game at a story point and a
++// scene without the reporter's save or a long play. Steps run in order, each once the field has settled
++// (game mode 6, field state 8, for half a second):
++//
++//   chapter:X      X = B..L: the game's own chapter-jump debug script (field/ME355A.sct) sets the story,
++//                  party and ship up to that part and loads its scene, exactly as its menu would
++//   scene:me004a   load a scene; @KEY sets the entrance key I15 first (map * 10 + letter - 'a' of the
++//                  scene you "came from", e.g. scene:me004a@990 = from the world map); map 99's letter
++//                  comes from the stage (B6), not the name
++//   stage:N        story byte B6 (picks the world map's letter)
++//   byte:N=V       story byte B(N) = V
++//   flag:+N / flag:-N   set / clear story flag N
++//
++// e.g. SKIES_WARP="chapter:H" or "chapter:J;stage:11;scene:me099a@3550". Start from any save state in
++// the field (an early one keeps later flags out: build/savestates/03-valuan-ship-field.sav) or a card
++// Continue. The log says what each step did ("[warp] ..."; SKIES_WARP_TRACE=1 also logs the chapter
++// step's waits). Research:
++// the decomp's docs/script.md (section 4) and docs/save.md.
++// SPDX-License-Identifier: GPL-3.0-or-later
++#include "host.h"
++
++#include <algorithm>
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
++#include <string>
++#include <vector>
++
++namespace host
++{
++namespace
++{
++// The addresses (USA; the European and Japanese releases from tools/dolmatch.py's map, every one matched
++// by all its references)
++struct Addresses
++{
++  u32 mode;         // game mode, s32 (6 = field)
++  u32 field_state;  // the field's state, s32 (8 running, 0xF load the requested scene)
++  u32 map;          // +4 map number, +8 letter
++  u32 next_script;  // the requested scene's script name (0x20 bytes)
++  u32 script;       // the interpreter: +0 code, +4 main pc, +0x820 labels, +0x824 count, +0x1544 I0..
++  u32 exit_title;   // nonzero: state 0xF goes to the title instead
++  u32 flags;        // story flags, bit n & 31 of word n >> 5
++  u32 bytes;        // story bytes B0..
++};
++constexpr Addresses USA{0x803475CC, 0x80311AEC, 0x80311AC0, 0x80305CF0,
++                        0x8030CEA0, 0x80346E48, 0x80310B3C, 0x80310A1C};
++constexpr Addresses EUR{0x8034ACEC, 0x80315164 + 0x18, 0x80315150, 0x80309370,
++                        0x80310520, 0x8034A548, 0x803141BC, 0x8031409C};
++constexpr Addresses JAP{0x80347048, 0x80311554 + 0x18, 0x80311540, 0x80305770,
++                        0x8030C920, 0x803468C8, 0x803105BC, 0x8031049C};
++
++constexpr u32 OP_RETURN = 12;
++constexpr u32 EXPR_END = 0x1D;
++constexpr u32 EXPR_FLOAT = 0x04000000;  // the next word is a float literal
++constexpr int SETTLE_FRAMES = 30;
++constexpr double STEP_TIMEOUT = 180.0;  // guest seconds
++// ME355A's menu: flag 1856 set skips its opening question, so its loop does nothing while we pick
++constexpr u32 FLAG_MENU_SEEN = 1856;
++
++// The chapter menu's entries: the menu label and the case of its Switch (case 2 is "next page")
++struct Entry
++{
++  char part;
++  const char* label;
++  u32 choice;
++};
++constexpr Entry ENTRIES[] = {{'B', "bc", 0}, {'C', "bc", 1}, {'D', "de", 0}, {'E', "de", 1},
++                             {'F', "fg", 0}, {'G', "fg", 1}, {'H', "hi", 0}, {'I', "hi", 1},
++                             {'J', "jk", 0}, {'K', "jk", 1}, {'L', "l", 0}};
++
++enum class Kind
++{
++  Chapter,
++  Scene,
++  Byte,
++  Flag,
++  Label,
++};
++
++struct Step
++{
++  Kind kind;
++  std::string text;  // as written, for the log
++  char part = 0;
++  std::string scene;  // "me004a.sct"
++  int map = -1;
++  bool has_key = false;
++  s32 key = 0;
++  u32 index = 0, value = 0;
++  bool set = true;
++};
++
++const Addresses* s_a = nullptr;
++std::vector<Step> s_steps;
++size_t s_next = 0;
++int s_phase = 0;  // within a step: 0 waiting to start, 1.. its own waits
++int s_settled = 0;
++double s_step_started = -1;
++bool s_parsed = false;
++
++double GuestSeconds()
++{
++  return static_cast<double>(Now()) / CPU_HZ;
++}
++
++bool ParseScene(const std::string& name, Step* step)
++{
++  // meNNNx (case doesn't matter), as the game's own parser (fn_801004C4) takes it
++  if (name.size() != 6 || (name[0] != 'm' && name[0] != 'M') || (name[1] != 'e' && name[1] != 'E'))
++    return false;
++  int map = 0;
++  for (int i = 2; i < 5; ++i)
++  {
++    if (name[i] < '0' || name[i] > '9')
++      return false;
++    map = map * 10 + (name[i] - '0');
++  }
++  const char letter = static_cast<char>(name[5] | 0x20);
++  if (letter < 'a' || letter > 'z' || map > 599)
++    return false;
++  step->map = map;
++  step->scene = "me" + name.substr(2, 3) + letter + ".sct";
++  return true;
++}
++
++void Parse(const char* spec)
++{
++  for (std::string rest = spec; !rest.empty();)
++  {
++    const size_t semi = rest.find(';');
++    std::string one = rest.substr(0, semi);
++    rest = semi == std::string::npos ? "" : rest.substr(semi + 1);
++    while (!one.empty() && one.front() == ' ')
++      one.erase(0, 1);
++    while (!one.empty() && one.back() == ' ')
++      one.pop_back();
++    if (one.empty())
++      continue;
++    const size_t colon = one.find(':');
++    const std::string what = one.substr(0, colon), arg = colon == std::string::npos ? "" : one.substr(colon + 1);
++    Step step{};
++    step.text = one;
++    bool ok = false;
++    if (what == "chapter" && arg.size() == 1)
++    {
++      step.kind = Kind::Chapter;
++      step.part = static_cast<char>(arg[0] & ~0x20);
++      for (const Entry& e : ENTRIES)
++        ok = ok || e.part == step.part;
++    }
++    else if (what == "scene")
++    {
++      step.kind = Kind::Scene;
++      const size_t at = arg.find('@');
++      ok = ParseScene(arg.substr(0, at), &step);
++      if (ok && at != std::string::npos)
++      {
++        step.has_key = true;
++        step.key = static_cast<s32>(std::strtol(arg.c_str() + at + 1, nullptr, 0));
++      }
++    }
++    else if (what == "stage" && !arg.empty())
++    {
++      step.kind = Kind::Byte;
++      step.index = 6;
++      step.value = static_cast<u32>(std::strtoul(arg.c_str(), nullptr, 0));
++      ok = step.value < 256;
++    }
++    else if (what == "byte" && arg.find('=') != std::string::npos)
++    {
++      step.kind = Kind::Byte;
++      step.index = static_cast<u32>(std::strtoul(arg.c_str(), nullptr, 0));
++      step.value = static_cast<u32>(std::strtoul(arg.c_str() + arg.find('=') + 1, nullptr, 0));
++      ok = step.index < 0x120 && step.value < 256;
++    }
++    else if (what == "flag" && arg.size() > 1 && (arg[0] == '+' || arg[0] == '-'))
++    {
++      step.kind = Kind::Flag;
++      step.set = arg[0] == '+';
++      step.index = static_cast<u32>(std::strtoul(arg.c_str() + 1, nullptr, 0));
++      ok = step.index < 0xD58 * 8;
++    }
++    else if (what == "run" && !arg.empty())
++    {
++      step.kind = Kind::Label;
++      step.scene = arg;
++      ok = true;
++    }
++    if (ok)
++      s_steps.push_back(step);
++    else
++      Log("[warp] not understood, skipped: \"%s\"\n", one.c_str());
++  }
++}
++
++void SetFlag(u32 n, bool set)
++{
++  const u32 word = s_a->flags + 4 * (n >> 5), mask = 1u << (n & 31);
++  const u32 old = Read32(word);
++  Write32(word, set ? old | mask : old & ~mask);
++}
++
++void RequestScene(const std::string& name)
++{
++  for (u32 i = 0; i < 0x20; ++i)
++    Write8(s_a->next_script + i, i < name.size() ? static_cast<u8>(name[i]) : 0);
++  Write32(s_a->field_state, 0xF);
++}
++
++int CurrentMap()
++{
++  return static_cast<s32>(Read32(s_a->map + 4));
++}
++
++char CurrentLetter()
++{
++  return static_cast<char>(Read8(s_a->map + 8));
++}
++
++// The loaded script's label `name`, as a guest address; 0 if it has none
++u32 Label(const char* name)
++{
++  const u32 code = Read32(s_a->script), rows = Read32(s_a->script + 0x820), count = Read32(s_a->script + 0x824);
++  if (!code || !rows || count > 16384)  // (Europe's me250a has 4604)
++    return 0;
++  for (u32 i = 0; i < count; ++i)
++  {
++    char row[17] = {};
++    for (u32 k = 0; k < 16; ++k)
++      row[k] = static_cast<char>(Read8(rows + i * 0x14 + 4 + k));
++    if (std::strcmp(row, name) == 0)
++      return code + (Read32(rows + i * 0x14) & ~3u);
++  }
++  return 0;
++}
++
++u32 SkipExpression(u32 p)
++{
++  for (int n = 0; n < 64; ++n)
++  {
++    const u32 w = Read32(p);
++    p += w == EXPR_FLOAT ? 8 : 4;
++    if (w == EXPR_END)
++      return p;
++  }
++  return 0;
++}
++
++// The code a chapter menu entry runs: the target of `choice` in the Switch that follows the menu label's
++// Message (op 24) and choice prompt (op 25)
++u32 MenuEntry(const char* label, u32 choice)
++{
++  u32 p = Label(label);
++  for (int n = 0; p && n < 8; ++n)
++  {
++    const u32 op = Read32(p);
++    if (op == 9)  // Expr
++      p = SkipExpression(p + 4);
++    else if (op == 24)  // Message: a string
++      p += 8;
++    else if (op == 25)  // choice prompt: an expression, a string
++      p = SkipExpression(p + 4) ? SkipExpression(p + 4) + 4 : 0;
++    else if (op == 3)  // Switch: an expression, a count, count x (key, offset)
++    {
++      u32 q = SkipExpression(p + 4);
++      if (!q)
++        return 0;
++      const u32 cases = Read32(q);
++      q += 4;
++      for (u32 k = 0; k < cases && k < 16; ++k, q += 8)
++        if (Read32(q) == choice)
++          return q + 4 + (Read32(q + 4) & ~3u);
++      return 0;
++    }
++    else
++      return 0;
++  }
++  return 0;
++}
++
++// One step of the current Step; true when it's done
++bool Run(Step& step)
++{
++  switch (step.kind)
++  {
++  case Kind::Byte:
++    Write8(s_a->bytes + step.index, static_cast<u8>(step.value));
++    Log("[warp] B%u = %u\n", step.index, step.value);
++    return true;
++  case Kind::Flag:
++    SetFlag(step.index, step.set);
++    Log("[warp] flag %u %s\n", step.index, step.set ? "set" : "cleared");
++    return true;
++  case Kind::Label:
++  {
++    // Once the script's main loop is idle (a Return, no calls open) for a second: a wait in progress would put its own
++    // place back. After 20 s without that, anyway.
++    const u32 pc = Read32(s_a->script + 4);
++    s_phase = Read32(pc) == OP_RETURN && Read16(s_a->script + 0x187A) == 0 ? s_phase + 1 : 1;
++    if (s_phase < 30 && GuestSeconds() - s_step_started < 20)
++      return false;
++    const u32 entry = Label(step.scene.c_str());
++    Log("[warp] %s: label at %08x, main pc was %08x (op %u, depth %u)\n", step.text.c_str(), entry, Read32(s_a->script + 4),
++        Read32(Read32(s_a->script + 4)), Read16(s_a->script + 0x187A));
++    if (entry)
++      Write32(s_a->script + 4, entry);
++    return true;
++  }
++  case Kind::Scene:
++    if (s_phase == 0)
++    {
++      if (step.has_key)
++        Write32(s_a->script + 0x1544 + 15 * 4, static_cast<u32>(step.key));
++      RequestScene(step.scene);
++      Log("[warp] %s: requested%s\n", step.text.c_str(), step.has_key ? " (with I15)" : "");
++      s_phase = 1;
++      s_settled = 0;
++      return false;
++    }
++    if (CurrentMap() != step.map || s_settled < SETTLE_FRAMES)
++      return false;
++    Log("[warp] %s: at map %d '%c'\n", step.text.c_str(), CurrentMap(), CurrentLetter());
++    return true;
++  case Kind::Chapter:
++    if (s_phase == 0)
++    {
++      SetFlag(FLAG_MENU_SEEN, true);
++      RequestScene("me355a.sct");
++      Log("[warp] %s: loading the chapter menu (me355a)\n", step.text.c_str());
++      s_phase = 1;
++      s_settled = 0;
++      return false;
++    }
++    if (s_phase == 1)
++    {
++      // The menu script loaded and idle in its loop (main pc on a Return, no calls open). Loading a scene
++      // clears flag 1856, so it's set again every frame from the moment map 355 is in, before the
++      // script's loop first runs (it would otherwise open its question).
++      if (CurrentMap() == 355 && CurrentLetter() == 'a')
++        SetFlag(FLAG_MENU_SEEN, true);
++      const u32 pc = Read32(s_a->script + 4);
++      if (std::getenv("SKIES_WARP_TRACE"))
++        Log("[warp] wait: map %d '%c' state %u settled %d pc %08x op %u depth %u\n", CurrentMap(), CurrentLetter(),
++            Read32(s_a->field_state), s_settled, pc, Read32(pc), Read16(s_a->script + 0x187A));
++      if (CurrentMap() != 355 || CurrentLetter() != 'a' || s_settled < 10)
++        return false;
++      if (Read32(pc) != OP_RETURN || Read16(s_a->script + 0x187A) != 0)
++        return false;
++      u32 entry = 0;
++      for (const Entry& e : ENTRIES)
++        if (e.part == step.part)
++          entry = MenuEntry(e.label, e.choice);
++      if (!entry)
++      {
++        Log("[warp] %s: the menu script's entry wasn't found (not ME355A as the USA disc has it?)\n",
++            step.text.c_str());
++        return true;
++      }
++      Write32(s_a->script + 4, entry);
++      Log("[warp] %s: running the menu's entry at %08x\n", step.text.c_str(), entry);
++      s_phase = 2;
++      return false;
++    }
++    if (CurrentMap() == 355 || s_settled < SETTLE_FRAMES)
++      return false;
++    SetFlag(FLAG_MENU_SEEN, false);
++    Log("[warp] %s: at map %d '%c', stage B6 = %u\n", step.text.c_str(), CurrentMap(), CurrentLetter(),
++        Read8(s_a->bytes + 6));
++    return true;
++  }
++  return true;
++}
++}  // namespace
++
++// TEST ONLY: SKIES_WEAK=UNITS:MODE (hex): in a battle every enemy (gBtlUnits[4..11], HP +0x14) has at most 1 HP
++void WeakApply()
++{
++  static const char* const spec = std::getenv("SKIES_WEAK");
++  static u32 units = 0, mode = 0;
++  static bool told = false;
++  if (!spec || (!units && std::sscanf(spec, "%x:%x", &units, &mode) != 2) || Read32(mode) != 7)
++    return;
++  for (int i = 4; i < 12; ++i)
++  {
++    const u32 u = Read32(units + 4 * i);
++    if (u < 0x80003000 || u > 0x817ffe00 || static_cast<s32>(Read32(u + 0x14)) <= 1 || Read32(u + 0x18) > 99999)
++      continue;
++    Write32(u + 0x14, 1);
++    if (!told)
++      Log("[weak] enemy %d at %08x\n", i, u), told = true;
++  }
++}
++
++// TEST ONLY: SKIES_GOTO=T:x:y:z puts the player there T seconds after the start: every place in memory that holds the
++// player's position (USA lbl_8030A794 + 0x38) as it is then
++void GotoApply()
++{
++  static const char* const spec = std::getenv("SKIES_GOTO");
++  static bool done = false;
++  double t;
++  float p[3];
++  if (!spec || done || std::sscanf(spec, "%lf:%f:%f:%f", &t, p, p + 1, p + 2) != 4 ||
++      static_cast<double>(Now()) / CPU_HZ < g_run_start_seconds + t)
++    return;
++  done = true;
++  u32 is[3], to[3];
++  for (int i = 0; i < 3; ++i)
++    is[i] = Read32(0x8030A7CC + 4 * i);
++  std::memcpy(to, p, sizeof(to));
++  float f[3];
++  std::memcpy(f, is, sizeof(f));
++  Log("[goto] from %.2f %.2f %.2f\n", f[0], f[1], f[2]);
++  for (u32 a = 0x80300000; a < 0x817fff00; a += 4)
++    if (Read32(a) == is[0] && Read32(a + 8) == is[2] && Read32(a + 4) == is[1])
++    {
++      Log("[goto] %08x\n", a);
++      for (int i = 0; i < 3; ++i)
++        Write32(a + 4 * i, to[i]);
++    }
++}
++
++// TEST ONLY: SKIES_SHOTS=1 logs each camera command cutscene.c notes (cs_shot, the same address on every disc's DOL)
++void ShotLog()
++{
++  static const bool on = std::getenv("SKIES_SHOTS") != nullptr;
++  static u32 key = 0, at = 0, mode = ~0u, saved = ~0u, zoom = 0;
++  static const char* const keys = std::getenv("SKIES_SHOT_KEYS");  // pictures only from these cuts on (6 each)
++  if (keys && g_shot_until == ~0ull)
++    g_shot_until = 0;
++  if (on && (Read32(0x80311970) != mode || Read32(0x80002be8) != saved || Read32(0x80002bf4) != zoom))
++  {
++    mode = Read32(0x80311970), saved = Read32(0x80002be8), zoom = Read32(0x80002bf4);
++    float z;
++    std::memcpy(&z, &zoom, 4);
++    Log("[cam] mode %u noted %u zoom %.4f key %08X before picture %llu\n", mode, saved, z, Read32(0x80002be0),
++        static_cast<unsigned long long>(g_shot_frame));
++  }
++  if (!on || (Read32(0x80002be0) == key && Read32(0x80002bec) == at))
++    return;
++  key = Read32(0x80002be0), at = Read32(0x80002bec);
++  char hex[16];
++  std::snprintf(hex, sizeof(hex), "%08X", key);
++  if (keys && std::strstr(keys, hex))
++    g_shot_until = g_shot_frame + 5;
++  static const char* const ring = std::getenv("SKIES_RING_KEYS");
++  if (ring && std::strstr(ring, hex) && g_ring_count.load() < 64)
++  {
++    g_ring_cuts[g_ring_count.load()] = g_shot_frame;
++    ++g_ring_count;
++  }
++  Log("[shot] %08X map %u offset %x before picture %llu at %.2f s\n", key, Read32(0x80002be4), at,
++      static_cast<unsigned long long>(g_shot_frame), GuestSeconds());
++}
++
++// TEST ONLY: SKIES_ORDER=file: blocks of a loaded script's words to reorder as patches/game/cutscene_order.c does ("hash sleep len (start a b)...", ws54table.py)
++void OrderApply()
++{
++  static const char* const path = std::getenv("SKIES_ORDER");
++  struct Block { u32 hash, sleep, len; std::vector<u32> rot; };
++  static std::vector<Block> blocks;
++  // "n HASH from (a b)...": the block counted from the pose word (from < 0: behind it), hash h = (h + word) * 0x2B5D over its words;
++  // "p HASH sleep (a b)...": a row of cutscene_order.S as it stands there (hash from the pose word on)
++  struct Row { u32 hash; int from, hash_from; std::vector<u32> moves; };
++  static std::vector<Row> rows;
++  static bool read = false;
++  static u32 base = 0, map = 0, letter = 0, state = 0;
++  if (!path)
++    return;
++  if (!read)
++  {
++    read = true;
++    if (FILE* f = std::fopen(path, "r"))
++    {
++      char line[256];
++      while (std::fgets(line, sizeof(line), f))
++      {
++        if (line[0] == 'n' || line[0] == 'p')
++        {
++          Row w{};
++          int n = 0;
++          if (std::sscanf(line + 1, "%x %d%n", &w.hash, &w.from, &n) != 2)
++            continue;
++          w.hash_from = line[0] == 'n' ? w.from : 0;
++          for (char* p = line + 1 + n;;)
++          {
++            char* e;
++            const u32 v = static_cast<u32>(std::strtoul(p, &e, 10));
++            if (e == p)
++              break;
++            w.moves.push_back(v), p = e;
++          }
++          if (w.moves.size() >= 2)
++            rows.push_back(w);
++          continue;
++        }
++        Block b{};
++        int n = 0;
++        if (std::sscanf(line, "%x %u %u%n", &b.hash, &b.sleep, &b.len, &n) != 3)
++          continue;
++        for (char* p = line + n;;)
++        {
++          char* e;
++          const u32 v = static_cast<u32>(std::strtoul(p, &e, 10));
++          if (e == p)
++            break;
++          b.rot.push_back(v), p = e;
++        }
++        blocks.push_back(b);
++      }
++      std::fclose(f);
++    }
++    Log("[order] %zu blocks, %zu rows\n", blocks.size(), rows.size());
++  }
++  if (!s_a)
++    return;
++  const u32 b = Read32(s_a->script), m = Read32(s_a->map + 4), l = Read32(s_a->map + 8), st = Read32(s_a->field_state);
++  if (b == base && m == map && l == letter && st == state)
++    return;
++  base = b, map = m, letter = l, state = st;
++  if (b < 0x80003000 || b > 0x817f0000)
++    return;
++  for (u32 a = b; a < b + 0x120000 && a < 0x817ff000; a += 4)
++  {
++    const u32 op = Read32(a);
++    if (op != 50 && op != 52)
++      continue;
++    for (const Row& k : rows)
++    {
++      int end = k.from + static_cast<int>(k.moves[k.moves.size() - 2]);
++      for (size_t r = 1; r < k.moves.size(); r += 2)
++        end += static_cast<int>(k.moves[r]);
++      if (static_cast<s64>(a) + 4 * std::min(k.from, k.hash_from) < b)
++        continue;
++      u32 h = 0;
++      for (int i = k.hash_from; i < end; ++i)
++        h = (h + Read32(a + 4 * i)) * 0x2B5Du;
++      if (h != k.hash)
++        continue;
++      std::vector<u32> w;
++      for (int i = k.from; i < end; ++i)
++        w.push_back(Read32(a + 4 * i));
++      size_t at = 0;
++      for (size_t r = 0; r + 1 < k.moves.size(); r += 2)
++      {
++        if (!k.moves[r])
++          w[at] |= 1u << 15;  // a mark, as cs_script_copy sets it
++        std::rotate(w.begin() + at, w.begin() + at + k.moves[r], w.begin() + at + k.moves[r] + k.moves[r + 1]);
++        at += k.moves[r + 1];
++      }
++      for (size_t i = 0; i < w.size(); ++i)
++        Write32(a + 4 * (k.from + static_cast<int>(i)), w[i]);
++      Log("[order] row %08X at offset %x before picture %llu\n", h, a - b, static_cast<unsigned long long>(g_shot_frame));
++      break;
++    }
++    for (const Block& k : blocks)
++    {
++      if (Read32(a + 4 * k.sleep) != 16 || Read32(a + 4 * k.sleep + 8) != 0x3F800000)
++        continue;
++      std::vector<u32> w(k.len);
++      u32 h = 2166136261u;
++      for (u32 i = 0; i < k.len; ++i)
++        w[i] = Read32(a + 4 * i), h = (h ^ w[i]) * 16777619u;
++      if (h != k.hash)
++        continue;
++      for (size_t r = 0; r + 2 < k.rot.size(); r += 3)
++        std::rotate(w.begin() + k.rot[r], w.begin() + k.rot[r] + k.rot[r + 1], w.begin() + k.rot[r] + k.rot[r + 1] + k.rot[r + 2]);
++      for (u32 i = 0; i < k.len; ++i)
++        Write32(a + 4 * i, w[i]);
++      Log("[order] %08X at offset %x before picture %llu\n", h, a - b, static_cast<unsigned long long>(g_shot_frame));
++      break;
++    }
++  }
++}
++
++void WarpApply()
++{
++  OrderApply();
++  if (static const bool slow = std::getenv("SKIES_SLOW") != nullptr; slow)
++  {
++    static double last = 0;
++    const double now = GuestSeconds();
++    if (last > 0 && now - last > 0.040)
++      Log("[slow] %.0f ms to %.3f s\n", (now - last) * 1000, now);
++    last = now;
++  }
++  ShotLog();
++  GotoApply();
++  WeakApply();
++  if (!s_parsed)
++  {
++    s_parsed = true;
++    const char* spec = std::getenv("SKIES_WARP");
++    if (!spec || !*spec)
++      return;
++    const std::string id(reinterpret_cast<const char*>(DiscHeader()), 6);
++    s_a = id == "GEAE8P" ? &USA : id == "GEAP8P" ? &EUR : id == "GEAJ8P" ? &JAP : nullptr;
++    if (!s_a)
++    {
++      Log("[warp] unknown game %s, SKIES_WARP ignored\n", id.c_str());
++      return;
++    }
++    Parse(spec);
++    Log("[warp] %zu step(s) from \"%s\"\n", s_steps.size(), spec);
++  }
++  if (s_next >= s_steps.size())
++    return;
++  const bool field = static_cast<s32>(Read32(s_a->mode)) == 6 && Read32(s_a->field_state) == 8 &&
++                     Read32(s_a->exit_title) == 0;
++  s_settled = field ? s_settled + 1 : 0;
++  Step& step = s_steps[s_next];
++  if (s_phase == 0 && s_settled < SETTLE_FRAMES)
++    return;
++  if (s_step_started < 0)
++    s_step_started = GuestSeconds();
++  if (Run(step))
++  {
++    ++s_next;
++    s_phase = 0;
++    s_step_started = -1;
++    if (s_next == s_steps.size())
++      Log("[warp] done\n");
++    return;
++  }
++  if (GuestSeconds() - s_step_started > STEP_TIMEOUT)
++  {
++    Log("[warp] %s: gave up after %.0f s (map %d '%c', field state %u); the rest skipped\n", step.text.c_str(),
++        STEP_TIMEOUT, CurrentMap(), CurrentLetter(), Read32(s_a->field_state));
++    s_next = s_steps.size();
++  }
++}
++}  // namespace host

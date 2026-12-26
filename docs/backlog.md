@@ -117,9 +117,8 @@ headers and 321 names, part of it checked in the game. Uses here: per-object 60 
 doc's "Addresses for achievements"; `~/projects/skies-ra/docs/handoffs/HANDOFF-retroachievements.md`); a
 complete cutscene shot list for automatic widescreen framing (`cutscene_camera.md`, option A); battle and save
 checks still open (ship battles, spells, Discoveries). The story warp for bug reports, `SKIES_WARP`
-(`chapter:B..L`, `scene:meNNNx@KEY`, `stage:`, `flag:`, `byte:`), is on the release session's local branch `warp`
-(`5901cd3`, `~/projects/skies-warp`); its notes are in that branch's development notes, "Story warp for bug
-reports".
+(`chapter:B..L`, `scene:meNNNx@KEY`, `stage:`, `flag:`, `byte:`, `run:LABEL`) is
+`tools/scene-viewer.patch` since 2026-12-26 (tests only; its head says how to use it).
 
 ## Simplify CI — noted 2026-11-19 (Dolphin runner build dropped 2026-11-20: Windows job 23 -> 18 min)
 
