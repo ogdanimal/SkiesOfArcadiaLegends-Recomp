@@ -1,0 +1,430 @@
+diff --git a/GXRuntime/graphics/aurora/lib/gx/command_processor.cpp b/GXRuntime/graphics/aurora/lib/gx/command_processor.cpp
+--- a/GXRuntime/graphics/aurora/lib/gx/command_processor.cpp
++++ b/GXRuntime/graphics/aurora/lib/gx/command_processor.cpp
+@@ -24,6 +24,7 @@
+ #include <cmath>
+ #include <cstdint>
+ #include <cstddef>
++#include <tuple>
+ #include <type_traits>
+ #include <cstring>
+ #include <optional>
+@@ -44,6 +45,22 @@
+ static u32 s_display_list_depth = 0;
+ static constexpr u32 MaxDisplayListDepth = 16;
+ 
++// Off: the swapped corners round one step differently in a few pixels
++static const bool cull_join = std::getenv("AURORA_CULL_JOIN") != nullptr;
++// The game sends most of its state again for every few strips, with the values it has already: that is no change, and the
++// next strip may join the draw before. AURORA_EQUAL_WRITES=1: every write counts as a change, as before.
++static const bool skip_equal = std::getenv("AURORA_EQUAL_WRITES") == nullptr;
++static bool mark_changed(bool changed) {
++  if (!changed && skip_equal) {
++    return false;
++  }
++  g_gxState.stateDirty = true;
++  return true;
++}
++
++static const bool drop_dummies = std::getenv("AURORA_KEEP_DUMMIES") == nullptr;
++static bool one_sided(GXCullMode mode) { return mode == GX_CULL_FRONT || mode == GX_CULL_BACK; }
++
+ static u16 prepare_idx_buffer(ByteBuffer& buf, GXPrimitive prim, u16 vtxStart, u16 vtxCount) {
+   u16 numIndices = 0;
+   if (prim == GX_QUADS) {
+@@ -272,11 +289,12 @@
+     CHECK(mtxIdx < MaxPnMtx, "XF: PosMtx copy oob? Should never happen; mtxIdx={}", mtxIdx);
+     CHECK(startOffset == 0 && len == 12, "XF: PosMtx sub-copy unsupported: offs={}, len={}", startOffset, len);
+     auto& mtx = g_gxState.pnMtx[mtxIdx].pos;
++    const auto before = mtx;
+     f32* flat = reinterpret_cast<f32*>(&mtx);
+     for (u32 i = 0; i < len; i++) {
+       flat[i] = read_f32(data + i * 4, bigEndian);
+     }
+-    g_gxState.stateDirty = true;
++    mark_changed(std::memcmp(&before, &mtx, sizeof(before)) != 0);
+     return true;
+   } else if (addr < 0x0F0) {
+     // Texture matrices (0x078-0x0EF)
+@@ -289,11 +307,12 @@
+ 
+     // Determine if 2x4 or 3x4 from count
+     auto& mtx = g_gxState.texMtxs[mtxIdx];
++    const auto before = mtx;
+     f32* flat = reinterpret_cast<f32*>(&mtx);
+     for (u32 i = 0; i < len; i++) {
+       flat[i] = read_f32(data + i * 4, bigEndian);
+     }
+-    g_gxState.stateDirty = true;
++    mark_changed(std::memcmp(&before, &mtx, sizeof(before)) != 0);
+     return true;
+   } else if (addr >= 0x400 && addr < 0x45A) {
+     // Normal matrices (0x400-0x459)
+@@ -304,6 +323,7 @@
+     CHECK(mtxIdx < MaxPnMtx, "XF: NrmMtx copy oob? Should never happen; mtxIdx={}", mtxIdx);
+     CHECK(startOffset == 0 && len == 9, "XF: NrmMtx sub-copy unsupported: offs={}, len={}", startOffset, len);
+     auto& mtx = g_gxState.pnMtx[mtxIdx].nrm;
++    const auto before = mtx;
+     f32* flat = reinterpret_cast<f32*>(&mtx);
+     for (u32 i = 0; i < len; i++) {
+       u32 xfIdx = i;
+@@ -313,7 +333,7 @@
+         flat[row * 4 + col] = read_f32(data + i * 4, bigEndian);
+       }
+     }
+-    g_gxState.stateDirty = true;
++    mark_changed(std::memcmp(&before, &mtx, sizeof(before)) != 0);
+     return true;
+   } else if (addr >= 0x500 && addr < 0x5F0) {
+     // Post-transform texture matrices (0x500-0x5EF)
+@@ -323,11 +343,12 @@
+     CHECK(mtxIdx < MaxPTTexMtx, "XF: PTTexMtx copy oob? Should never happen; mtxIdx={}", mtxIdx);
+     CHECK(startOffset == 0 && len == 12, "XF: PTTexMtx sub-copy unsupported: offs={}, len={}", startOffset, len);
+     auto& mtx = g_gxState.ptTexMtxs[mtxIdx];
++    const auto before = mtx;
+     f32* flat = reinterpret_cast<f32*>(&mtx);
+     for (u32 i = 0; i < len; i++) {
+       flat[startOffset + i] = read_f32(data + i * 4, bigEndian);
+     }
+-    g_gxState.stateDirty = true;
++    mark_changed(std::memcmp(&before, &mtx, sizeof(before)) != 0);
+     return true;
+   } else if (addr >= 0x600 && addr < 0x680) {
+     // Lights (0x600-0x67F) - 8 lights, 16 values each
+@@ -338,6 +359,7 @@
+     CHECK(startOffset + len <= 0x10, "XF: Light copy that crosses across light boundaries unsupported: offs={}, len={}",
+           startOffset, len);
+     auto& light = g_gxState.lights[lightIdx];
++    const auto before = light;
+     for (u32 i = 0; i < len; i++) {
+       u32 field = startOffset + i;
+       f32 val = read_f32(data + i * 4, bigEndian);
+@@ -386,7 +408,7 @@
+         break; // padding (0-2)
+       }
+     }
+-    g_gxState.stateDirty = true;
++    mark_changed(std::memcmp(&before, &light, sizeof(before)) != 0);
+     return true;
+   }
+   return false;
+@@ -666,6 +688,15 @@
+     std::fprintf(stderr, "\n");
+   }
+   auto& slot = g_gxState.loadedTmemTluts[tmemOffset];
++  // The same palette again (address, size and bytes): nothing changes. Otherwise the strips after it are another draw
++  static std::array<std::vector<u8>, MaxTmemTlutOffsets> s_kept[2]; // what each load found; the replay context has its own
++  auto& kept = s_kept[in_replay_context() ? 1 : 0][tmemOffset];
++  if (skip_equal && slot.data == tlutData && slot.tlut == value && kept.size() == byteSize &&
++      std::memcmp(kept.data(), tlutData, byteSize) == 0) {
++    return;
++  }
++  kept.assign(static_cast<const u8*>(tlutData), static_cast<const u8*>(tlutData) + byteSize);
++  g_gxState.stateDirty = true;
+   slot.tlut = value;
+   slot.loadTlut0 = g_gxState.bpRegCache[0x64];
+   slot.numEntries = static_cast<u16>(byteSize / sizeof(u16));
+@@ -815,6 +846,8 @@
+   switch (regId) {
+   // genMode (0x00)
+   case 0x00: {
++    const auto before = std::tuple{g_gxState.numTexGens, g_gxState.numChans, g_gxState.numTevStages, g_gxState.numIndStages};
++    const GXCullMode cullBefore = g_gxState.cullMode;
+     g_gxState.numTexGens = bp_get(value, 4, 0);
+     g_gxState.numChans = bp_get(value, 3, 4);
+     g_gxState.numTevStages = bp_get(value, 4, 10) + 1;
+@@ -832,7 +865,12 @@
+       break;
+     }
+     g_gxState.numIndStages = bp_get(value, 3, 16);
+-    g_gxState.stateDirty = true;
++    // Only the side to cull changed, front <-> back: draw_prim may still join the next draw with the one before
++    const bool sides = cull_join && one_sided(cullBefore) && one_sided(g_gxState.cullMode) &&
++                       before == std::tuple{g_gxState.numTexGens, g_gxState.numChans, g_gxState.numTevStages, g_gxState.numIndStages};
++    if (!sides) {
++      g_gxState.stateDirty = true;
++    }
+     break;
+   }
+ 
+@@ -1053,6 +1091,7 @@
+ 
+   // Texture copy
+   case 0x52: {
++    g_gxState.stateDirty = true; // a texture may be another one now
+     const bool clear = bp_get(value, 1, 11) != 0;
+     if (bp_get(value, 1, 14) != 0) {
+       shadow_undo();
+@@ -1133,6 +1172,11 @@
+     break;
+   }
+ 
++  // Texture invalidate: memory at a texture's address may have changed
++  case 0x66:
++    g_gxState.stateDirty = true;
++    break;
++
+   // TLUT load address / execute (0x64, 0x65)
+   case 0x64:
+     break;
+@@ -1460,7 +1504,11 @@
+         break;
+       case TexBpRegMapping::Kind::Image1:
+       case TexBpRegMapping::Kind::Image2:
+-        // GXTexRegion regs
++        // GXTexRegion regs: the texture's place in the chip's own memory, which the library deals out in turn. Never read
++        // here, so no change; what changes a texture's content marks the state itself (0x52, 0x65, 0x66)
++        if (skip_equal) {
++          return;
++        }
+         break;
+       }
+       g_gxState.stateDirty = true;
+@@ -1488,6 +1536,7 @@
+   // VCD low (0x50)
+   case 0x50: {
+     auto& vd = g_gxState.vtxDescStream;
++    const auto before = vd;
+     vd[GX_VA_PNMTXIDX] = static_cast<GXAttrType>(bp_get(value, 1, 0));
+     vd[GX_VA_TEX0MTXIDX] = static_cast<GXAttrType>(bp_get(value, 1, 1));
+     vd[GX_VA_TEX1MTXIDX] = static_cast<GXAttrType>(bp_get(value, 1, 2));
+@@ -1502,14 +1551,16 @@
+     vd[GX_VA_CLR0] = static_cast<GXAttrType>(bp_get(value, 2, 13));
+     vd[GX_VA_CLR1] = static_cast<GXAttrType>(bp_get(value, 2, 15));
+     apply_vtx_desc();
+-    g_gxState.stateDirty = true;
+-    g_gxState.clearVtxSizeCache();
++    if (mark_changed(before != vd)) {
++      g_gxState.clearVtxSizeCache();
++    }
+     break;
+   }
+ 
+   // VCD high (0x60)
+   case 0x60: {
+     auto& vd = g_gxState.vtxDescStream;
++    const auto before = vd;
+     vd[GX_VA_TEX0] = static_cast<GXAttrType>(bp_get(value, 2, 0));
+     vd[GX_VA_TEX1] = static_cast<GXAttrType>(bp_get(value, 2, 2));
+     vd[GX_VA_TEX2] = static_cast<GXAttrType>(bp_get(value, 2, 4));
+@@ -1519,15 +1570,17 @@
+     vd[GX_VA_TEX6] = static_cast<GXAttrType>(bp_get(value, 2, 12));
+     vd[GX_VA_TEX7] = static_cast<GXAttrType>(bp_get(value, 2, 14));
+     apply_vtx_desc();
+-    g_gxState.stateDirty = true;
+-    g_gxState.clearVtxSizeCache();
++    if (mark_changed(before != vd)) {
++      g_gxState.clearVtxSizeCache();
++    }
+     break;
+   }
+ 
+   // Matrix index A (0x30)
+   case 0x30: {
++    const auto before = g_gxState.currentPnMtx;
+     g_gxState.currentPnMtx = bp_get(value, 6, 0) / 3;
+-    g_gxState.stateDirty = true;
++    mark_changed(before != g_gxState.currentPnMtx);
+     break;
+   }
+ 
+@@ -1541,6 +1594,7 @@
+     if (addr >= 0x70 && addr <= 0x77) {
+       u32 fmt = addr - 0x70;
+       auto& vf = g_gxState.vtxFmts[fmt];
++      const auto before = vf;
+       vf.attrs[GX_VA_POS].cnt = static_cast<GXCompCnt>(bp_get(value, 1, 0));
+       vf.attrs[GX_VA_POS].type = static_cast<GXCompType>(bp_get(value, 3, 1));
+       vf.attrs[GX_VA_POS].frac = static_cast<u8>(bp_get(value, 5, 4));
+@@ -1564,13 +1618,15 @@
+       vf.attrs[GX_VA_TEX0].cnt = static_cast<GXCompCnt>(bp_get(value, 1, 21));
+       vf.attrs[GX_VA_TEX0].type = static_cast<GXCompType>(bp_get(value, 3, 22));
+       vf.attrs[GX_VA_TEX0].frac = static_cast<u8>(bp_get(value, 5, 25));
+-      g_gxState.stateDirty = true;
+-      g_gxState.clearVtxSizeCache();
++      if (mark_changed(std::memcmp(&before, &vf, sizeof(vf)) != 0)) {
++        g_gxState.clearVtxSizeCache();
++      }
+     }
+     // VAT B registers (0x80-0x87)
+     else if (addr >= 0x80 && addr <= 0x87) {
+       u32 fmt = addr - 0x80;
+       auto& vf = g_gxState.vtxFmts[fmt];
++      const auto before = vf;
+       vf.attrs[GX_VA_TEX1].cnt = static_cast<GXCompCnt>(bp_get(value, 1, 0));
+       vf.attrs[GX_VA_TEX1].type = static_cast<GXCompType>(bp_get(value, 3, 1));
+       vf.attrs[GX_VA_TEX1].frac = static_cast<u8>(bp_get(value, 5, 4));
+@@ -1583,13 +1639,15 @@
+       vf.attrs[GX_VA_TEX4].cnt = static_cast<GXCompCnt>(bp_get(value, 1, 27));
+       vf.attrs[GX_VA_TEX4].type = static_cast<GXCompType>(bp_get(value, 3, 28));
+       // TEX4 frac is in VAT C
+-      g_gxState.stateDirty = true;
+-      g_gxState.clearVtxSizeCache();
++      if (mark_changed(std::memcmp(&before, &vf, sizeof(vf)) != 0)) {
++        g_gxState.clearVtxSizeCache();
++      }
+     }
+     // VAT C registers (0x90-0x97)
+     else if (addr >= 0x90 && addr <= 0x97) {
+       u32 fmt = addr - 0x90;
+       auto& vf = g_gxState.vtxFmts[fmt];
++      const auto before = vf;
+       vf.attrs[GX_VA_TEX4].frac = static_cast<u8>(bp_get(value, 5, 0));
+       vf.attrs[GX_VA_TEX5].cnt = static_cast<GXCompCnt>(bp_get(value, 1, 5));
+       vf.attrs[GX_VA_TEX5].type = static_cast<GXCompType>(bp_get(value, 3, 6));
+@@ -1600,8 +1658,9 @@
+       vf.attrs[GX_VA_TEX7].cnt = static_cast<GXCompCnt>(bp_get(value, 1, 23));
+       vf.attrs[GX_VA_TEX7].type = static_cast<GXCompType>(bp_get(value, 3, 24));
+       vf.attrs[GX_VA_TEX7].frac = static_cast<u8>(bp_get(value, 5, 27));
+-      g_gxState.stateDirty = true;
+-      g_gxState.clearVtxSizeCache();
++      if (mark_changed(std::memcmp(&before, &vf, sizeof(vf)) != 0)) {
++        g_gxState.clearVtxSizeCache();
++      }
+     }
+     // Array base addresses (0xA0-0xAF)
+     else if (addr >= 0xA0 && addr <= 0xAF) {
+@@ -1798,6 +1857,8 @@
+           std::memcpy(&p4, &s_rawProj[4], 4);
+           std::memcpy(&p5, &s_rawProj[5], 4);
+           u32 projType = s_rawProj[6];
++          const auto before = g_gxState.proj;
++          const auto typeBefore = g_gxState.projType;
+           g_gxState.projType = static_cast<GXProjectionType>(projType);
+           // Reconstruct 4x4 projection matrix from 6 params
+           auto& proj = g_gxState.proj;
+@@ -1815,14 +1876,14 @@
+             proj.m1[2] = p3;
+             proj.m3[2] = -1.0f;
+           }
+-          g_gxState.stateDirty = true;
++          mark_changed(typeBefore != g_gxState.projType || std::memcmp(&before, &proj, sizeof(before)) != 0);
+         }
+         break;
+       }
+       case 0x3F:
+         // numTexGens
++        mark_changed(g_gxState.numTexGens != val);
+         g_gxState.numTexGens = val;
+-        g_gxState.stateDirty = true;
+         break;
+       default:
+         // TexGen config (0x40-0x4F) and post-transform (0x50-0x5F)
+@@ -1830,6 +1891,7 @@
+           u32 tcIdx = reg - 0x40;
+           if (tcIdx < MaxTexCoord) {
+             auto& tcg = g_gxState.tcgs[tcIdx];
++            const auto before = tcg;
+             bool proj = bp_get(val, 1, 1) != 0;
+             u32 form = bp_get(val, 1, 2);
+             u32 tgType = bp_get(val, 3, 4);
+@@ -1860,14 +1922,15 @@
+             } else if (tgType == 2) {
+               tcg.src = GX_TG_COLOR0;
+             }
+-            g_gxState.stateDirty = true;
++            mark_changed(before != tcg);
+           }
+         } else if (reg >= 0x50 && reg <= 0x5F) {
+           u32 tcIdx = reg - 0x50;
+           if (tcIdx < MaxTexCoord) {
++            const auto before = g_gxState.tcgs[tcIdx];
+             g_gxState.tcgs[tcIdx].postMtx = static_cast<GXPTTexMtx>(bp_get(val, 6, 0) + 64);
+             g_gxState.tcgs[tcIdx].normalize = bp_get(val, 1, 8) != 0;
+-            g_gxState.stateDirty = true;
++            mark_changed(before != g_gxState.tcgs[tcIdx]);
+           }
+         } else {
+ #ifndef NDEBUG
+@@ -2148,6 +2211,14 @@
+   if (pos + totalStreamBytes > size)
+     UNLIKELY { handle_draw_overrun(totalStreamBytes, data, pos, size); }
+ 
++  // GX's own dummy (__GXSendFlushPrim, after a state change): a strip of eight equal vertices, all zero, in format 0.
++  // Equal points make no pixel, and its format kept the strips on both sides of it from joining.
++  if (drop_dummies && prim == GX_TRIANGLESTRIP && vtxCount == 8 && totalStreamBytes != 0 && data[pos] == 0 &&
++      std::memcmp(data + pos, data + pos + 1, totalStreamBytes - 1) == 0) {
++    pos += totalStreamBytes;
++    return;
++  }
++
+   // Dereference indexed attributes on the CPU: the draw continues as a direct one
+   const bool deref = aurora_deref_indexed && streamVtxSize != vtxSize;
+   const u8* vertexSource = data + pos;
+@@ -2195,9 +2266,16 @@
+     ranges = array_ranges(arraySizes, &rangesReused);
+   }
+   static const bool mergeIndexed = std::getenv("AURORA_NO_INDEXED_MERGE") == nullptr;
++  // A strip that culls the other side than the draw before joins it with two corners of each triangle swapped: a model
++  // that fades in changes sides from strip to strip, and each change was a draw of its own.
++  const bool swapCorners = g_gxState.cullMode != g_gxState.drawCullMode;
++  if (swapCorners && !g_gxState.stateDirty &&
++      (g_gxState.frontOffset != g_gxState.backOffset || g_gxState.frontScale != g_gxState.backScale || shadow_active())) {
++    g_gxState.stateDirty = true;
++  }
+   auto* lastDraw = !g_gxState.stateDirty && (mergeIndexed || !indexed) ? gfx::get_last_draw_command<DrawData>() : nullptr;
+   bool canMerge = lastDraw != nullptr && prim != GX_LINES && prim != GX_LINESTRIP && prim != GX_POINTS &&
+-                  lastDraw->instanceCount == 1 && lastDraw->fmt == fmt;
++                  lastDraw->instanceCount == 1 && lastDraw->fmt == fmt && u32(lastDraw->vtxCount) + vtxCount <= 0xFFFF;
+   if (canMerge && indexed) {
+     canMerge = rangesReused;
+     for (size_t i = 0; canMerge && i < ranges.vaRanges.size(); ++i) {
+@@ -2205,6 +2283,10 @@
+     }
+   }
+ 
++  if (swapCorners && !canMerge) {
++    g_gxState.stateDirty = true;
++  }
++
+   // Push raw vertex data to buffer. Merged draws must remain byte-contiguous with the previous range.
+   gfx::Range vertRange = gfx::push_verts(vertexSource, totalVtxBytes, canMerge ? 0 : 4);
+   pos += totalStreamBytes;
+@@ -2215,12 +2297,19 @@
+     u32 numIndices = 0;
+     gfx::Range idxRange;
+     const bool hadIndexRange = lastDraw->idxRange.size != 0;
+-    if (lastDraw->indexCount == 0 && prim != GX_TRIANGLES) {
++    if (lastDraw->indexCount == 0 && (prim != GX_TRIANGLES || swapCorners)) {
+       // Generate triangle index buffer for previous draw
+       lastDraw->indexCount = prepare_idx_buffer(handle_draw_idx_buf, GX_TRIANGLES, 0, lastDraw->vtxCount);
+     }
+     if (lastDraw->indexCount != 0) {
+       numIndices += prepare_idx_buffer(handle_draw_idx_buf, prim, lastDraw->vtxCount, vtxCount);
++      if (swapCorners) {
++        // The new strip's indices: all that is in the buffer but a list just made for the draw before
++        auto* idx = reinterpret_cast<u16*>(handle_draw_idx_buf.data()) + (handle_draw_idx_buf.size() / sizeof(u16) - numIndices);
++        for (u32 i = 0; i + 2 < numIndices; i += 3) {
++          std::swap(idx[i + 1], idx[i + 2]);
++        }
++      }
+       idxRange = gfx::push_indices(handle_draw_idx_buf.data(), handle_draw_idx_buf.size(), hadIndexRange ? 0 : 4);
+       handle_draw_idx_buf.clear();
+     }
+@@ -3259,6 +3348,7 @@
+                    g_gxState.alphaCompare.ref1);
+     }
+   }
++  g_gxState.drawCullMode = g_gxState.cullMode;
+   // Build pipeline, bind groups, and push draw command
+   PipelineConfig config{};
+   populate_pipeline_config(config, prim, fmt);
+diff --git a/GXRuntime/graphics/aurora/lib/gx/gx.hpp b/GXRuntime/graphics/aurora/lib/gx/gx.hpp
+--- a/GXRuntime/graphics/aurora/lib/gx/gx.hpp
++++ b/GXRuntime/graphics/aurora/lib/gx/gx.hpp
+@@ -12,6 +12,7 @@
+ #include <bitset>
+ #include <memory>
+ #include <array>
++#include <vector>
+ #include <cfloat>
+ 
+ #define M_PIF 3.14159265358979323846f
+@@ -308,6 +309,7 @@
+   GXProjectionType projType; // for GXGetProjectionv
+   FogState fog;
+   GXCullMode cullMode = GX_CULL_BACK;
++  GXCullMode drawCullMode = GX_CULL_BACK; // the last pushed draw's (see draw_prim)
+   u8 lineWidth = 0;
+   u8 pointSize = 0;
+   GXTexOffset lineTexOffset = GX_TO_ZERO;

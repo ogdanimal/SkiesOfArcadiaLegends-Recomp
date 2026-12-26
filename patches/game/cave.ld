@@ -151,6 +151,8 @@ SECTIONS
     *(.trkcave4_text .trkcave4_text.*)
     *(.trkcave4_rodata .trkcave4_rodata.*)
     *turn.c.o(.rodata .rodata.*) *wide56.c.o(.rodata .rodata.*)
+    /* uv_scroll.S, ws57 */
+    *(.trkcave4_ws57)
   }
   ASSERT(. <= 0x80259480, "code doesn't fit in the fifth area (0x80257C00-0x80259480)")
 }

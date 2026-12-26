@@ -5198,3 +5198,32 @@ with four fights, the same ones in every run:
 - No picture is lost after it's made. `AURORA_LATE_PRESENT_MS=0` changes nothing.
 - Tried and taken out again: a faster copy into sound memory while the screen shatters (`SKIES_ARAM_UP`, 773a21a). It acted
   in every fight, and the picture before the fight stayed as it was in 8 of 8.
+
+**A spell's blades with the next blade's reflection (ws57, 2026-12-25).**
+- In one spell of the test fight four blades turn, each drawn many times. In pictures now and then, often the same ones, the
+  front copy of a blade had another reflection. It was there before the 60 fps mode's picture is made, and without it too.
+- The game keeps one model for all copies. Before each draw it adds a step to the model's texture coordinates where they lie
+  in memory (`fn_8023080C`). The strips hold only indices. Here the video thread reads the values, and it was still at the
+  blade before.
+- Three more routines write texture coordinates in place: `fn_801E89D0` (moving textures; seen wrong too, in a picture that is
+  black), `fn_801E85BC` (the marker over a fighter; not seen wrong) and `fn_8000DB88` (a stage part; not seen wrong).
+- The cure is in the game patch (`patches/game/uv_scroll.S`): a draw sync token in front of each. The host waits at a token
+  until everything before it is parsed (`VideoFence`). A hook in the host's dispatch loop never ran: the calls stay inside
+  the compiled code.
+- **How to check:** `SKIES_VIDEO_THREAD=0 SKIES_DRAIN=0` parses every command as it comes, so nothing can be read late. Both
+  are needed: without `SKIES_DRAIN=0` up to 64 KB wait. Equal runs agreeing with each other prove nothing, most were wrong
+  the same way. A fight's vertex data,
+  520 pictures (Japan), 530 (USA), 513 (Europe): in two normal runs each, no strip differs from that run.
+- Aurora's draw log hides the fault: it waits for the parser at every picture.
+
+**Fewer draws (`recompcore-aurora-fewer-draws.patch`, 2026-12-25).**
+- The game sends its vertex layout, formats, texture coordinate set-up, matrices and texture places again for every few
+  strips, mostly with the values that are there. Aurora took each write for a change, and each change began a new draw.
+  Now only a new value does. The 0x66 invalidate, a texture copy and a palette with other bytes begin a new draw themselves:
+  before, the repeated writes hid that they didn't.
+- GX sends a strip of eight empty vertices after a change of state. Aurora drops it, and ws57 no longer asks for it.
+- A picture of the USA fight's opening, where a fighter fades in: 1,615 draws, now 936. Same pictures and in-betweens bit for
+  bit: 433 on the USA disc, 229 on the European, 229 on the Japanese.
+- `AURORA_EQUAL_WRITES=1` and `AURORA_KEEP_DUMMIES=1`: as before.
+- `AURORA_CULL_JOIN=1` (off): strips that cull opposite sides join too, with two corners of each triangle swapped. 345 draws
+  in that picture, but 1 to 6 pixels are one step of 255 off, so it isn't the default.

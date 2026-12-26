@@ -5160,8 +5160,16 @@ int InterpReplayVideo()
       {
         add(blended);
         add(s_copy_blended);
-        if (s_arrays_blended)
-          add(s_blended_arrays);
+        // Only the blended copies' own bytes: the rest of s_blended_arrays is left over from earlier in-betweens (it is
+        // never cleared) and Replay doesn't read it; it differs between equal runs that skipped different in-betweens
+        for (size_t i = 0; s_arrays_blended && i < s_copy_blended.size(); ++i)
+          if (s_copy_blended[i])
+          {
+            const ArrayCopy& ac = pending.frame->array_copies[i];
+            for (u32 k = 0; k < ac.size; ++k)
+              digest = (digest ^ s_blended_arrays[ac.data_offset + k]) * 0x100000001B3ull;
+            digest = (digest ^ ac.size) * 0x100000001B3ull;
+          }
       }
       Log("[late-trace] frame %llu: sort %.2f plan %.2f apply %.2f feed %.2f keep %.2f; %zu draws %zu loads %zu vertices "
           "%zu stream %zu array bytes; blend %016llx\n",

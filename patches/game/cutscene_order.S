@@ -80,6 +80,7 @@ cs_order:
 	ROW 0xB19B0074, 196, 0x42, 0, 221, 0, 40	/* 82E5803B me201a: FadeOut, lens */
 	ROW 0xCBE3C9D4, 4, 0x41, 0, 12	/* 43CCF199 me250a: lens */
 	ROW 0xC065646B, 59, 0x41, 0, 33	/* 3D0C8063 me127b: the fog's timer */
+	ROW 0xD301527E, 143, 0x42, 0, 11, 23, 44	/* FFBAD992 me201a: the light (ws57; the FadeIn's mark changes nothing) */
 	.byte 0, 0, 0, 0, 0
 	.balign 4
 
