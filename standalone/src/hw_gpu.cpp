@@ -258,7 +258,12 @@ enum class Effect
   None,
   XfbCopy,
   Sync,  // a token or a draw done: the GPU's progress, as the CPU sees it
+  SyncArrays,  // a token of the game patch in front of a change to the arrays in s_changing_begin / _end
 };
+
+// Physical addresses; 0 = none
+u32 s_coordinates = 0;     // the array base of texture coordinate 0
+u32 s_changing_begin = 0, s_changing_end = 0;
 
 // The EFB copy registers (source 0x49, size 0x4A, destination 0x4B, stride 0x4D).
 u32 s_copy_size = 0, s_copy_dest = 0, s_copy_stride = 0;
@@ -350,9 +355,17 @@ Effect BpWrite(u8 reg, u32 value)
       return Effect::Sync;
     }
     break;
+  case 0x7E:  // no registers of the hardware: the game patch names the memory it is about to change (uv_scroll.S)
+    s_changing_begin = value << 1;
+    break;
+  case 0x7F:
+    s_changing_end = value << 1;
+    break;
   case 0x47:  // token
     s_pe_token = static_cast<u16>(value);
     ++s_tokens;
+    if (s_changing_end)
+      return Effect::SyncArrays;
     return Effect::Sync;
   case 0x48:  // token with interrupt
     s_pe_token = static_cast<u16>(value);
@@ -423,6 +436,8 @@ Effect Apply(const u8* p, u32 len, int depth)
   switch (p[0])
   {
   case 0x08:
+    if (p[1] == 0xA4)  // the array base of texture coordinate 0
+      s_coordinates = BE32(p + 2) & 0x1FFFFFF;
     LoadCpReg(s_vtx, p[1], BE32(p + 2));
     return Effect::None;
   case 0x61:
@@ -435,6 +450,8 @@ Effect Apply(const u8* p, u32 len, int depth)
     return sync ? Effect::Sync : Effect::None;
   }
   default:
+    if ((p[0] & 0x80) && (s_vtx.vcd_hi & 2))  // a strip with an index for texture coordinate 0
+      VideoNoteArray(s_coordinates);
     return Effect::None;
   }
 }
@@ -457,7 +474,8 @@ bool ParseDisplayList(u32 address, u32 size, int depth)
     const u32 len = CommandLength(s_vtx, p + pos, size - pos);
     if (len == 0)
       break;
-    sync |= Apply(p + pos, len, depth) == Effect::Sync;
+    const Effect effect = Apply(p + pos, len, depth);
+    sync |= effect == Effect::Sync || effect == Effect::SyncArrays;
     pos += len;
   }
   return sync;
@@ -522,6 +540,15 @@ void ProcessCommands()
       sent = pos + len;
       reads_ram = false;
       VideoFence();
+      s_changing_end = 0;
+    }
+    else if (effect == Effect::SyncArrays)
+    {
+      VideoCommands(data + sent, pos + len - sent, reads_ram);
+      sent = pos + len;
+      reads_ram = false;
+      VideoFenceArrays(s_changing_begin, s_changing_end);
+      s_changing_end = 0;
     }
     else if (effect == Effect::XfbCopy)
     {

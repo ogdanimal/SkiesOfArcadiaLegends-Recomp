@@ -5199,7 +5199,7 @@ with four fights, the same ones in every run:
 - Tried and taken out again: a faster copy into sound memory while the screen shatters (`SKIES_ARAM_UP`, 773a21a). It acted
   in every fight, and the picture before the fight stayed as it was in 8 of 8.
 
-**A spell's blades with the next blade's reflection (ws57, 2026-12-25).**
+**A spell's blades with the next blade's reflection (ws57 and ws58, 2026-12-26).**
 - In one spell of the test fight four blades turn, each drawn many times. In pictures now and then, often the same ones, the
   front copy of a blade had another reflection. It was there before the 60 fps mode's picture is made, and without it too.
 - The game keeps one model for all copies. Before each draw it adds a step to the model's texture coordinates where they lie
@@ -5207,9 +5207,15 @@ with four fights, the same ones in every run:
   blade before.
 - Three more routines write texture coordinates in place: `fn_801E89D0` (moving textures; seen wrong too, in a picture that is
   black), `fn_801E85BC` (the marker over a fighter; not seen wrong) and `fn_8000DB88` (a stage part; not seen wrong).
-- The cure is in the game patch (`patches/game/uv_scroll.S`): a draw sync token in front of each. The host waits at a token
-  until everything before it is parsed (`VideoFence`). A hook in the host's dispatch loop never ran: the calls stay inside
-  the compiled code.
+- The cure is half in the game patch (`patches/game/uv_scroll.S`): before a strip chunk changes, it sends the memory's begin and
+  end (BP 0x7E and 0x7F, no registers of the hardware) and a draw sync token. A hook in the host's dispatch loop never ran: the
+  calls stay inside the compiled code.
+- The other half is `VideoFenceArrays` (`video.cpp`). For every 128 bytes of RAM the host knows the last queue item with a strip
+  whose coordinates begin there, and waits for that item only. `SKIES_ARRAY_FENCE=0`: no such wait, and the fault is back (153 of
+  520 pictures of Japan's fight). `SKIES_VIDEO_STATS=1` counts them.
+- ws57 waited for everything in the queue at such a token, so also for the replay of the in-between picture (5 ms) and the
+  present (6 ms). A PC with a software renderer showed no cost. On a Pocket 5 in a town at 60 fps it was 9 ms a picture, and
+  1,078 of 3,603 pictures were over 33.4 ms.
 - **How to check:** `SKIES_VIDEO_THREAD=0 SKIES_DRAIN=0` parses every command as it comes, so nothing can be read late. Both
   are needed: without `SKIES_DRAIN=0` up to 64 KB wait. Equal runs agreeing with each other prove nothing, most were wrong
   the same way. A fight's vertex data,
@@ -5224,6 +5230,7 @@ with four fights, the same ones in every run:
 - GX sends a strip of eight empty vertices after a change of state. Aurora drops it, and ws57 no longer asks for it.
 - A picture of the USA fight's opening, where a fighter fades in: 1,615 draws, now 936. Same pictures and in-betweens bit for
   bit: 433 on the USA disc, 229 on the European, 229 on the Japanese.
-- `AURORA_EQUAL_WRITES=1` and `AURORA_KEEP_DUMMIES=1`: as before.
+- `AURORA_EQUAL_WRITES=1` and `AURORA_KEEP_DUMMIES=1`: as before. Like every switch they must be read inside a function: Android
+  sets the environment in main, after the library's own constants.
 - `AURORA_CULL_JOIN=1` (off): strips that cull opposite sides join too, with two corners of each triangle swapped. 345 draws
   in that picture, but 1 to 6 pixels are one step of 255 off, so it isn't the default.

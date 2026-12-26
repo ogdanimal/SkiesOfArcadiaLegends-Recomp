@@ -360,6 +360,10 @@ void VideoPostDeferred(std::function<void()> work);
 void VideoReleaseDeferred();
 // The game's thread waits until the video thread has parsed everything posted (a token, a draw done)
 void VideoFence();
+// The array of texture coordinates (physical address) the next VideoCommands' strips read
+void VideoNoteArray(u32 address);
+// Waits only until the strips are parsed whose arrays begin in [begin, end): the game is about to change them
+void VideoFenceArrays(u32 begin, u32 end);
 // Held while the game's side reads controllers and the keyboard through Aurora and SDL (the video
 // thread holds it while it handles the window's events, which change them)
 std::unique_lock<std::recursive_mutex> VideoInputLock();

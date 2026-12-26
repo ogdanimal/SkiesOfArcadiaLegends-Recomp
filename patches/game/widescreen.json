@@ -62,12 +62,6 @@
   },
   "redirect_sites": [
     {
-      "site": "0x801E7E40",
-      "target": "fn_801E89D0",
-      "to": "ws_uv_field",
-      "why": "the field's moving textures: the strips drawn so far read first (uv_scroll.S, ws57; its other two callers are itself)"
-    },
-    {
       "site": "0x80297474",
       "target": "fn_8024DDAC",
       "to": "ws_no_dummies",
@@ -426,11 +420,28 @@
       "word": "4E800421",
       "to": "ws_task_call_inside",
       "why": "the world map cell loader's call of its objects, bctrl (task_call.S)"
+    },
+    {
+      "site": "0x801E8A7C",
+      "word": "A89F0000",
+      "to": "ws_uv_field",
+      "why": "lha r4, 0(r31) in the field's moving textures, once a strip chunk: its strips drawn so far read first (uv_scroll.S, ws58)"
+    },
+    {
+      "site": "0x801E860C",
+      "word": "A81D0004",
+      "to": "ws_uv_frame",
+      "why": "lha r0, 4(r29), the same for the picture out of a sheet (a fighter's marker)"
+    },
+    {
+      "site": "0x8000DC7C",
+      "word": "A8A3001A",
+      "to": "ws_uv_stage",
+      "why": "lha r5, 26(r3), the same for a stage part's first strip"
     }
   ],
   "redirect_calls": [
-    {"target": "fn_8023080C", "to": "ws_uv_scroll", "why": "the strips drawn so far read before a model's texture coordinates move in place (uv_scroll.S, ws57)"},
-    {"target": "fn_801E85BC", "to": "ws_uv_frame", "why": "the same for the battle's marker, one model drawn twice with another picture (uv_scroll.S, ws57)"},
+    {"target": "fn_80230920", "to": "ws_uv_scroll", "why": "the strips of this chunk drawn so far read before its texture coordinates move in place (uv_scroll.S, ws58)"},
     {"target": "fn_80288C68", "to": "ws_model_outside", "why": "a model outside the picture is left out: a little later at the edges while the camera turns in the 60 fps mode (widescreen.c, ws_edge)"},
     {
       "target": "njSetScreen",
@@ -541,7 +552,6 @@
     }
   ],
   "redirect_pointers": [
-    {"address": "0x802DAFCC", "target": "fn_8000DB88", "to": "ws_uv_stage", "why": "a battle task that writes a stage part's texture coordinates in place (uv_scroll.S, ws57)"},
     {
       "address": "0x802DBB10",
       "target": "fn_8002DC14",

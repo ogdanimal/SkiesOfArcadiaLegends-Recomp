@@ -14,19 +14,19 @@ diff --git a/GXRuntime/graphics/aurora/lib/gx/command_processor.cpp b/GXRuntime/
  static constexpr u32 MaxDisplayListDepth = 16;
  
 +// Off: the swapped corners round one step differently in a few pixels
-+static const bool cull_join = std::getenv("AURORA_CULL_JOIN") != nullptr;
++static bool cull_join() { static const bool on = std::getenv("AURORA_CULL_JOIN") != nullptr; return on; }
 +// The game sends most of its state again for every few strips, with the values it has already: that is no change, and the
 +// next strip may join the draw before. AURORA_EQUAL_WRITES=1: every write counts as a change, as before.
-+static const bool skip_equal = std::getenv("AURORA_EQUAL_WRITES") == nullptr;
++static bool skip_equal() { static const bool on = std::getenv("AURORA_EQUAL_WRITES") == nullptr; return on; }
 +static bool mark_changed(bool changed) {
-+  if (!changed && skip_equal) {
++  if (!changed && skip_equal()) {
 +    return false;
 +  }
 +  g_gxState.stateDirty = true;
 +  return true;
 +}
 +
-+static const bool drop_dummies = std::getenv("AURORA_KEEP_DUMMIES") == nullptr;
++static bool drop_dummies() { static const bool on = std::getenv("AURORA_KEEP_DUMMIES") == nullptr; return on; }
 +static bool one_sided(GXCullMode mode) { return mode == GX_CULL_FRONT || mode == GX_CULL_BACK; }
 +
  static u16 prepare_idx_buffer(ByteBuffer& buf, GXPrimitive prim, u16 vtxStart, u16 vtxCount) {
@@ -115,7 +115,7 @@ diff --git a/GXRuntime/graphics/aurora/lib/gx/command_processor.cpp b/GXRuntime/
 +  // The same palette again (address, size and bytes): nothing changes. Otherwise the strips after it are another draw
 +  static std::array<std::vector<u8>, MaxTmemTlutOffsets> s_kept[2]; // what each load found; the replay context has its own
 +  auto& kept = s_kept[in_replay_context() ? 1 : 0][tmemOffset];
-+  if (skip_equal && slot.data == tlutData && slot.tlut == value && kept.size() == byteSize &&
++  if (skip_equal() && slot.data == tlutData && slot.tlut == value && kept.size() == byteSize &&
 +      std::memcmp(kept.data(), tlutData, byteSize) == 0) {
 +    return;
 +  }
@@ -139,7 +139,7 @@ diff --git a/GXRuntime/graphics/aurora/lib/gx/command_processor.cpp b/GXRuntime/
      g_gxState.numIndStages = bp_get(value, 3, 16);
 -    g_gxState.stateDirty = true;
 +    // Only the side to cull changed, front <-> back: draw_prim may still join the next draw with the one before
-+    const bool sides = cull_join && one_sided(cullBefore) && one_sided(g_gxState.cullMode) &&
++    const bool sides = cull_join() && one_sided(cullBefore) && one_sided(g_gxState.cullMode) &&
 +                       before == std::tuple{g_gxState.numTexGens, g_gxState.numChans, g_gxState.numTevStages, g_gxState.numIndStages};
 +    if (!sides) {
 +      g_gxState.stateDirty = true;
@@ -174,7 +174,7 @@ diff --git a/GXRuntime/graphics/aurora/lib/gx/command_processor.cpp b/GXRuntime/
 -        // GXTexRegion regs
 +        // GXTexRegion regs: the texture's place in the chip's own memory, which the library deals out in turn. Never read
 +        // here, so no change; what changes a texture's content marks the state itself (0x52, 0x65, 0x66)
-+        if (skip_equal) {
++        if (skip_equal()) {
 +          return;
 +        }
          break;
@@ -342,7 +342,7 @@ diff --git a/GXRuntime/graphics/aurora/lib/gx/command_processor.cpp b/GXRuntime/
  
 +  // GX's own dummy (__GXSendFlushPrim, after a state change): a strip of eight equal vertices, all zero, in format 0.
 +  // Equal points make no pixel, and its format kept the strips on both sides of it from joining.
-+  if (drop_dummies && prim == GX_TRIANGLESTRIP && vtxCount == 8 && totalStreamBytes != 0 && data[pos] == 0 &&
++  if (drop_dummies() && prim == GX_TRIANGLESTRIP && vtxCount == 8 && totalStreamBytes != 0 && data[pos] == 0 &&
 +      std::memcmp(data + pos, data + pos + 1, totalStreamBytes - 1) == 0) {
 +    pos += totalStreamBytes;
 +    return;

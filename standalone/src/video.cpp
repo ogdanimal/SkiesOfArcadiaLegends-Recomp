@@ -14,6 +14,7 @@ extern "C" int restore_disposable(const void*, unsigned, void*, unsigned);
 #include "tuning_disc.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cctype>
 #include <cmath>
@@ -138,6 +139,11 @@ u64 s_reads_ram_item = 0;          // the last item posted with such commands
 std::vector<std::function<void()>> s_deferred;  // the game's thread: work for after the next wait
 bool s_release_deferred = false;  // a wait passed: the deferred work goes after STAGE_BYTES more
 size_t s_since_fence = 0;         // command bytes since
+std::vector<u32> s_noted_arrays;  // read by strips whose commands come with the next VideoCommands
+// For each 128 bytes of RAM the last item with a strip whose array begins there
+constexpr u32 ARRAY_SHIFT = 7;
+std::array<u64, (0x2000000 >> ARRAY_SHIFT)> s_array_items{};
+u32 s_array_fences = 0, s_array_waits = 0;  // for SKIES_VIDEO_STATS
 u64 s_previous_frame_end = 0;      // the item of the previous frame end
 constexpr size_t STAGE_BYTES = 16 * 1024;
 constexpr size_t MAX_QUEUED_BYTES = 8u << 20;  // a long load without frame ends
@@ -216,14 +222,15 @@ bool VideoStats()
 }
 std::chrono::steady_clock::duration s_waited[3]{};  // fences, frame ends, full queue (the game's thread)
 
-void WaitDone(u64 item, int why)
+bool WaitDone(u64 item, int why)
 {
   std::unique_lock lock(s_queue_mutex);
   if (s_done >= item)
-    return;
+    return false;
   const auto start = std::chrono::steady_clock::now();
   s_queue_done.wait(lock, [item] { return s_done >= item; });
   s_waited[why] += std::chrono::steady_clock::now() - start;
+  return true;
 }
 
 // The staged commands to the video thread
@@ -1140,9 +1147,13 @@ void VideoCommands(const u8* data, u32 size, bool reads_ram)
   {
     s_stage.Append(data, size);
     s_stage_reads_ram |= reads_ram;
+    // Before anything else is posted: these commands go with the next item
+    for (const u32 address : s_noted_arrays)
+      s_array_items[address >> ARRAY_SHIFT] = s_posted + 1;
     if (s_stage.size() >= STAGE_BYTES || s_stage_list_bytes >= 64 * 1024)
       FlushStage();
   }
+  s_noted_arrays.clear();
   s_since_fence += size;
   if (s_release_deferred && s_since_fence >= STAGE_BYTES)
     PostDeferred();
@@ -1169,6 +1180,32 @@ void VideoFence()
   }
   s_release_deferred = !s_deferred.empty();
   s_since_fence = 0;
+}
+
+void VideoNoteArray(u32 address)
+{
+  if (s_noted_arrays.empty() || s_noted_arrays.back() != address)
+    s_noted_arrays.push_back(address);
+}
+
+// A full wait would also be for the in-between picture and the present that stand in the queue behind the strips, and it
+// would let the next deferred work in: 9 ms a picture on a Pocket 5 in a town at 60 fps. Most models that move their
+// texture coordinates are drawn once a picture, so their last strip is long parsed.
+void VideoFenceArrays(u32 begin, u32 end)
+{
+  static const bool off = [] {
+    const char* v = std::getenv("SKIES_ARRAY_FENCE");
+    return v && std::strcmp(v, "0") == 0;
+  }();
+  if (!s_threaded || begin >= end || off)
+    return;
+  u64 item = 0;
+  for (u32 k = begin >> ARRAY_SHIFT; k <= (end - 1) >> ARRAY_SHIFT && k < s_array_items.size(); ++k)
+    item = std::max(item, s_array_items[k]);
+  if (item > s_posted)
+    FlushStage();
+  ++s_array_fences;
+  s_array_waits += WaitDone(item, 0);
 }
 
 void VideoPost(std::function<void()> work)
@@ -2271,6 +2308,8 @@ void VideoFrameEnd()
         "ends, %.2f on a full queue; the video thread worked %.2f (%.2f in present calls)\n",
         ms(now - s_last_wall), ms(s_waited[0]), ms(s_waited[1]), ms(s_waited[2]), ms(VideoBusy() - s_last_busy),
         ms(VideoPresentTime() - s_last_present));
+    Log("[video-stats] arrays about to change: %u, waited for %u\n", s_array_fences, s_array_waits);
+    s_array_fences = s_array_waits = 0;
     s_last_wall = now;
     s_last_busy = VideoBusy();
     s_last_present = VideoPresentTime();
