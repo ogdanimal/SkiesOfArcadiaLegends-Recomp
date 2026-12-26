@@ -5254,6 +5254,20 @@ with four fights, the same ones in every run:
   520 pictures (Japan), 530 (USA), 513 (Europe): in two normal runs each, no strip differs from that run.
 - Aurora's draw log hides the fault: it waits for the parser at every picture.
 
+**Effect pieces in one draw (the same patch, 2026-12-26).**
+
+- Smoke, sparks and shards: the game sends each as a strip of 3 or 4 corners with a position matrix of its own. Counted: up
+  to 337 of 387 draws in a scene full of smoke, 314 of 876 in Pirates' Wrath.
+- How: each piece's matrix lies behind its four corners in the vertex data, and the shader takes it from there
+  (`ShaderConfig::pieces`; no indices, six vertices a piece). Order, corners and arithmetic stay, so the same pixels come out.
+- When: direct colours and coordinates, no lighting, nothing else different (`same_but_positions`, the same pipeline and
+  textures). Compared at the draw: between two pieces the game sets and resets depth writes and matrices. From the third
+  piece of a row on, once the pipeline is there.
+- Animated smoke and sparks have a texture per age, so neighbours of another age still begin a draw.
+- 10,695 pictures the same on and off: the smoke scene and Pirates' Wrath on two discs, a map, fights, a town, 30 and 60
+  fps, in-betweens; also with Android's depth and with 4x MSAA. Not measured on a device yet.
+- `AURORA_NO_PIECE_JOIN=1` is the old way.
+
 **Small strips that cull either side in one draw (the same patch, 2026-12-26).**
 
 - Why: on the Pocket 5 each draw costs the graphics chip about 9.5 us at its lowest clock, however small it is. The screen
@@ -5274,6 +5288,8 @@ with four fights, the same ones in every run:
   memory (`copy_ram_fingerprint`), and the bind group was built and hashed again.
 - Where only the side to cull changed since the last draw, both are the last draw's now, as for a merged draw.
   `AURORA_NO_SIDES_REUSE=1` is the old way.
+- Not after a sorted decal (the turrets' shadows, #23): it is recorded at its pass's end, so the last draw command is the
+  one before it. Found by reading; 1,148 pictures of the gate (me243a, me116c) were the same with and without the reuse.
 - 20 to 53 % of the draws that aren't merged (town 20, fights 38 to 53, world map 51). 3,043 pictures the same on and off: world
   map with the screen in 1,536 pieces at 30 and 60 fps, fights on three discs, a town. Not measured on a device yet.
 
