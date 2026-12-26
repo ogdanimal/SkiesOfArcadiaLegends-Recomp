@@ -1226,8 +1226,8 @@ int main(int argc, char** argv)
     const auto preference = SettingGet(SettingFile::Main, "Skies", "Renderer", 0);
     if (!s_recovery.Begin(user, preference, supported))
     {
-      FrontendError("Renderer recovery", "All graphics APIs failed during startup. Choose another "
-                    "Renderer in the launcher's Graphics settings to retry.");
+      FrontendError("Renderer recovery", "The game couldn't start with any graphics API. Open the "
+                    "launcher, go to Settings, Display, and choose another Renderer.");
       return 1;
     }
   }

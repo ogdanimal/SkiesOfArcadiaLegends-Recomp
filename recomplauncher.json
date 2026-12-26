@@ -62,7 +62,7 @@
       "id": "battle_speed",
       "label": "Battle speed",
       "group": "Gameplay",
-      "help": "How fast battles play while Z is held.",
+      "help": "How fast battles play. Tap Z in a battle to change it.",
       "choices": [
         { "label": "Normal", "set": { "Skies/BattleSpeed": "1" } },
         { "label": "2x", "set": { "Skies/BattleSpeed": "2" } },

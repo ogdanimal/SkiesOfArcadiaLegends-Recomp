@@ -43,10 +43,11 @@ Input Monitoring**.
 
 **Android:** install the APK, open **Skies of Arcadia Legends** and pick your disc image when asked.
 
-**Updating from an earlier version:** saves, save states and settings carry over. On Windows and
-Linux, if the launcher asks for your disc once more, choose **Select Disc** and pick the same disc image
-(it updates your earlier import in a few seconds). On Android, install the new APK over the old one;
-the app updates the imported disc by itself.
+**Updating from an earlier version:** your saves, save states and settings stay.
+
+- **Windows, Linux and macOS:** open the new version, choose **Select Disc** and pick the same disc image once
+  more. It takes a few seconds, then the game starts. After that, use **Continue** as before.
+- **Android:** install the new APK over the old one. The rest happens by itself.
 
 Your saves and settings are kept in `%LOCALAPPDATA%\Skies of Arcadia Legends` (Windows),
 `~/.local/share/Skies of Arcadia Legends` (Linux), `~/Library/Application Support/Skies of Arcadia
@@ -99,7 +100,10 @@ Japanese).
 - **Options:** random encounter rate (off to 4x), Hold B for no random battles, EXP / gold / magic
   EXP (off to 4x), and Invincible (press L3 or R3 to toggle).
 - **Romhacks** that change the game's data, such as Maeson's rebalance: see below.
-- **Keyboard and button mapping:** play with the keyboard on Windows and Linux, and change any
+- **Steam Deck tuning** (USA, European and Japanese discs, on by itself on a Steam Deck): steadier sound and
+  shorter waits around battles. In heavy scenes 60 fps can drop to 30 for a while. To turn it off: in-game
+  menu, **Sound → Steam Deck tuning**, then start the game again.
+- **Keyboard and button mapping:** play with the keyboard on Windows, Linux and macOS, and change any
   button or key (see *Controls*). Any controller you press is picked up without setup.
 - **Save states:** five slots, plus an auto-save every 10 minutes on the field (the newest three are
   kept). Your memory card saves are never touched by a state.
@@ -190,7 +194,7 @@ game runs as native code: they're skipped and named in the log.
 
 ## Controls
 
-On Windows and Linux the keyboard and a controller both work, together or on their own. The game
+On Windows, Linux and macOS the keyboard and a controller both work, together or on their own. The game
 uses whichever controller you press, so a controller plugged in later or a second one needs no setup
 (started from Steam with Steam Input, Steam's controller works the same way; the Steam Controller
 shows as "Steam Controller"). On Android the built-in controller, or
@@ -221,20 +225,20 @@ The game's own controls are unchanged; on top of them:
 |---|---|
 | Esc, the controller's Back / View (Create) / Select, or hold Z and press Start | the settings menu (L / R switch tabs; B, Start or Esc close it; tapping or clicking works too: a tab, a row, the left or right of a value to change it, outside the window to close). Its Saves tab saves and loads states |
 | F1 (keyboard) | save a state to the slot chosen in the menu's Save state row (slot 1 unless changed); not when F1 is bound to a game button |
-| Alt+Enter or F11 (keyboard) | full screen on or off, also **Graphics → Screen** in the menu; not F11 when it's bound to something |
+| Alt+Enter or F11 (keyboard; Option+Enter on a Mac) | full screen on or off, also **Graphics → Screen** in the menu; not F11 when it's bound to something |
 | A, B or Start during the SEGA and Overworks logos | skip both (black for a few seconds while the game loads); Start skips the intro after them |
 | Hold Z + C-stick up / down | tilt the camera |
 | Hold Z + R / L | zoom out / in |
-| Tap Z in battle | battle speed: Normal, 2x, 3x, 4x |
-| Hold Z and press X outside battle | field speed (cutscenes, walking, sailing): Normal, 1.5x, 2x, 3x |
+| Tap Z in battle | battle speed: Normal, 2x, 3x, 4x (off with **Controls → Speed shortcuts** in this menu) |
+| Hold Z and press X outside battle | field speed (cutscenes, walking, sailing): Normal, 1.5x, 2x, 3x (off with **Speed shortcuts** too) |
 | L3 or R3 (a stick click) | Invincible on / off (a key for it can be set in Button mapping) |
 
-Every setting is also in the launcher's **Settings** window, with a short description of each.
+Nearly every setting is also in the launcher's **Settings** window, with a short description of each.
 
 ## Known issues
 
-- On Android, fast battle and field speeds are limited by the device: with the Dolphin engine a Snapdragon 865
-  settled at 2x in battle and about 1.25x-1.5x in the field; the new engine is faster, not yet measured there.
+- On Android, how fast 2x and more can run depends on the device. The game slows down by itself to what the
+  device can hold.
 - An auto-save can cause a brief hitch on Android.
 - If you change Picture while the world map's menu (Start) is open, the flight meter and compass keep
   the old shape until you close that menu.
@@ -260,7 +264,7 @@ game crashes or draws things wrong with Vulkan.
 
 **Graphics on Windows, Linux and macOS:** the game tries the graphics APIs in order (Windows: Direct3D 12, Vulkan,
 Direct3D 11; Linux: Vulkan, OpenGL ES; macOS: Metal) and falls back by itself; if it crashes, stays black or
-draws things wrong, **Settings → Graphics → Renderer** picks the one tried first. If none starts it says so: install
+draws things wrong, **Settings → Display → Renderer** in the launcher picks the one tried first (Windows and Linux). If none starts it says so: install
 the latest driver for your graphics card.
 
 **60 fps on slower devices:** if 60 fps can't keep full speed, switch **Frame rate** to 30 fps (the settings

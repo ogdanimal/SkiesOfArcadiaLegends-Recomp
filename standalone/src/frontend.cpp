@@ -243,7 +243,7 @@ int FrontendPrepare(const char* argv0, LaunchOptions& o)
       FrontendError("The game needs updating",
                     "This game was imported by an earlier version. Open the launcher and choose "
                     "Select Disc with the same disc image to update it. Your saves and settings "
-                    "are kept.");
+                    "are kept.\n\nIn RecompLauncher, choose Start With to open the game's own launcher.");
       return frontend::RUNNER_EXIT_EXPLAINED;
     }
     if (changed)

@@ -55,13 +55,14 @@ Versions ending in `-beta` (or `-rc1`, `-rc2`, ...) are published as prereleases
      Privacy & Security** and choose **Open Anyway** (or Control-click the app and choose **Open**).
    - **Android:** install the APK and open **Skies of Arcadia Legends**.
 2. Choose **Select Disc** and pick your disc image. The launcher checks it, imports it (a few seconds)
-   and patches it for this port; you only do this once.
-3. Press **Start Game**. Later, **Continue** starts from your newest save.
+   and patches it for this port. You do this once, and again when an update asks for it.
+3. The game starts by itself. Later, **Start Game** starts it, and **Continue** starts from your newest save.
 
-**Updating from an earlier version:** your saves, save states and settings carry over. On Windows and
-Linux, unpack the new version and run it; if the launcher asks for your disc once more, choose
-**Select Disc** and pick the same disc image, which updates your earlier import in a few seconds. On
-Android, install the new APK over the old one; the app updates the imported disc by itself.
+**Updating from an earlier version:** your saves, save states and settings stay.
+
+- **Windows, Linux and macOS:** open the new version, choose **Select Disc** and pick the same disc image once
+  more. It takes a few seconds, then the game starts. After that, use **Continue** as before.
+- **Android:** install the new APK over the old one. The rest happens by itself.
 
 **The disc is the USA, the European or the Japanese GameCube release** (game ID `GEAE8P`, `GEAP8P`
 or `GEAJ8P`, the original release; the Japanese one is *Eternal Arcadia Legends*), as RVZ, ISO, GCM,
@@ -89,7 +90,7 @@ and on Windows. Slower Android devices may not keep 60 fps (see [Slower devices]
 |---|---|
 | **macOS:** the game opens Apple's **Game Overlay** and stops responding to the controller | That's the controller's PS button: macOS uses it for its own overlay. Press it again (or Esc) to close the overlay, and use **Create** for the game's settings menu. |
 | **macOS:** "can't be opened" / "Apple could not verify" at the first start | The app isn't notarized: **System Settings → Privacy & Security → Open Anyway** (once). |
-| The game crashes, stays black or draws things wrong | **Settings → Graphics → Renderer** (or the in-game menu's Graphics tab): try another graphics API than Auto (Direct3D 11 or Vulkan on Windows, OpenGL ES on Linux). The game already falls back by itself when one doesn't start, and says so if none does; if the game closes while one starts, the next start tries the next one by itself and leaves your Renderer setting as it is. Then install the latest driver for your graphics card. The log names the one in use. |
+| **Windows / Linux:** the game crashes, stays black or draws things wrong | **Settings → Display → Renderer** in the launcher (in the game: **Graphics → Renderer**): try another graphics API than Auto (Direct3D 11 or Vulkan on Windows, OpenGL ES on Linux). The game already falls back by itself when one doesn't start, and says so if none does; if the game closes while one starts, the next start tries the next one by itself and leaves your Renderer setting as it is. Then install the latest driver for your graphics card. The log names the one in use. |
 | **Android:** the game crashes or draws things wrong | **Settings → Graphics → Renderer** switches between Vulkan and OpenGL ES. On Adreno devices, **Settings → Graphics → GPU driver** can load another driver (see [GPU driver](#gpu-driver-android)). |
 | **Windows / Linux / macOS:** "Game files missing" when the game starts | A file of the download (`gGEAE8P_recomp.dll`, the European `gGEAP8P_recomp.dll` or the Japanese `gGEAJ8P_recomp.dll`; `.so` on Linux; inside the app on macOS) isn't beside the game. Extract the whole zip again and keep its files together; if the file disappears again, your antivirus removed it (allow the folder). |
 | The import refuses your disc | It must be the USA (`GEAE8P`), European (`GEAP8P`) or Japanese (`GEAJ8P`) disc, the original release. |
@@ -133,8 +134,8 @@ The game's own controls are unchanged; on top of them:
 | Esc, the controller's Back / View (Create) / Select, or hold Z and press Start | The settings menu (L / R switch tabs; B, Start or Esc close it; tapping or clicking works too: a tab, a row, the left or right of a value to change it, outside the window to close). Its Saves tab saves and loads states |
 | Hold Z + C-stick up / down | Tilt the camera |
 | Hold Z + R / L | Zoom out / in |
-| Tap Z in battle | Battle speed: Normal, 2x, 3x, 4x |
-| Hold Z and press X outside battle | Field speed (cutscenes, walking, sailing): Normal, 1.5x, 2x, 3x |
+| Tap Z in battle | Battle speed: Normal, 2x, 3x, 4x (off with **Controls → Speed shortcuts** in the in-game menu) |
+| Hold Z and press X outside battle | Field speed (cutscenes, walking, sailing): Normal, 1.5x, 2x, 3x (off with **Speed shortcuts** too) |
 | L3 or R3 (a stick click) | Invincible on / off (a key for it can be set in Button mapping) |
 
 Nearly every setting is also in the launcher's **Settings** window, with a short description of each.
@@ -168,7 +169,7 @@ press Start**), or in the launcher's **Settings** window.
   out of battles. When the Deck can't keep up, 60 fps drops to 30 for a while to keep the sound going. To turn
   it off: in-game menu, **Sound → Steam Deck tuning**, then start the game again.
 - **Romhacks** that change the game's data, such as Maeson's rebalance (see [Romhacks](#romhacks)).
-- **Keyboard and button mapping:** play with the keyboard on Windows and Linux, and change any
+- **Keyboard and button mapping:** play with the keyboard on Windows, Linux and macOS, and change any
   button or key (see [Controls](#controls)). Any controller you press is picked up without setup.
 - **Dreamcast music** (optional): the Dreamcast version's soundtrack, from your own Dreamcast disc
   (see [Dreamcast music](#dreamcast-music)).
@@ -271,7 +272,7 @@ menus, text and some effects). None is included: download one yourself, then:
 2. **HD textures** turns on by itself. Switch it in the launcher or in game from the settings menu's
    Graphics tab.
 
-Only the pack's textures for this game are copied: its `GEA` folder (used by both discs) when it has
+Only the pack's textures for this game are copied: its `GEA` folder (used by all three discs) when it has
 one, leaving out its optional extras (French text, the other flight meter), else every texture in
 it. Each import adds to what is already imported, so a pack that comes as several archives (the
 **HD Texture Pack 4x Upscaled** by Shoopkid comes as six) can be imported one archive at a time, or
@@ -334,8 +335,8 @@ launcher's Settings). A lower **Resolution** helps too where the graphics chip i
 
 ## Known Issues
 
-- On Android, fast battle and field speeds are limited by the device: with the Dolphin engine a Snapdragon 865
-  settled at 2x in battle and about 1.25x-1.5x in the field; the new engine is faster, not yet measured there.
+- On Android, how fast 2x and more can run depends on the device. The game slows down by itself to what the
+  device can hold.
 - An auto-save can cause a brief hitch on Android.
 
 ## Reporting a Problem
