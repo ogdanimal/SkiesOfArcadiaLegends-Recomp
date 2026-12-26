@@ -98,6 +98,8 @@ SECTIONS
     *(.trkcave_ws52)
     /* cutscene_shots.c: last, the list grows */
     *(.trkcave_ws49_shots)
+    /* shards.S, ws60 */
+    *(.trkcave3_ws60)
   }
   ASSERT(. <= 0x80254228, "ws49 / ws50 code doesn't fit in the fourth area (0x802537EC-0x80254228)")
   /* ws41: a third code area just before it, 0x80254228-0x802548E8 (0x6C0 bytes): MetroTRK's nub, event queue,

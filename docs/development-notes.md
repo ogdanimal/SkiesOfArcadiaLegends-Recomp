@@ -5162,6 +5162,13 @@ clouds with no ship, each for one picture right after a cut.
   starts each scene for `tools/scene-viewer.patch`.
 - Faults that last two pictures can't be cured by leaving one out: their commands are reordered (`cutscene_order.S`, ws59).
 
+**A model that breaks (2026-12-26, `patches/game/shards.S`, ws60).**
+
+- Pirates' Wrath breaks the big skull into up to 888 shards, and `fn_80047A68` draws each as an object of its own: 63% of the game thread on a Pocket 5 in those pictures. Only the matrix and the corners differ from shard to shard.
+- Now the first shard is drawn in full and the others send only those two, straight from the list. 28% of the instructions, 31% of the bytes; the pictures are the same on the three discs.
+- **The loop has to give way.** The recompiled code leaves for its scheduler after 256 cycles, but those aren't counted across a return (`blr`), only a limit of 2,048 steps is left. Where nothing else makes it leave, a loop with calls runs on for 40,000 cycles and more. The old loop left through the heap's interrupt switch; the first ws60 no longer did in Europe (where the functions lie in the chunks decides it), 1,320 refreshes came late and 32 ms were lost in the move, so the fight went on differently after it.
+- So `ws_shard` switches interrupts off and on once a shard. A patch that takes calls out of a hot loop needs a look at this: `hw_vi.cpp` carries at most 8 half-lines of lateness, more is lost.
+
 **The screen breaks at a fight's start (2026-12-26, `patches/game/pieces.c`).**
 
 - Random fights roll one of ten variants (`80346C80`): three have 1,536 pieces, seven have 768. Fights started by an event
