@@ -10,7 +10,11 @@ SECTIONS
   . = 0x80001900;
   /* Constants go with the code: a savestate made with another build carries that build's data
    * section, but recompcore-restore-boot-dol.patch puts this build's code sections back. */
-  .text : { *(.text .text.*) *(.rodata .rodata.* .sdata2 .sdata2.*) }
+  .text : {
+    *(.text .text.*)
+    /* (ws56: the area is full; turn.c's and wide56.c's numbers are in the fifth one) */
+    *(EXCLUDE_FILE(*turn.c.o *wide56.c.o) .rodata EXCLUDE_FILE(*turn.c.o *wide56.c.o) .rodata.* .sdata2 .sdata2.*)
+  }
   ASSERT(. <= 0x80002A00, "patch code doesn't fit below 0x80002A00")
   . = 0x80002A00;
   .data : {
@@ -34,9 +38,14 @@ SECTIONS
     KEEP(*(.late_bss_ws41))
     /* ws55: cutscene_light.S's cs_light. */
     KEEP(*(.late_bss_ws55))
+    /* ws56: turn.c's last view and sides. */
+    KEEP(*(.late_bss_ws56))
     /* widescreen.c's HUD width, then qol.c's and camera.c's input blocks, at fixed addresses
      * the frontend writes (Core/SkiesSettings.cpp, VideoCommon/SkiesMenu.cpp). */
-    ASSERT(. <= 0x80002E84, "patch data runs into ws_task at 0x80002E84")
+    ASSERT(. <= 0x80002E78, "patch data runs into ws_turn at 0x80002E78")
+    /* turn.c's ws_turn, which the frontend writes (ws56; free before, so 0 in an older build's save state). */
+    . = 0x80002E78;
+    KEEP(*(.ws_turn))
     /* task_call.S's ws_task (ws55; free before, so 0 in an older build's save state). */
     . = 0x80002E84;
     KEEP(*(.ws_task))
@@ -141,6 +150,7 @@ SECTIONS
   .trkcave4 0x80257C00 : {
     *(.trkcave4_text .trkcave4_text.*)
     *(.trkcave4_rodata .trkcave4_rodata.*)
+    *turn.c.o(.rodata .rodata.*) *wide56.c.o(.rodata .rodata.*)
   }
   ASSERT(. <= 0x80259480, "code doesn't fit in the fifth area (0x80257C00-0x80259480)")
 }

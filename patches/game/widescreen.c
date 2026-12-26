@@ -683,6 +683,7 @@ __attribute__((section(".ws_part"), used)) struct {
 extern volatile u32 ws_task; /* task_call.S */
 #define RUNNING_TASK ws_task
 extern int fn_80288C68(const void *model);
+extern float ws_sides[4]; /* turn.c (ws56) */
 
 __attribute__((section(".trkcave_ws52"))) int ws_model_outside(const void *model) {
   const u32 edge = *(volatile u32 *)&ws_edge;
@@ -704,7 +705,7 @@ __attribute__((section(".trkcave_ws52"))) int ws_model_outside(const void *model
     int i;
     for (i = 0; i < 4; i++) {
       saved[i] = sides[i];
-      sides[i] = saved[i] * ws_edge;
+      sides[i] = saved[i] * (edge == 0x40000000 ? ws_sides[i] : ws_edge); /* 2: turn.c's, side by side */
     }
     outside = fn_80288C68(model);
     for (i = 0; i < 4; i++)

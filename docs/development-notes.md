@@ -5129,6 +5129,17 @@ clouds with no ship, each for one picture right after a cut.
 - Any change in the number of the game's instructions changes its random numbers (flames, lightning, how a ship sways): each
   scene seeds them with the clock. Two builds are compared with that in mind.
 
+**The fog (ws56, 2026-12-25).**
+
+- A fog command only sets a blend. The field takes a step of it after everything is drawn, so it shows a picture later,
+  like the camera's.
+- But many scripts give the fog a frame after the camera. The new shot's first picture had the old shot's fog: a campfire
+  nearly black, a dark island, or a scene too bright because its haze wasn't there yet. 56 cuts on the USA disc.
+- Now, in the frame after a camera command, the step is made after the scripts and before the drawing (`cs_cut_out`), and
+  not a second time after it (`cs_fog_step`), so a slow blend ends when it did.
+- Fog in the camera's own frame was right and stays: 24 of 24 pictures of four such cuts are the same.
+- Not cured: fog given a frame before the camera (five cuts).
+
 **A cut whose old shot is gone (2026-12-25).** In a third (`2CE2F718`, a cockpit) the next shot's sky is an effect, which
 shows at once. Two cuts give the old shot's file back in the frame of the camera's command:
 the opening's hall (`363AFD81`) turned black for a picture, the wedding (`E9CC6063`) lost all its people. Giving the file back
@@ -5155,6 +5166,12 @@ world came 10% nearer in the middle, and the two layers of the ring under a figh
 blended in the world and the camera goes its part of the turn (`DecideTurn`, interp60.cpp), from 4 degrees a picture on, for
 what the camera's motion explains; gauges and menus stay as they were. When the camera's way leads through somebody's body,
 that in-between isn't made. `SKIES_INTERP_TURN=0`: as before.
+
+What only the picture before had at its edge has to be drawn too, or a wall is missing in the in-between. The frontend knew
+only how fast the camera had turned until then, and a fight's camera goes from standing still to 40 degrees at once. Since
+ws56 the game's side looks itself, right after it has built the view (`turn.c`), and widens each side by what the in-between
+needs. Half the way back is enough: with the whole way (`SKIES_INTERP_EDGE=2`) 14 of 17 in-betweens are the same and
+the other three differ by 0.001 of 255.
 
 **Fighters without an in-between (ws55, 2026-12-25).** At 60 fps a picture of a fight now and then had no in-between, often
 just when a hit landed.

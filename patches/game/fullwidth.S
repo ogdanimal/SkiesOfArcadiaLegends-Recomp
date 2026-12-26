@@ -330,7 +330,9 @@ ws_ray_800A1BA4:
 	lis 11, 0x4348 /* 200.0f */
 	cmpw 0, 11
 	beq ws_full_800A1BA4
-1:	b fn_800A1BA4
+1:	mr 7, 12
+	ORIGINAL_IN_43 fn_800A1BA4
+	b ws_side_picture /* wide56.c */
 	.size ws_ray_800A1BA4, . - ws_ray_800A1BA4
 
 /* ws49: Galcian's flames in the opening (map 299, a299a07 object 18405, eff_putmodel3) are a flat sheet, 640 x 480, made
@@ -338,16 +340,25 @@ ws_ray_800A1BA4:
  * wider as the picture: its x scale (task + 0x50) is divided by the 4:3 part of the width. Known by its number and its
  * x scale, 1.1: a250al19_ef1 has another object 18405, of scale 10; no other on the three discs. Called where
  * eff_putmodel3 sets the object up and asks for its model (task in r3), before the scale is copied. A second pass finds
- * the new scale and leaves it. Touches r0, r11, r12, f0, f13 and cr0 only; no frame. */
+ * the new scale and leaves it. Touches r0, r11, r12, f0, f13 and cr0 only; no frame.
+ * ws56: two more sheets of the same kind, each always turned to the camera, by number and x scale: the blue behind
+ * Galcian's ship and the beam of light (a249al01_efe 13358, 4.0; black at both sides) and the next shot's (13409, 5.0). The
+ * numbers are on each disc once. */
 	.global ws_flame_800A1B50
 	.type ws_flame_800A1B50, @function
 ws_flame_800A1B50:
 	lhz 0, 0x17A(3)
-	cmplwi 0, 18405
-	bne 2f
-	lwz 0, 0x50(3)
 	lis 11, 0x3F8C
 	ori 11, 11, 0xCCCD /* 1.1f */
+	cmplwi 0, 18405
+	beq 3f
+	lis 11, 0x4080 /* 4.0f */
+	cmplwi 0, 13358
+	beq 3f
+	lis 11, 0x40A0 /* 5.0f */
+	cmplwi 0, 13409
+	bne 2f
+3:	lwz 0, 0x50(3)
 	cmpw 0, 11
 	bne 2f
 	ORIGINAL_IN_43 fn_800A1B50
@@ -359,6 +370,61 @@ ws_flame_800A1B50:
 	stfs 0, 0x50(3)
 2:	b fn_800A1B50
 	.size ws_flame_800A1B50, . - ws_flame_800A1B50
+	.popsection
+
+/* ws56: wide56.c's. */
+	.pushsection .trkcave4_text, "ax"
+GATE ws_flare_piece, fn_8011D7BC, ws_flare_piece_wide
+GATE ws_flare_angle, fn_802629B0, ws_flare_angle_wide
+/* Eff_Grum's beams (nearly all in ship battles) have their corners at right angles to the line in the
+ * screen's units. In a wide picture a unit of x is wider, so a beam was thicker the more upright it stood, by a third at
+ * 16:9. In place of fmuls f2, f14, f0: f0 = dx and f2 = dy of the line's direction, f14 = the thickness, f1 = f14 * dy.
+ * With k the 4:3 part of the width and q = sqrt(dx^2 + k^2 dy^2): f1 = f14 * dy * k^2 / q, f2 = f14 * dx / q. Not a call in
+ * the game's code: keeps every register but f0, f2, f6-f9, f1 and cr7 (cr0 is tested after it). */
+	.global ws_beam
+	.type ws_beam, @function
+ws_beam:
+	stwu 1, -32(1)
+	stw 11, 8(1)
+	stw 12, 12(1)
+	lis 12, ws_config@ha
+	addi 12, 12, ws_config@l
+	lwz 11, WS_CONFIG_FACTOR(12)
+	lfs 6, WS_CONFIG_FACTOR(12)
+	lis 12, 0x3F80 /* 1.0f */
+	cmpw 7, 11, 12
+	blt 7, 1f
+	fmuls 2, 14, 0
+	b 2f
+1:	lis 12, ws_beam_numbers@ha
+	addi 12, 12, ws_beam_numbers@l
+	fmuls 6, 6, 6
+	fmuls 7, 0, 0
+	fmuls 8, 2, 2
+	fmadds 7, 8, 6, 7
+	frsqrte 8, 7
+	frsp 8, 8
+	.rept 2 /* y = y / 2 * (3 - x y y) */
+	fmuls 9, 8, 8
+	fmuls 9, 9, 7
+	lfs 2, 4(12)
+	fsubs 9, 2, 9
+	lfs 2, 0(12)
+	fmuls 8, 8, 2
+	fmuls 8, 8, 9
+	.endr
+	fmuls 2, 14, 0
+	fmuls 2, 2, 8
+	fmuls 1, 1, 6
+	fmuls 1, 1, 8
+2:	lwz 11, 8(1)
+	lwz 12, 12(1)
+	addi 1, 1, 32
+	blr
+	.size ws_beam, . - ws_beam
+	.balign 4
+ws_beam_numbers:
+	.float 0.5, 3.0
 	.popsection
 
 /* Text anchoring (widescreen.c): call a text function, then pass the node it returns (r3)

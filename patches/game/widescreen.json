@@ -19,7 +19,9 @@
     "cutscene_order.S",
     "cutscene_light.S",
     "task_call.S",
-    "unpack.c"
+    "unpack.c",
+    "turn.c",
+    "wide56.c"
   ],
   "symbols": {
     "FontIsReady": "0x801E34AC",
@@ -34,6 +36,8 @@
     "GXSetScissor": "0x802523B4",
     "memcpy": "0x80005520",
     "light_way": "0x8030E8B0",
+    "fog_block": "0x80305B28",
+    "fog_enabled": "0x80347564",
     "TextFlush": "0x801E1F3C",
     "TextDrawNode": "0x801E236C",
     "TextPrintNumber": "0x801E2B4C",
@@ -138,8 +142,14 @@
     {
       "site": "0x80101A44",
       "target": "fn_801DA0AC",
-      "to": "cs_light_out",
-      "why": "the field, once a frame after the scripts: the light goes to the renderer, a frame later at a camera cut"
+      "to": "cs_cut_out",
+      "why": "the field, once a frame after the scripts: the light goes to the renderer, a frame later at a camera cut (cs_light_out); the fog a frame sooner"
+    },
+    {
+      "site": "0x800D2E84",
+      "target": "fn_800D2688",
+      "to": "cs_fog_step",
+      "why": "fn_800D2E60, the fog's step after the tasks: not a second time in a frame where cs_cut_out has made it"
     },
     {
       "site": "0x8021882C",
@@ -236,6 +246,36 @@
       "why": "fn_8003484C: the screen plane, the same; Drachma's victory pose draws through this one (issue #9)"
     },
     {
+      "site": "0x8022DA0C",
+      "target": "fn_8022D384",
+      "to": "ws_view_field",
+      "why": "the only call of the camera manager (towns, dungeons, cutscenes, ship battles, world map): the turn since the last picture, for what is drawn outside the picture in the 60 fps mode (turn.c, ws56)"
+    },
+    {
+      "site": "0x80014964",
+      "target": "fn_8022B960",
+      "to": "ws_view_fight",
+      "why": "the same for a fight's camera"
+    },
+    {
+      "sites": ["0x800A44CC", "0x800A4700", "0x800A9388", "0x800B9248", "0x800BEC38"],
+      "target": "njProjectScreen",
+      "to": "ws_project_edge",
+      "why": "eff_sparcAnim, eff_smoke2, eff_smoke3clip and eff_smoke3: a particle outside the picture is left out, a little later while the camera turns in the 60 fps mode (wide56.c, ws56)"
+    },
+    {
+      "site": "0x8011EF5C",
+      "target": "fn_8011D7BC",
+      "to": "ws_flare_piece",
+      "why": "the lens flare's pieces round, not oval, in a wide picture (wide56.c, ws56)"
+    },
+    {
+      "site": "0x8011EA18",
+      "target": "fn_802629B0",
+      "to": "ws_flare_angle",
+      "why": "the angle of its turned pieces, the same"
+    },
+    {
       "sites": ["0x800AAF38", "0x800AAFB4"],
       "target": "fn_800A1BA4",
       "to": "ws_ray_800A1BA4",
@@ -257,7 +297,7 @@
       "site": "0x800BDB84",
       "target": "fn_800A1B50",
       "to": "ws_flame_800A1B50",
-      "why": "eff_putmodel3 setting an object up: the sheet of Galcian's flames in the opening (a299a07 18405) as wide as the picture, not as a 4:3 one (ws49)"
+      "why": "eff_putmodel3 setting an object up: the sheet of Galcian's flames in the opening (a299a07 18405) as wide as the picture, not as a 4:3 one (ws49), and two backdrops of a249al01_efe (ws56)"
     },
     {
       "site": "0x800AAF94",
@@ -362,6 +402,12 @@
       "word": "4E800421",
       "to": "ws_task_call_inside",
       "why": "TaskRunChildList's call of an effect's child, bctrl (task_call.S)"
+    },
+    {
+      "site": "0x800B6B88",
+      "word": "EC4E0032",
+      "to": "ws_beam",
+      "why": "Eff_Grum's beams as thick upright as lying in a wide picture, fmuls f2, f14, f0 (fullwidth.S, ws56)"
     },
     {
       "site": "0x800C8758",
