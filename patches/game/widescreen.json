@@ -21,7 +21,8 @@
     "task_call.S",
     "unpack.c",
     "turn.c",
-    "wide56.c", "uv_scroll.S"
+    "wide56.c", "uv_scroll.S",
+    "skin.c"
   ],
   "symbols": {
     "FontIsReady": "0x801E34AC",
@@ -438,7 +439,23 @@
       "word": "A8A3001A",
       "to": "ws_uv_stage",
       "why": "lha r5, 26(r3), the same for a stage part's first strip"
-    }
+    },
+    {"site": "0x802890C4", "word": "41820028", "value": "60000000", "why": "a model function: beq, the draw state asks for the picture test (ws_model_outside asks now)"},
+    {"site": "0x802890D4", "word": "40810018", "value": "60000000", "why": "the same function: ble, the model has a radius"},
+    {"site": "0x802873D8", "word": "41820028", "value": "60000000", "why": "a model function: beq, the draw state asks for the picture test (ws_model_outside asks now)"},
+    {"site": "0x802873E8", "word": "40810018", "value": "60000000", "why": "the same function: ble, the model has a radius"},
+    {"site": "0x80287C34", "word": "41820028", "value": "60000000", "why": "a model function: beq, the draw state asks for the picture test (ws_model_outside asks now)"},
+    {"site": "0x80287C44", "word": "40810018", "value": "60000000", "why": "the same function: ble, the model has a radius"},
+    {"site": "0x8028AB64", "word": "41820028", "value": "60000000", "why": "a model function: beq, the draw state asks for the picture test (ws_model_outside asks now)"},
+    {"site": "0x8028AB74", "word": "40810018", "value": "60000000", "why": "the same function: ble, the model has a radius"},
+    {"site": "0x802A1180", "word": "41820028", "value": "60000000", "why": "a model function: beq, the draw state asks for the picture test (ws_model_outside asks now)"},
+    {"site": "0x802A1190", "word": "40810018", "value": "60000000", "why": "the same function: ble, the model has a radius"},
+    {"site": "0x802A76A0", "word": "41820028", "value": "60000000", "why": "a model function: beq, the draw state asks for the picture test (ws_model_outside asks now)"},
+    {"site": "0x802A76B0", "word": "40810018", "value": "60000000", "why": "the same function: ble, the model has a radius"},
+    {"site": "0x802A61A4", "word": "41820028", "value": "60000000", "why": "a model function: beq, the draw state asks for the picture test (ws_model_outside asks now)"},
+    {"site": "0x802A61B4", "word": "40810018", "value": "60000000", "why": "the same function: ble, the model has a radius"},
+    {"site": "0x802A7FC0", "word": "41820028", "value": "60000000", "why": "a model function: beq, the draw state asks for the picture test (ws_model_outside asks now)"},
+    {"site": "0x802A7FD0", "word": "40810018", "value": "60000000", "why": "the same function: ble, the model has a radius"}
   ],
   "redirect_calls": [
     {"target": "fn_80230920", "to": "ws_uv_scroll", "why": "the strips of this chunk drawn so far read before its texture coordinates move in place (uv_scroll.S, ws58)"},

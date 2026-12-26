@@ -1698,6 +1698,28 @@ bool HeldCut()
       {0x3D367F88, 1},  // me017i: the haze gone
       {0x7A60A063, 1},  // me028c: the light gone
       {0x7F5DD0F7, 1},  // me109a: the light gone
+      {0xABDF2063, 1},  // me247a: the small ships gone
+      {0x4CA8B6F8, 1},  // me250a: the figure gone
+      {0xB39562EA, 1},  // me116c: the room gone
+      {0xB3103D18, 1},  // me215a: black
+      {0x82D92063, 1},  // me246a: the light gone
+      {0x25442063, 1},  // me209a: a small light gone
+      {0x1972D863, 1},  // me099i: the ships gone
+      {0x6B20365A, 1},  // me099i: the ships gone
+      {0x022F27C8, 1},  // me099i: everybody gone
+      {0x8C471CAD, 1},  // me249a: the rock gone
+      {0x8BCC4F30, 1},  // me250a: the clouds gone
+      {0x6DABAB91, 1},  // me250a: a light gone
+      {0x3EB212C5, 1},  // me250a: a light gone
+      {0xEFF6ED0F, 1},  // me250a: a light gone
+      {0x10F21F7F, 1},  // me250a: a light gone
+      {0x8BCD6245, 1},  // me130d: a light gone
+      {0x2F133EEC, 1},  // me130d: the explosion gone
+      {0x79C3FF73, 1},  // me250a: the haze gone
+      {0xACBB8063, 1},  // me250a: the haze gone
+      {0x1732E93D, 1},  // me250a: the haze gone
+      {0xBA3B3ECE, 1},  // me242a: the next rock
+      {0x15EEA063, 1},  // me250a: the moon
       // The new shot, but the old one's still: the lens, the fog, the light, an effect, the sky without the room
       {0xE2C23104, 2},  // me247a
       {0x0E68A063, 2},  // me247a, me297a

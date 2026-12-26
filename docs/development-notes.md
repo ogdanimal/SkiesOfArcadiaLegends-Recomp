@@ -5147,10 +5147,11 @@ clouds with no ship, each for one picture right after a cut.
 - Now, in the frame after a camera command, the step is made after the scripts and before the drawing (`cs_cut_out`), and
   not a second time after it (`cs_fog_step`), so a slow blend ends when it did.
 - Fog in the camera's own frame was right and stays: 24 of 24 pictures of four such cuts are the same.
-- Not cured: fog given a frame before the camera (five cuts).
-- 2026-12-26: 91 more cuts in `CUTS`, found by reading every scene script frame by frame and then looked at one by one. In most a
+- Fog given a frame before the camera (five cuts): nothing to cure, the pictures are clean or hidden (2026-12-26).
+- 2026-12-26: 113 more cuts in `CUTS`, found by reading every scene script frame by frame and then looked at one by one. In most a
   fire or a light goes off a picture before the cut, in some the people or a ship. `tools/scene-cuts.txt` has the line that
   starts each scene for `tools/scene-viewer.patch`.
+- Faults that last two pictures can't be cured by leaving one out: their commands are reordered (`cutscene_order.S`, ws59).
 
 **A cut whose old shot is gone (2026-12-25).** In a third (`2CE2F718`, a cockpit) the next shot's sky is an effect, which
 shows at once. Two cuts give the old shot's file back in the frame of the camera's command:

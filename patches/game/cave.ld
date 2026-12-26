@@ -13,7 +13,7 @@ SECTIONS
   .text : {
     *(.text .text.*)
     /* (ws56: the area is full; turn.c's and wide56.c's numbers are in the fifth one) */
-    *(EXCLUDE_FILE(*turn.c.o *wide56.c.o) .rodata EXCLUDE_FILE(*turn.c.o *wide56.c.o) .rodata.* .sdata2 .sdata2.*)
+    *(EXCLUDE_FILE(*turn.c.o *wide56.c.o *skin.c.o) .rodata EXCLUDE_FILE(*turn.c.o *wide56.c.o *skin.c.o) .rodata.* .sdata2 .sdata2.*)
   }
   ASSERT(. <= 0x80002A00, "patch code doesn't fit below 0x80002A00")
   . = 0x80002A00;
@@ -40,6 +40,8 @@ SECTIONS
     KEEP(*(.late_bss_ws55))
     /* ws56: turn.c's last view and sides. */
     KEEP(*(.late_bss_ws56))
+    /* ws59: skin.c's. */
+    KEEP(*(.late_bss_ws59))
     /* widescreen.c's HUD width, then qol.c's and camera.c's input blocks, at fixed addresses
      * the frontend writes (Core/SkiesSettings.cpp, VideoCommon/SkiesMenu.cpp). */
     ASSERT(. <= 0x80002E78, "patch data runs into ws_turn at 0x80002E78")
@@ -150,9 +152,12 @@ SECTIONS
   .trkcave4 0x80257C00 : {
     *(.trkcave4_text .trkcave4_text.*)
     *(.trkcave4_rodata .trkcave4_rodata.*)
-    *turn.c.o(.rodata .rodata.*) *wide56.c.o(.rodata .rodata.*)
+    *turn.c.o(.rodata .rodata.*) *wide56.c.o(.rodata .rodata.*) *skin.c.o(.rodata .rodata.*)
     /* uv_scroll.S, ws57 */
     *(.trkcave4_ws57)
+    /* skin.c, ws59 */
+    *(.trkcave4_ws59)
+    *(.trkcave4_ws59_rodata)
   }
   ASSERT(. <= 0x80259480, "code doesn't fit in the fifth area (0x80257C00-0x80259480)")
 }

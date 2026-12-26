@@ -284,10 +284,15 @@ def main():
 
         for r in spec.get("replace_words", []):
             # One instruction of the game that isn't a call, replaced with a call (the routine runs it itself).
-            site, word, to = int(r["site"], 16), int(r["word"], 16), symbols[r["to"]]
+            # Or with another instruction ("value").
+            site, word = int(r["site"], 16), int(r["word"], 16)
             if dol.word(site) != word:
                 sys.exit(f"0x{site:08X} doesn't hold 0x{word:08X} (got 0x{dol.word(site):08X})")
-            dol.set_word(site, bl(site, to))
+            if "value" in r:
+                dol.set_word(site, int(r["value"], 16))
+                log.append(f"0x{site:08X}  0x{word:08X} -> 0x{int(r['value'], 16):08X}")
+                continue
+            dol.set_word(site, bl(site, symbols[r["to"]]))
             log.append(f"0x{site:08X}  0x{word:08X} -> bl {r['to']}")
 
     # The second to fifth code areas (cave.ld) overwrite dead game code in place.

@@ -684,11 +684,21 @@ extern volatile u32 ws_task; /* task_call.S */
 #define RUNNING_TASK ws_task
 extern int fn_80288C68(const void *model);
 extern float ws_sides[4]; /* turn.c (ws56) */
+extern float ws_step;     /* turn.c (ws59) */
+extern void ws_skin_node(const void *model); /* skin.c (ws59) */
+extern int ws_skin_untested(const void *model);
 
 __attribute__((section(".trkcave_ws52"))) int ws_model_outside(const void *model) {
   const u32 edge = *(volatile u32 *)&ws_edge;
   u32 part, task;
   int outside;
+  /* ws59: the two tests the game's callers made before this call */
+  if (!(*(volatile u32 *)0x80347EEC & 0x100))
+    return ws_skin_untested(model);
+  if (!(((const float *)model)[5] > 0.0f)) {
+    ws_skin_node(model);
+    return 0;
+  }
   if (edge == 0)
     return fn_80288C68(model);
   task = RUNNING_TASK;
@@ -707,7 +717,15 @@ __attribute__((section(".trkcave_ws52"))) int ws_model_outside(const void *model
       saved[i] = sides[i];
       sides[i] = saved[i] * (edge == 0x40000000 ? ws_sides[i] : ws_edge); /* 2: turn.c's, side by side */
     }
-    outside = fn_80288C68(model);
+    if (edge == 0x40000000 && ws_step > 0.0f) { /* ws59: the eye moved too */
+      float *const radius = (float *)model + 5;
+      const float own = *radius;
+      *radius = own + ws_step;
+      outside = fn_80288C68(model);
+      *radius = own;
+    } else {
+      outside = fn_80288C68(model);
+    }
     for (i = 0; i < 4; i++)
       sides[i] = saved[i];
   }

@@ -81,7 +81,13 @@ cs_order:
 	ROW 0xCBE3C9D4, 4, 0x41, 0, 12	/* 43CCF199 me250a: lens */
 	ROW 0xC065646B, 59, 0x41, 0, 33	/* 3D0C8063 me127b: the fog's timer */
 	ROW 0xD301527E, 143, 0x42, 0, 11, 23, 44	/* FFBAD992 me201a: the light (ws57; the FadeIn's mark changes nothing) */
-	.byte 0, 0, 0, 0, 0
+	ROW 0x6E75D139, 209, 0x42, 0, 23, 0, 20	/* AFD5F0C2 me201a: FadeOut, FadeIn (ws59) */
+	ROW 0x128B355F, 147, 0x42, 0, 142, 5, 24	/* 909CE49C me200a: FadeOut, the old haze */
+	ROW 0x23853A07, 75, 0x42, 0, 70, 5, 23	/* D3FC1270 me250a: lens, the light */
+	ROW 0x6EB8DAC4, 99, 0x42, 95, 4, 0, 95	/* 081A2F9D me099a me099l */
+	ROW 0xDCF34D1A, 52, 0x41, 24, 6	/* AE916B93 me215a: an effect goes off */
+	ROW 0x04E5F166, 65, 0x42, 0, 60, 5, 19	/* 3E102E4D me250a: an effect goes on */
+	.byte 0, 0, 0, 0, 0, 0
 	.balign 4
 
 	.section .trkcave4_text, "ax"
@@ -109,9 +115,9 @@ cs_order_next:
 	addi 8, 8, cs_order@l
 2:	mr 4, 8			/* a row */
 	lbz 5, 4(4)
-	cmplwi 5, 0
+	lbz 6, 5(4)		/* 0: the table's end */
+	cmplwi 6, 0
 	beq cs_order_next
-	lbz 6, 5(4)
 	mr 12, 3		/* the hash's first word */
 	rlwinm 0, 6, 0, 25, 25
 	cmplwi 1, 0, 0

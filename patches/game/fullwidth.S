@@ -343,7 +343,8 @@ ws_ray_800A1BA4:
  * the new scale and leaves it. Touches r0, r11, r12, f0, f13 and cr0 only; no frame.
  * ws56: two more sheets of the same kind, each always turned to the camera, by number and x scale: the blue behind
  * Galcian's ship and the beam of light (a249al01_efe 13358, 4.0; black at both sides) and the next shot's (13409, 5.0). The
- * numbers are on each disc once. */
+ * numbers are on each disc once.
+ * ws59: the red and black behind the shot me250a DC316EFD (a250ak12_4 16535, 1300.0; a099ak10eff has another, of 600.0). */
 	.global ws_flame_800A1B50
 	.type ws_flame_800A1B50, @function
 ws_flame_800A1B50:
@@ -354,6 +355,10 @@ ws_flame_800A1B50:
 	beq 3f
 	lis 11, 0x4080 /* 4.0f */
 	cmplwi 0, 13358
+	beq 3f
+	lis 11, 0x44A2
+	ori 11, 11, 32768 /* 1300.0f */
+	cmplwi 0, 16535
 	beq 3f
 	lis 11, 0x40A0 /* 5.0f */
 	cmplwi 0, 13409
