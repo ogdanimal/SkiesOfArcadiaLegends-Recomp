@@ -5254,6 +5254,16 @@ with four fights, the same ones in every run:
   520 pictures (Japan), 530 (USA), 513 (Europe): in two normal runs each, no strip differs from that run.
 - Aurora's draw log hides the fault: it waits for the parser at every picture.
 
+**Both joins are on for Android only (2026-12-26).** `AURORA_JOIN=1` turns them on elsewhere (tests).
+
+- Pocket 5, screen break: a pair took 31.9 ms of chip time, now 2.2; late pictures 4, 3, 3 of ten, now 0, 0, 0; in the whole
+  run 14, 13, 13, now 10, 11, 10. The Adreno draws the same bytes: 118 pictures (map with the break, a fight, a town).
+- Metal (M4): 34 of 171 pictures of a fight differ, by 354 pixels at most and mostly by 1 to 3 steps, not to be seen by eye.
+  They come in 2x2 blocks along the strips' edges: the chip shares such blocks between the triangles of one draw, it seems,
+  so the mip level's slope is another one. `@invariant` on the position changed nothing.
+- The software renderer: one white pixel on Crescent Isle's house, from a triangle of zero area (`fiel55b.mld`, chunk 37).
+  Whether such a triangle covers a pixel hangs on the last bit. USA files have 308 in short see-through strips.
+
 **Effect pieces in one draw (the same patch, 2026-12-26).**
 
 - Smoke, sparks and shards: the game sends each as a strip of 3 or 4 corners with a position matrix of its own. Counted: up
@@ -5275,9 +5285,10 @@ with four fights, the same ones in every run:
 - How: the strips keep their corners. Index bit 15 marks those that cull the other side than the draw's first, the pipeline
   culls nothing and the shader drops the hidden side (`front_facing`, `ShaderConfig::sides`). Unlike `AURORA_CULL_JOIN`, no
   corner is swapped, so the same pixels come out.
-- When: strips of 16 vertices at most, after four changes of side in a row with nothing else changed, and only when the
-  pipeline is made already (`pipeline_ready`): until then all is drawn as before. 32,767 vertices at most in such a draw.
-- World map with the break: 335,000 strips went into 26,417 draws; a fight: 100,000 into 10,613.
+- When: strips of 16 vertices at most, nothing else changed. A pipeline's first four changes of side show that a second one
+  is worth making; once it is made (`pipeline_ready`), the first change joins. Until then all is drawn as before. 32,767
+  vertices at most in such a draw.
+- A USA map run with a fight: 655,000 strips joined (325,000 when a row needed four changes); Pirates' Wrath: 1,055,000.
 - 8,821 pictures the same on and off: maps with the break, fights on three discs, a town, 30 and 60 fps, in-betweens; also
   with Android's depth (`AURORA_GC_DEPTH=1`) and with 4x MSAA. Not measured on a device yet.
 - `AURORA_NO_SIDES_JOIN=1` is the old way.
