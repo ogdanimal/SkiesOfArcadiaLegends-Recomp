@@ -1519,6 +1519,7 @@ struct FrameEnd
   bool unseen;      // another of its pictures shows in this field already
   bool held;        // HeldCut
 };
+bool HeldBattleCut();
 // Some camera cuts of the cutscenes change more than the camera in the frame of its command. The camera's place shows a
 // picture after its command; a file given back takes its models along at once, and an effect shows at once. So one picture of
 // the old shot has no room (black), no people, or the next shot's sky, on the console too. That picture isn't shown, the one
@@ -1530,14 +1531,124 @@ bool HeldCut()
     const char* v = std::getenv("SKIES_CUT_HOLD");
     return !v || v[0] != '0';
   }();
+  struct Cut
+  {
+    u32 key;
+    u32 pictures;  // 1: the command's, the old shot's last; 2: the one after it, the new shot's first; 4: its second
+  };
+  static constexpr Cut CUTS[] = {
+      {0x363AFD81, 1},  // me201a: the opening, the hall of the prince's ship
+      {0xE9CC6063, 1},  // me250a, me298a: the wedding
+      {0x2CE2F718, 1},  // me241a: a cockpit, then the evening sky
+      {0x4DC00F9E, 3},  // me127b: the ship under water in the next room's fog, then that room without anything in it
+      {0x4D97A984, 2},  // me106b: the new shot with the old lens
+      // The old shot, but the next one's already: people gone or moved, the lens, the fog
+      {0xE6090160, 1},  // me010a
+      {0xEEC4014E, 1},  // me250a
+      {0x33E24AC7, 1},  // me209a
+      {0x412C1E92, 1},  // me230a
+      {0xE06EE66D, 1},  // me232a
+      {0x8AD3280C, 1},  // me205a
+      {0xF9C84CF9, 1},  // me205a
+      {0x3723D923, 1},  // me250a
+      {0x7DE874EC, 1},  // me250a
+      {0x505EB5DF, 1},  // me250a
+      {0x83A9C1F9, 1},  // me204a
+      {0x0423BF46, 1},  // me247a
+      {0xFFF2A086, 1},  // me260a
+      {0xB892D59F, 2},  // me123b
+      {0x99E05FC7, 1},  // me111d
+      {0x8ACF2063, 4},  // me244a
+      {0x640320F5, 2},  // me109a
+      {0x7BFFAEF5, 1},  // me130d
+      {0x2E653D9A, 1},  // me243a
+      {0xC0DED010, 2},  // me243a
+      {0x8F1203B1, 2},  // me243a
+      {0xEE01BFC7, 2},  // me028a
+      {0x4373A2A4, 1},  // me201a
+      {0x905CA5C9, 1},  // me243a
+      {0x010D8764, 1},  // me243a
+      // The new shot, but the old one's still: the lens, the fog, the light, an effect, the sky without the room
+      {0xE2C23104, 2},  // me247a
+      {0x0E68A063, 2},  // me247a, me297a
+      {0xB55825BB, 2},  // me240a
+      {0x53CE5A86, 2},  // me240a
+      {0x57FD8C5E, 2},  // me131g
+      {0x61A0E70D, 2},  // me243a
+      {0xC943570D, 2},  // me107e
+      {0x757F1A18, 2},  // me107e
+      {0x2E858DD5, 2},  // me116a
+      {0x3D5D0576, 2},  // me240a
+      {0x31DB36B9, 2},  // me240a
+      {0xC3053D65, 2},  // me240a
+      {0x56B3B59F, 2},  // me243a
+      {0xE12075D5, 2},  // me243a
+      {0xA805E190, 2},  // me240a
+      {0x2626A063, 6},  // me130d: by day, then black and the light comes up
+      {0xD74AB227, 4},  // me109a: the sandstorm is gone for a picture
+      {0xAA281374, 6},  // me249a: the barrier's tower by day, then without the barrier
+  };
   constexpr u32 SHOT_KEY = 0x80002BE0;
   static u32 s_last = 0;
+  static u32 s_pictures = 0;  // still to hold
   const u32 key = Read32(WS_CONFIG) == 0x57534346 ? Read32(SHOT_KEY) : 0;
-  const bool cut = key != s_last;
+  s_pictures >>= 1;
+  if (key != s_last)
+  {
+    for (const Cut& cut : CUTS)
+      if (cut.key == key)
+        s_pictures = cut.pictures;
+  }
   s_last = key;
-  return on && cut && (key == 0x363AFD81 ||  // me201a: the opening, the hall of the prince's ship
-                       key == 0xE9CC6063 ||  // me250a, me298a: the wedding
-                       key == 0x2CE2F718);   // me241a: a cockpit, then the evening sky
+  const bool battle = HeldBattleCut();
+  return on && ((s_pictures & 1) != 0 || battle);
+}
+// The battles have it too, where an attack or spell puts its fighters on their marks or back home: they stand there in the
+// next picture, the camera follows one picture later. So one picture has the fighters gone from the old shot. That is so when
+// the camera in charge changes in the frame after a fighter leapt (a mark set in the camera's own frame is right as it is).
+bool HeldBattleCut()
+{
+  static const bool log = std::getenv("SKIES_CUT_LEAPS") != nullptr;
+  constexpr u32 FIGHTERS = 14;
+  constexpr float LEAP = 8.0f;  // farther than any fighter runs or falls in a frame
+  static u32 s_camera = 0, s_object[FIGHTERS] = {};
+  static float s_place[FIGHTERS][3] = {};
+  static bool s_battle = false, s_leapt = false;
+  const TuningDisc& disc = Tuning();
+  const auto pointer = [](u32 address) {
+    const u32 v = Read32(address);
+    return v >= 0x80003000u && v < 0x817FFF00u && v % 4 == 0 ? v : 0u;
+  };
+  if (Read32(disc.mode) != 7)
+  {
+    s_battle = false;
+    return false;
+  }
+  const u32 camera = Read32(disc.battle_camera + 0x40);
+  float farthest = 0;
+  for (u32 i = 0; i < FIGHTERS; ++i)
+  {
+    const u32 task = pointer(disc.battle_camera - 0xA4 + 4 * i);
+    const u32 object = task ? pointer(task + 0x24) : 0;
+    float square = 0;
+    for (u32 k = 0; k < 3; ++k)
+    {
+      const float at = object ? std::bit_cast<float>(Read32(object + 0x1C + 4 * k)) : 0.0f;
+      square += (at - s_place[i][k]) * (at - s_place[i][k]);
+      s_place[i][k] = at;
+    }
+    if (s_battle && object && object == s_object[i] && std::isfinite(square))
+      farthest = std::max(farthest, std::sqrt(square));
+    s_object[i] = object;
+  }
+  const bool changed = s_battle && camera != s_camera;
+  if (log && (changed || farthest > 2.0f))
+    Log("[video] battle camera %08x%s, farthest step %.1f\n", camera, changed ? " (new)" : "", farthest);
+  const bool held = changed && s_leapt;
+  s_battle = true;
+  s_camera = camera;
+  s_leapt = farthest > LEAP;
+  return held;
 }
 // A battle at 3x or 4x draws up to 120 frames a second. The display takes one a field: the first to end in it is
 // presented, the others end without a present (which waits for the display at more than its rate, and the game for it).

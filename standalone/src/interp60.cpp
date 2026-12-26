@@ -45,6 +45,7 @@
 // colour registers: the Red Alarm's pulsing light and turning beacon),
 // SKIES_INTERP_RIGID (an object that moved as one rigid body, the map with the camera: its draws without a partner of
 // their shape, or that jumped, follow that motion, and a draw that doesn't follow it finds its partner by it).
+// SKIES_INTERP_TURN (a fast camera turn along its arc, DecideTurn),
 // SKIES_INTERP_CUT_ANGLE (degrees, default 18, 0 off: a camera cut has no in-between) and _CUT_MOVE (percent, 30). SKIES_INTERP_GAME_CAMERA (cuts in the field by the
 // game's own camera; =0: guessed from the draws, as in battles). SKIES_INTERP_STRICT=1 (a test, with SKIES_INTERP_T=0): what had no partner isn't drawn, so the in-between
 // should equal the previous frame (development notes, "60 fps after v0.93").
@@ -298,7 +299,7 @@ bool s_in_dl = false;
 InterpObject s_top_task;                  // the top-level command being applied
 // [Skies] The game patch's words for the 60 fps mode (ws52, patches/game/widescreen.c; free ones in earlier patches):
 // ws_part (the task, its count, the part, the model) and ws_edge
-constexpr u32 WS_PART = 0x80002E88, WS_EDGE = 0x80002E98;
+constexpr u32 WS_PART = 0x80002E88, WS_EDGE = 0x80002E98, WS_TURN = 0x80002E78;
 // ws55's: the task being run (patches/game/task_call.S), 0 in earlier patches
 constexpr u32 WS_TASK = 0x80002E84;
 // SKIES_INTERP_TASKS=0: don't use the objects (to compare). Read on first use, not at static init:
@@ -989,6 +990,16 @@ float DefaultT()
 // The pairing of two frames, which doesn't depend on the blend's position: FrameMode 2 blends a pair at
 // several positions (one per refresh) and pairs them once. BuildPlan is the Dolphin build's
 // BuildBlendedStream up to the blend; ApplyPlan the blend at t.
+// [Skies] The camera's motion between two pictures, any part of it: a turn about an axis in space with a step along it (every
+// rigid motion is one). prev = r cur + move
+struct Turn
+{
+  bool on = false;
+  std::array<double, 9> r{};
+  std::array<double, 3> move{}, axis{}, middle{};  // (middle: a point on the axis)
+  double angle = 0.0, along = 0.0;
+};
+
 struct BlendPlan
 {
   u64 cur_serial = 0, prev_serial = 0;  // the frames (pooled recordings are used again: by serial)
@@ -1027,6 +1038,10 @@ struct BlendPlan
   // [Skies] For a paired light load (Moved::index: its place in `loads`, ascending), the motion (prev = R (cur - from) +
   // to) its position and direction are taken into the current view by: the lit object's own, else the camera's
   std::vector<Moved> light_moves;
+  // [Skies] A fast camera turn (Turn, DecideTurn): what follows it, by place in prims, loads and moved. 1: its points, 2: a
+  // picture that always faces the camera (its middle)
+  Turn turn;
+  std::vector<u8> turn_prims, turn_loads, turn_moved;
   size_t total = 0;
   bool cut = false;  // [Skies] the camera cut to another shot: no in-between (ApplyPlan's false)
   u64 version = 0;   // [Skies] a new number at each BuildPlan (ApplyPlan's decisions are kept by it)
@@ -1165,6 +1180,51 @@ BlendPlan::Moved ViewMotion(const double* cur, const double* prev)
   return motion;
 }
 
+// [Skies] A point of the previous picture in the current one's view, had only the camera moved
+std::array<double, 3> TurnForward(const Turn& turn, const std::array<double, 3>& p)
+{
+  const double d[3] = {p[0] - turn.move[0], p[1] - turn.move[1], p[2] - turn.move[2]};
+  return {turn.r[0] * d[0] + turn.r[3] * d[1] + turn.r[6] * d[2], turn.r[1] * d[0] + turn.r[4] * d[1] + turn.r[7] * d[2],
+          turn.r[2] * d[0] + turn.r[5] * d[1] + turn.r[8] * d[2]};
+}
+
+// [Skies] The turn as its axis, angle and step, from the motion between the two views
+Turn MakeTurn(const BlendPlan::Moved& motion)
+{
+  Turn turn;
+  for (u32 k = 0; k < 9; ++k)
+    turn.r[k] = motion.r[k];
+  for (u32 a = 0; a < 3; ++a)
+    turn.move[a] = motion.to[a] - (turn.r[a * 3] * motion.from[0] + turn.r[a * 3 + 1] * motion.from[1] + turn.r[a * 3 + 2] * motion.from[2]);
+  turn.angle = std::acos(std::clamp(0.5 * (turn.r[0] + turn.r[4] + turn.r[8] - 1.0), -1.0, 1.0));
+  // (from 4 degrees on, where a straight way is 0.06% short; near 180 the axis isn't known)
+  if (!(turn.angle > 0.07 && turn.angle < 3.0))
+    return turn;
+  const double s = 0.5 / std::sin(turn.angle);
+  turn.axis = {(turn.r[7] - turn.r[5]) * s, (turn.r[2] - turn.r[6]) * s, (turn.r[3] - turn.r[1]) * s};
+  const std::array<double, 3>&a = turn.axis, &m = turn.move;
+  turn.along = a[0] * m[0] + a[1] * m[1] + a[2] * m[2];
+  const double flat[3] = {m[0] - turn.along * a[0], m[1] - turn.along * a[1], m[2] - turn.along * a[2]};
+  const double cot = 1.0 / std::tan(0.5 * turn.angle);
+  turn.middle = {0.5 * (flat[0] + cot * (a[1] * flat[2] - a[2] * flat[1])), 0.5 * (flat[1] + cot * (a[2] * flat[0] - a[0] * flat[2])),
+                 0.5 * (flat[2] + cot * (a[0] * flat[1] - a[1] * flat[0]))};
+  turn.on = std::isfinite(turn.middle[0] + turn.middle[1] + turn.middle[2]);
+  return turn;
+}
+
+// [Skies] The part of the turn back towards the previous picture (part 0: none, 1: all of it), 3 rows of 4
+std::array<double, 12> TurnPart(const Turn& turn, double part)
+{
+  const double angle = turn.angle * part, c = std::cos(angle), s = std::sin(angle), v = 1.0 - c;
+  const std::array<double, 3>&a = turn.axis, &o = turn.middle;
+  std::array<double, 12> m = {c + v * a[0] * a[0],        v * a[0] * a[1] - s * a[2], v * a[0] * a[2] + s * a[1], 0.0,
+                              v * a[1] * a[0] + s * a[2], c + v * a[1] * a[1],        v * a[1] * a[2] - s * a[0], 0.0,
+                              v * a[2] * a[0] - s * a[1], v * a[2] * a[1] + s * a[0], c + v * a[2] * a[2],        0.0};
+  for (u32 i = 0; i < 3; ++i)
+    m[i * 4 + 3] = o[i] + turn.along * part * a[i] - (m[i * 4] * o[0] + m[i * 4 + 1] * o[1] + m[i * 4 + 2] * o[2]);
+  return m;
+}
+
 // SKIES_INTERP_STRICT=1 (a test, with SKIES_INTERP_T=0): what had no partner in the previous frame (new) isn't drawn,
 // so the in-between should equal the previous frame; every pixel that differs is a pairing or position to look at
 // (or a change that isn't a position: colours, texture animation)
@@ -1264,6 +1324,8 @@ const FrameLists& ListsFor(const Frame& frame)
   std::sort(lists.colours.begin(), lists.colours.end());
   return lists;
 }
+
+void DecideTurn(const Frame& cur_frame, const Frame& prev_frame, BlendPlan* plan);
 
 void BuildPlan(const Frame& cur_frame, const Frame& prev_frame, BlendPlan* plan)
 {
@@ -2995,12 +3057,205 @@ void BuildPlan(const Frame& cur_frame, const Frame& prev_frame, BlendPlan* plan)
       Log("[cutlog] %llu alone %u of %zu, by function%s\n", static_cast<unsigned long long>(cur_frame.serial), count, cur_frame.prims.size(),
           most.c_str());
   }
+  // SKIES_INTERP_CUT_LOG=2: every picture with such draws, every function: "function:N", then for the N draws' objects that
+  // drew in the picture before too ":of them/draws before>draws now"
+  static const bool full_log = cut_log && std::getenv("SKIES_INTERP_CUT_LOG")[0] == '2';
+  if (full_log)
+  {
+    struct Count
+    {
+      u32 alone = 0, known = 0, before = 0, now = 0;
+    };
+    std::map<std::pair<u32, u32>, Count> objects;  // by task and function
+    for (const Prim& prim : prev_frame.prims)
+      ++objects[{prim.task, prim.func}].before;
+    for (size_t i = 0; i < cur_frame.prims.size(); ++i)
+    {
+      Count& count = objects[{cur_frame.prims[i].task, cur_frame.prims[i].func}];
+      ++count.now, count.alone += partner[i] ? 0 : 1;
+    }
+    std::map<u32, Count> functions;
+    for (const auto& [object, count] : objects)
+    {
+      if (count.alone == 0)
+        continue;
+      Count& sum = functions[object.second];
+      sum.alone += count.alone;
+      if (count.before != 0)
+        sum.known += count.alone, sum.before += count.before, sum.now += count.now;
+    }
+    std::string text;
+    for (const auto& [function, count] : functions)
+    {
+      char part[80];
+      std::snprintf(part, sizeof(part), " %08x:%u:%u/%u>%u", function, count.alone, count.known, count.before, count.now);
+      text += part;
+    }
+    if (!functions.empty())
+      Log("[cutlog] %llu lonely%s%s\n", static_cast<unsigned long long>(cur_frame.serial), plan->cut ? " (cut)" : "", text.c_str());
+  }
   plan->total = cur_frame.prims.size();
   for (const Load& load : cur_frame.loads)
     plan->total += IsColourLoad(load.address, load.count) ? 0 : 1;
   s_stat_loads += cur_frame.loads.size();
   s_stat_prims += cur_frame.prims.size();
   s_stat_draws += cur_frame.draws.size();
+  DecideTurn(cur_frame, prev_frame, plan);
+}
+
+// [Skies] What a fast camera turn takes along. Between two pictures every point went a straight way, in the camera's view:
+// in a turn of 50 degrees the whole world came 10% nearer to the axis in the middle, and what turns by itself as well by
+// another part (the ring under a fighter, two layers turning against each other: it was drawn as two rings). So where the
+// game's own camera is known, a point is blended in the world, and the camera goes its part of the turn (ApplyPlan). An
+// object goes with it when the camera's motion explains three quarters of how its draws moved (as squares; a gauge or a
+// menu stays where it is); SKIES_INTERP_TURN=0 turns it off (to compare).
+void DecideTurn(const Frame& cur_frame, const Frame& prev_frame, BlendPlan* plan)
+{
+  static const bool on = [] {
+    const char* env = std::getenv("SKIES_INTERP_TURN");
+    return !env || env[0] != '0';
+  }();
+  plan->turn = Turn{};
+  if (!on || plan->cut || !cur_frame.view_known || !prev_frame.view_known || cur_frame.camera_mode != prev_frame.camera_mode)
+    return;
+  plan->turn = MakeTurn(ViewMotion(cur_frame.view, prev_frame.view));
+  const Turn& turn = plan->turn;
+  if (!turn.on)
+    return;
+  struct Way
+  {
+    double miss = 0.0, move = 0.0;
+  };
+  static std::unordered_map<u64, Way> ways;  // by object; a draw or a matrix of no known object by itself
+  ways.clear();
+  const auto add = [&](Way* way, const std::array<double, 3>& c, const std::array<double, 3>& p) {
+    const std::array<double, 3> f = TurnForward(turn, p);
+    for (u32 k = 0; k < 3; ++k)
+      way->miss += (f[k] - c[k]) * (f[k] - c[k]), way->move += (p[k] - c[k]) * (p[k] - c[k]);
+  };
+  const auto point = [](const Frame& frame, const Prim& prim, u32 v) -> std::array<double, 3> {
+    const u8* q = frame.stream.data() + prim.data_offset + v * prim.vertex_size + prim.pos_offset;
+    return {ReadFloat(q), ReadFloat(q + 4), ReadFloat(q + 8)};
+  };
+  constexpr u32 POINTS = 8;  // looked at in a draw
+  const auto own = [](u32 task, u64 kind, size_t i) { return task != 0 ? u64{task} : (kind << 32) | i; };
+  plan->turn_prims.assign(plan->prims.size(), 0);
+  for (size_t i = 0; i < plan->prims.size(); ++i)
+  {
+    const BlendPlan::PrimPair& pair = plan->prims[i];
+    const Prim& prim = cur_frame.prims[pair.index];
+    if (prim.pos_format != FORMAT_FLOAT || prim.pos_count != 3 || prim.num_vertices == 0)
+      continue;
+    Way way;
+    const std::array<double, 3> c0 = point(cur_frame, prim, 0), p0 = point(prev_frame, *pair.old, 0);
+    double size = 0.0, shape = 0.0;
+    const u32 step = std::max<u32>(1, prim.num_vertices / POINTS);
+    for (u32 v = 0; v < prim.num_vertices; v += step)
+    {
+      const std::array<double, 3> c = point(cur_frame, prim, v), p = point(prev_frame, *pair.old, v);
+      add(&way, c, p);
+      for (u32 k = 0; k < 3; ++k)
+      {
+        const double was = p[k] - p0[k], is = c[k] - c0[k];
+        size = std::max(size, std::fabs(is)), shape = std::max(shape, std::fabs(is - was));
+      }
+    }
+    // (the points of a draw under a matrix of its own aren't in the view: they stay, or move by themselves)
+    if (way.miss >= way.move)
+      continue;
+    plan->turn_prims[i] = size > 0.0 && shape < 0.005 * size ? 2 : 1;
+    Way& sum = ways[own(prim.task, 1, i)];
+    sum.miss += way.miss, sum.move += way.move;
+  }
+  plan->turn_loads.assign(plan->loads.size(), 0);
+  for (size_t i = 0; i < plan->loads.size(); ++i)
+  {
+    const Load& load = *plan->loads[i].first;
+    if (load.address >= XFMEM_POSMATRICES_END || load.address % 4 != 0 || load.count % 12 != 0)
+      continue;
+    const u8* cur = cur_frame.stream.data() + load.data_offset;
+    const u8* prev = prev_frame.stream.data() + plan->loads[i].second->data_offset;
+    if (load.count == 12 && (IdentityMatrix(cur, 12) || IdentityMatrix(prev, 12)))
+      continue;
+    Way way;
+    for (u32 m = 0; m < load.count; m += 12)
+      add(&way, {ReadFloat(cur + (m + 3) * 4), ReadFloat(cur + (m + 7) * 4), ReadFloat(cur + (m + 11) * 4)},
+          {ReadFloat(prev + (m + 3) * 4), ReadFloat(prev + (m + 7) * 4), ReadFloat(prev + (m + 11) * 4)});
+    if (way.move == 0.0)
+      continue;
+    plan->turn_loads[i] = 1;
+    Way& sum = ways[own(load.task, 2, i)];
+    sum.miss += way.miss, sum.move += way.move;
+  }
+  plan->turn_moved.assign(plan->moved.size(), 0);
+  for (size_t i = 0; i < plan->moved.size(); ++i)
+  {
+    const BlendPlan::Moved& moved = plan->moved[i];
+    const Prim& prim = cur_frame.prims[moved.index];
+    if (prim.num_vertices == 0)
+      continue;
+    Way& sum = ways[own(prim.task, 3, i)];
+    const u32 step = std::max<u32>(1, prim.num_vertices / POINTS);
+    for (u32 v = 0; v < prim.num_vertices; v += step)
+    {
+      const std::array<double, 3> c = point(cur_frame, prim, v);
+      const float cf[3] = {static_cast<float>(c[0]), static_cast<float>(c[1]), static_cast<float>(c[2])};
+      const std::array<float, 3> p = MoveBack(moved, cf);
+      add(&sum, c, {p[0], p[1], p[2]});
+    }
+    plan->turn_moved[i] = 1;
+  }
+  const auto follows = [&](u64 object) {
+    const Way& way = ways[object];
+    return way.miss < 0.25 * way.move;
+  };
+  u32 with = 0, without = 0;
+  const auto settle = [&](u8* kind, u64 object) {
+    if (*kind != 0)
+      follows(object) ? ++with : (*kind = 0, ++without);
+  };
+  for (size_t i = 0; i < plan->prims.size(); ++i)
+    settle(&plan->turn_prims[i], own(cur_frame.prims[plan->prims[i].index].task, 1, i));
+  for (size_t i = 0; i < plan->loads.size(); ++i)
+    settle(&plan->turn_loads[i], own(plan->loads[i].first->task, 2, i));
+  for (size_t i = 0; i < plan->moved.size(); ++i)
+    settle(&plan->turn_moved[i], own(cur_frame.prims[plan->moved[i].index].task, 3, i));
+  // The camera on its way through somebody: beside a fighter in both pictures and inside the body in the middle, which
+  // filled the whole picture. No in-between then, as at a cut
+  struct Near
+  {
+    double old = 1e9, middle = 1e9, now = 1e9;
+  };
+  static std::unordered_map<u32, Near> near;
+  near.clear();
+  const std::array<double, 12> half = TurnPart(turn, 0.5);
+  for (size_t i = 0; i < plan->prims.size(); ++i)
+  {
+    const Prim& prim = cur_frame.prims[plan->prims[i].index];
+    if (plan->turn_prims[i] == 0 || prim.task == 0)
+      continue;
+    Near& at = near[prim.task];
+    const u32 step = std::max<u32>(1, prim.num_vertices / POINTS);
+    for (u32 v = 0; v < prim.num_vertices; v += step)
+    {
+      const std::array<double, 3> c = point(cur_frame, prim, v), p = point(prev_frame, *plan->prims[i].old, v), f = TurnForward(turn, p);
+      double m[3];
+      for (u32 k = 0; k < 3; ++k)
+        m[k] = half[k * 4 + 3] + 0.5 * (half[k * 4] * (c[0] + f[0]) + half[k * 4 + 1] * (c[1] + f[1]) + half[k * 4 + 2] * (c[2] + f[2]));
+      at.old = std::min(at.old, std::hypot(p[0], p[1], p[2])), at.now = std::min(at.now, std::hypot(c[0], c[1], c[2]));
+      at.middle = std::min(at.middle, std::hypot(m[0], m[1], m[2]));
+    }
+  }
+  constexpr double BESIDE = 8.0;  // (a person is 15 to 20 tall)
+  bool through = false;
+  for (const auto& [task, at] : near)
+    through |= std::min(at.old, at.now) < BESIDE && at.middle < 0.5 * std::min(at.old, at.now);
+  if (through)
+    plan->cut = true;
+  static const bool cut_log = std::getenv("SKIES_INTERP_CUT_LOG") != nullptr;
+  if (cut_log)
+    Log("[cutlog] %llu turn %.1f degrees: %u draws and matrices with it, %u not%s\n", static_cast<unsigned long long>(cur_frame.serial),
+        turn.angle * 57.29578, with, without, through ? ", through somebody" : "");
 }
 
 // The blend at t: the plan's matrices and positions written into a copy of the current stream. False
@@ -3598,6 +3853,17 @@ bool ApplyPlan(const Frame& cur_frame, const Frame& prev_frame, const BlendPlan&
   s_arrays_blended = false;
   s_copy_blended.assign(cur_frame.array_copies.size(), 0);
   size_t paired = 0;
+  // [Skies] A fast camera turn: a point between its two places in the world, seen from the camera its part of the way back
+  const std::array<double, 12> part = plan.turn.on ? TurnPart(plan.turn, 1.0 - t) : std::array<double, 12>{};
+  const auto seen = [&](const std::array<double, 3>& w) -> std::array<double, 3> {
+    return {part[0] * w[0] + part[1] * w[1] + part[2] * w[2] + part[3], part[4] * w[0] + part[5] * w[1] + part[6] * w[2] + part[7],
+            part[8] * w[0] + part[9] * w[1] + part[10] * w[2] + part[11]};
+  };
+  const auto between = [&](const std::array<double, 3>& c, const std::array<double, 3>& p, double way) -> std::array<double, 3> {
+    const std::array<double, 3> f = TurnForward(plan.turn, p);
+    return seen({f[0] + (c[0] - f[0]) * way, f[1] + (c[1] - f[1]) * way, f[2] + (c[2] - f[2]) * way});
+  };
+  std::vector<u8> turned_matrix;
   auto light_move = plan.light_moves.begin();
   for (size_t li = 0; li < plan.loads.size(); ++li)
   {
@@ -3608,6 +3874,25 @@ bool ApplyPlan(const Frame& cur_frame, const Frame& prev_frame, const BlendPlan&
     paired += IsColourLoad(load.address, load.count) ? 0 : 1;
     if (d.unchanged_load[li])
       continue;
+    const bool turned = plan.turn.on && plan.turn_loads[li] != 0;
+    if (turned)
+    {
+      // (the previous matrices in the current view)
+      turned_matrix.assign(prev, prev + load.count * 4);
+      for (u32 m = 0; m < load.count; m += 12)
+        for (u32 col = 0; col < 4; ++col)
+        {
+          const u8* q = prev + (m + col) * 4;
+          std::array<double, 3> f = {ReadFloat(q), ReadFloat(q + 16), ReadFloat(q + 32)};
+          if (col < 3)
+            for (u32 k = 0; k < 3; ++k)
+              f[k] += plan.turn.move[k];  // (a direction: turned only)
+          f = TurnForward(plan.turn, f);
+          for (u32 k = 0; k < 3; ++k)
+            WriteFloat(turned_matrix.data() + (m + col + k * 4) * 4, static_cast<float>(f[k]));
+        }
+      prev = turned_matrix.data();
+    }
     for (u32 i = 0; i < load.count; ++i)
     {
       // The projection type (the word after the six parameters) isn't a float.
@@ -3626,6 +3911,14 @@ bool ApplyPlan(const Frame& cur_frame, const Frame& prev_frame, const BlendPlan&
       WriteFloat(out->data() + load.data_offset + i * 4, p + (c - p) * t);
     }
     KeepMatrixScale(load, cur, prev, t, out->data() + load.data_offset);
+    for (u32 m = 0; turned && m < load.count; m += 12)
+      for (u32 col = 0; col < 4; ++col)
+      {
+        u8* q = out->data() + load.data_offset + (m + col) * 4;
+        std::array<double, 3> w = seen({ReadFloat(q), ReadFloat(q + 16), ReadFloat(q + 32)});
+        for (u32 k = 0; k < 3; ++k)
+          WriteFloat(q + k * 16, static_cast<float>(w[k] - (col < 3 ? part[k * 4 + 3] : 0.0)));
+      }
     while (light_move != plan.light_moves.end() && light_move->index < pair_index)
       ++light_move;
     if (light_move != plan.light_moves.end() && light_move->index == pair_index)
@@ -3666,6 +3959,38 @@ bool ApplyPlan(const Frame& cur_frame, const Frame& prev_frame, const BlendPlan&
               BlendVertexColour(prim.col_fmt[c], cur, prev, out->data() + prim.data_offset + at, tb);
           }
         }
+    if (plan.turn.on && plan.turn_prims[i] != 0)
+    {
+      const auto place = [&](const Frame& frame, u32 first, u32 v) -> std::array<double, 3> {
+        const u8* q = frame.stream.data() + first + v * prim.vertex_size + prim.pos_offset;
+        return {ReadFloat(q), ReadFloat(q + 4), ReadFloat(q + 8)};
+      };
+      std::array<double, 3> shift{};
+      const bool facing = plan.turn_prims[i] == 2;
+      if (facing)
+      {
+        std::array<double, 3> c{}, p{};
+        for (u32 v = 0; v < prim.num_vertices; ++v)
+        {
+          const std::array<double, 3> cv = place(cur_frame, prim.data_offset, v), pv = place(prev_frame, old.data_offset, v);
+          for (u32 k = 0; k < 3; ++k)
+            c[k] += cv[k] / prim.num_vertices, p[k] += pv[k] / prim.num_vertices;
+        }
+        const std::array<double, 3> b = between(c, p, tb);
+        for (u32 k = 0; k < 3; ++k)
+          shift[k] = b[k] - c[k];
+      }
+      for (u32 v = 0; v < prim.num_vertices; ++v)
+      {
+        const std::array<double, 3> c = place(cur_frame, prim.data_offset, v);
+        const std::array<double, 3> b = facing ? std::array<double, 3>{c[0] + shift[0], c[1] + shift[1], c[2] + shift[2]}
+                                               : between(c, place(prev_frame, old.data_offset, v), tb);
+        u8* dst = out->data() + prim.data_offset + v * prim.vertex_size + prim.pos_offset;
+        for (u32 k = 0; k < 3; ++k)
+          WriteFloat(dst + k * 4, static_cast<float>(b[k]));
+      }
+      continue;
+    }
     for (u32 v = 0; v < prim.num_vertices; ++v)
     {
       const u32 at = v * prim.vertex_size + prim.pos_offset;
@@ -3721,6 +4046,13 @@ bool ApplyPlan(const Frame& cur_frame, const Frame& prev_frame, const BlendPlan&
       const float c[3] = {ReadFloat(cur_frame.stream.data() + at), ReadFloat(cur_frame.stream.data() + at + 4),
                           ReadFloat(cur_frame.stream.data() + at + 8)};
       const std::array<float, 3> p = MoveBack(move, c);
+      if (plan.turn.on && plan.turn_moved[m] != 0)
+      {
+        const std::array<double, 3> b = between({c[0], c[1], c[2]}, {p[0], p[1], p[2]}, tt);
+        for (u32 k = 0; k < 3; ++k)
+          WriteFloat(out->data() + at + k * 4, static_cast<float>(b[k]));
+        continue;
+      }
       for (u32 k = 0; k < 3; ++k)
         WriteFloat(out->data() + at + k * 4, p[k] + (c[k] - p[k]) * tt);
     }
@@ -4483,6 +4815,8 @@ namespace
 // missing there. The game patch's ws_edge (ws52; a free word in earlier ones) lets the game leave models out later by a
 // factor: as much as the last turn makes for the in-between that is furthest from the new picture. 1: as the game has it
 // (the camera stands still), 0: no in-betweens (the game doesn't number its models either, ws_part). frame: the picture just recorded, or null.
+// Since ws56 the patch sees the turn itself, in time for the picture it happens in (turn.c): it gets how far back the
+// furthest in-between lies and the picture's number (WS_TURN, its third word says that the patch can).
 void WidenEdges(const Frame* frame)
 {
   static const bool on = [] {
@@ -4493,7 +4827,21 @@ void WidenEdges(const Frame* frame)
   static u32 s_mode = 0;  // the last picture's, 0: its view isn't known
   float edge = frame ? 1.0f : 0.0f;
   const TuningDisc* disc = FindTuningDisc(ModuleGameId());
-  if (on && disc && frame && frame->view_known && s_mode == frame->camera_mode)
+  const bool itself = Read32(WS_TURN + 8) == 1;
+  if (itself)
+  {
+    // (SKIES_INTERP_EDGE=2, a test: for the whole turn. The in-betweens have to be the same)
+    static const bool whole = [] {
+      const char* env = std::getenv("SKIES_INTERP_EDGE");
+      return env && env[0] == '2';
+    }();
+    const float share = on && frame ? (whole ? 1.0f : Mode() == 2 ? 0.85f : 0.5f) : 0.0f;
+    if (Read32(WS_TURN) != std::bit_cast<u32>(share))
+      Write32(WS_TURN, std::bit_cast<u32>(share));
+    if (frame)
+      Write32(WS_TURN + 4, Read32(WS_TURN + 4) + 1);
+  }
+  if (!itself && on && disc && frame && frame->view_known && s_mode == frame->camera_mode)
   {
     const BlendPlan::Moved motion = ViewMotion(frame->view, s_view);
     const double turn = std::acos(std::clamp(0.5 * (static_cast<double>(motion.r[0]) + motion.r[4] + motion.r[8] - 1.0), -1.0, 1.0));
