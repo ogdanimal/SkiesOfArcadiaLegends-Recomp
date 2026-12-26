@@ -694,11 +694,42 @@ void CpuRestoreBootDol()
   }
   if (restored == 0)
     return;
+  // The patch's data goes back to its defaults with them, but not the words that describe what is running in
+  // the state: nothing sets them again until the game gets there (the same places in every patch of version
+  // 0B, all three discs).
+  struct Kept
+  {
+    u32 address, size;
+  };
+  static constexpr Kept KEPT[] = {
+      {0x80002A08, 0x10},  // the picture's shape as applied: the state's projection fits it (the first picture)
+      {0x80002B9C, 0x0D},  // battle speed's counts, the data already scaled, "a ship battle is running"
+      {0x80002BE0, 0x38},  // the running cutscene shot
+  };
+  const auto known = [] { return Read32(0x80002A00) == 0x57534346 && Read32(0x80002A04) == 0x0B; };
+  const bool keep = known();
+  u8 kept[0x10 + 0x0D + 0x38];
+  if (keep)
+  {
+    u8* to = kept;
+    for (const Kept& k : KEPT)
+      to = std::copy_n(g_ram + (k.address - 0x80000000u), k.size, to);
+  }
   for (u32 i = 0; i < 11; ++i)
   {
     const Section sec{be32(0x1C + i * 4), be32(0x64 + i * 4), be32(0xAC + i * 4)};
     if (sec.address < 0x80003100u && fits(sec))
       std::memcpy(g_ram + (sec.address - 0x80000000u), dol.data() + sec.offset, sec.size);
+  }
+  MenuApplyPicture();
+  if (keep && known())
+  {
+    const u8* from = kept;
+    for (const Kept& k : KEPT)
+    {
+      std::memcpy(g_ram + (k.address - 0x80000000u), from, k.size);
+      from += k.size;
+    }
   }
   Log("[cpu] state load: restored %u code section(s) of the boot DOL (the state was made with "
       "different code)\n",

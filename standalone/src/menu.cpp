@@ -2656,19 +2656,9 @@ bool MenuRumbleAllowed()
   return s_rumble && s_mode != Mode::Open;
 }
 
-void MenuApplyGame()
+// The picture settings in the game patch's config words
+void MenuApplyPicture()
 {
-  static bool s_first = true;
-  if (s_first)
-  {
-    s_first = false;
-    s_volume = std::clamp(Get(VOLUME), 0, 100);
-    s_dead_zone = ReadDeadZone();
-    s_rumble = ReadRumble() != 0;
-    TouchModeSet(std::clamp(Get(TOUCH_CONTROLS), 0, 2), std::clamp(Get(TOUCH_OPACITY), 25, 100),
-                 std::clamp(Get(TOUCH_SIZE), 75, 110));
-  }
-  autosave::Poll();
   if (Read32(WS_CONFIG_ADDRESS) == WS_CONFIG_MAGIC)
   {
     const int widescreen = PictureChoice();
@@ -2718,6 +2708,22 @@ void MenuApplyGame()
           ship_mode == 1 ? "centred" : ship_mode == 2 ? "Spirit bar and grid centred" : "spread out");
     }
   }
+}
+
+void MenuApplyGame()
+{
+  static bool s_first = true;
+  if (s_first)
+  {
+    s_first = false;
+    s_volume = std::clamp(Get(VOLUME), 0, 100);
+    s_dead_zone = ReadDeadZone();
+    s_rumble = ReadRumble() != 0;
+    TouchModeSet(std::clamp(Get(TOUCH_CONTROLS), 0, 2), std::clamp(Get(TOUCH_OPACITY), 25, 100),
+                 std::clamp(Get(TOUCH_SIZE), 75, 110));
+  }
+  autosave::Poll();
+  MenuApplyPicture();
 #ifdef SKIES_STANDALONE_AURORA
   if (!VideoSurfaceSize(nullptr, nullptr))
     return;

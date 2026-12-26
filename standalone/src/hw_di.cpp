@@ -281,6 +281,7 @@ bool EntryInfoRead(u64 offset, u32 length)
 // drawing for while an attack starts is read without the drive's seeks: spell and attack effects (f0500080.mlk, pcp00.mlk), voices (stv01.samp, .info) and the
 // 96-byte headers of the streamed effects. World map battles read everything like that already. Scripts, models
 // and the rest keep the drive's timing: the USA intro's script stalls when its files come too soon.
+bool s_stream_header = false;  // WithoutSeek's last read: a streamed effect's header (ReadLatency)
 bool BattleEffectRead(u64 offset, u32 length)
 {
   static const bool enabled = [] {
@@ -293,7 +294,7 @@ bool BattleEffectRead(u64 offset, u32 length)
   {
     // A ship battle (a map from 500 to 599, in the field's mode) streams only its victory
     const u32 map = Read32(Tuning().map);
-    return length == 0x60 && map >= 500 && map < 600 && DiscPathAt(offset).ends_with(".dsp");
+    return s_stream_header = length == 0x60 && map >= 500 && map < 600 && DiscPathAt(offset).ends_with(".dsp");
   }
   const std::string name = DiscPathAt(offset);
   const auto matches = [&name](std::string_view pattern) {  // # = a digit
@@ -301,8 +302,9 @@ bool BattleEffectRead(u64 offset, u32 length)
            std::equal(name.begin(), name.end(), pattern.begin(),
                       [](char c, char p) { return p == '#' ? c >= '0' && c <= '9' : c == p; });
   };
-  return matches("f#######.mlk") || matches("pcp##.mlk") || matches("stv##.samp") || matches("stv##.info") ||
-         (length == 0x60 && name.ends_with(".dsp"));
+  s_stream_header = length == 0x60 && name.ends_with(".dsp");
+  return s_stream_header || matches("f#######.mlk") || matches("pcp##.mlk") || matches("stv##.samp") ||
+         matches("stv##.info");
 }
 
 // A file name against a pattern: # = a digit, ? = a letter
@@ -445,10 +447,8 @@ bool WithoutSeek(u64 offset, u32 length)
 
 // Cycles until a read of LENGTH bytes at OFFSET completes, and the buffer's state after it
 // (ScheduleReads; Dolphin completes each ECC block apart, but the game sees only the last one's interrupt)
-u64 ReadLatency(u64 offset, u32 length)
+u64 DriveLatency(u64 offset, u32 length)
 {
-  if (Fast() || WithoutSeek(offset, length))
-    return CPU_HZ / 10000 + static_cast<u64>(length) * (CPU_HZ / 1000000) / 16;
   const u64 now = Now();
   bool seek = false;
   u64 head, buffer_start, buffer_end;
@@ -508,6 +508,29 @@ u64 ReadLatency(u64 offset, u32 length)
                                                               s_buffer_end_offset - s_buffer_start_offset));
   }
   return ticks;
+}
+
+u64 ReadLatency(u64 offset, u32 length)
+{
+  const u64 quick = CPU_HZ / 10000 + static_cast<u64>(length) * (CPU_HZ / 1000000) / 16;
+  if (Fast())
+    return quick;
+  s_stream_header = false;
+  if (!WithoutSeek(offset, length))
+    return DriveLatency(offset, length);
+  if (s_stream_header)
+  {
+    // The drive is at the file afterwards, as with its own timing: the sound's first piece, which the picture
+    // doesn't wait for, comes as soon after the header as ever. Else it pays for the jump, and an attack's sound
+    // starts about 0.1 s later against the picture.
+    const u64 done = Now() + DriveLatency(offset, length);
+    if (s_buffer_start_time == done)
+    {
+      s_buffer_start_time -= done - (Now() + quick);
+      s_buffer_end_time -= done - (Now() + quick);
+    }
+  }
+  return quick;
 }
 
 void UpdateInterrupts()

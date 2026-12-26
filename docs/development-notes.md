@@ -4607,6 +4607,10 @@ of the emulated drive. Two or three stops of about 0.1 s more came just before a
   `SKIES_DI_BATTLE`, which also changes the world map's battles and stays the Deck's (`s_fight_files`, `hw_di.cpp`).
   The list of files is the same as before: scripts and models keep the drive's timing.
 - **Turning the Deck tuning off** no longer brings these stops back.
+- **The sound starts when it did** (2026-12-26): the two fast header reads now leave the emulated drive at the file, as the slow ones
+  do. Without that the sound's first piece, which the picture doesn't wait for, paid for the jump, and an attack's sound started
+  about 0.1 s later against the picture. Header to sound for Pirates' Wrath (USA): 92 ms with the drive's timing, 171 without
+  this, 96 now.
 - **Did they act?** The log's last lines have `[tuning] acted: ... entry info 2, attacks 17`, on every platform and with the
   Deck tuning off too: how many reads each switch made faster (`SKIES_ENTRY_INFO`, `SKIES_BATTLE_FILES`). After a fight
   both are above 0; 0 with `=0`, or on a disc other than Rev 0. On the Deck a world map battle counts under `battle`.
@@ -4630,6 +4634,23 @@ fix are in `patches/game/shatter.c` and the ws45 row of `patches/game/README.md`
   is gone: with 30 or 38 ms of idle work put back at that moment, all pictures are the same again (640 and 782).
 - **Older save states:** the runner puts the DOL's code back after a load (`CpuRestoreBootDol`), and ws45 moved nothing, so a state
   made with ws44 in the middle of the move gets the fix too (checked on the three discs).
+
+## A state from another version: the first picture, and what the state was in the middle of (2026-12-26)
+
+After a load the runner puts the DOL's code over a state's older code (`CpuRestoreBootDol`), and with it the patch's data below
+0x80003100. That put these back to their defaults too, in every version so far:
+
+- **The picture's shape as applied** (0x80002A08-A17; `factor`, 80002A14, is 1.0 in the DOL). The patch writes it at the end of a
+  picture, so the first one after the load drew full-screen parts (shadows, fades) and the HUD for 4:3 in a 16:9 scene: one flash
+  of red and green in a town.
+- **"A ship battle is running"** (80002BA8) and battle speed's counts (80002B9C-BA7): battle speed and the Invincible refill were off
+  until the battle's next phase, and an auto-save could be made in it.
+- **The running cutscene shot** (80002BE0-C17): its sides and zoom until the next camera command. Read from the code, not seen.
+
+These words now stay the state's own, when the state and the DOL both have a patch of version 0B (every release from v0.91.0; all
+three discs have them at the same places). The menu's picture settings go in right after (`MenuApplyPicture`).
+Checked with states made by v0.95.0 (USA): town, world map and fight, 16:9: the first picture is right, the compared later ones are
+the same as before; ship battle: 80002BA8 stays 1.
 
 ## Back to the world map after a fight: 1.5 s of black for the drive (2026-12-24)
 

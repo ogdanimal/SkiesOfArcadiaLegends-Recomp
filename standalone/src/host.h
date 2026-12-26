@@ -495,6 +495,7 @@ struct PadStatus
 // Applies the picture settings to the game patch's config words (before the window opens, and at
 // every frame end).
 void MenuApplyGame();
+void MenuApplyPicture();  // only those words (after a state load put the patch's defaults back, cpu.cpp)
 // Controller 1 at each SI poll: the menu (Z+Start, Esc, a controller's Back) takes the input while
 // it's open; the camera, speed and QOL options read it while it's closed.
 void MenuFilterPad(PadStatus& pad);
