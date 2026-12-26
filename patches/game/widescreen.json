@@ -22,7 +22,7 @@
     "unpack.c",
     "turn.c",
     "wide56.c", "uv_scroll.S",
-    "skin.c"
+    "skin.c", "pieces.c"
   ],
   "symbols": {
     "FontIsReady": "0x801E34AC",
@@ -62,6 +62,12 @@
     "fn_801CBE38": "0x801CBE38"
   },
   "redirect_sites": [
+    {
+      "site": "0x8009900C",
+      "target": "fn_80287B38",
+      "to": "ws_piece",
+      "why": "fn_80098DA4: one piece of the screen at a fight's start; after the first only its corners are sent (pieces.c)"
+    },
     {
       "site": "0x80297474",
       "target": "fn_8024DDAC",
@@ -440,6 +446,7 @@
       "to": "ws_uv_stage",
       "why": "lha r5, 26(r3), the same for a stage part's first strip"
     },
+    {"site": "0x80098EE0", "word": "3BC00000", "to": "ws_pieces_start", "why": "fn_80098DA4, li r30, 0: the pieces of the screen at a fight's start, once a picture (pieces.c)"},
     {"site": "0x802890C4", "word": "41820028", "value": "60000000", "why": "a model function: beq, the draw state asks for the picture test (ws_model_outside asks now)"},
     {"site": "0x802890D4", "word": "40810018", "value": "60000000", "why": "the same function: ble, the model has a radius"},
     {"site": "0x802873D8", "word": "41820028", "value": "60000000", "why": "a model function: beq, the draw state asks for the picture test (ws_model_outside asks now)"},

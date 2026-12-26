@@ -5153,6 +5153,16 @@ clouds with no ship, each for one picture right after a cut.
   starts each scene for `tools/scene-viewer.patch`.
 - Faults that last two pictures can't be cured by leaving one out: their commands are reordered (`cutscene_order.S`, ws59).
 
+**The screen breaks at a fight's start (2026-12-26, `patches/game/pieces.c`, not measured on a device yet).**
+
+- Three of the ten variants (random number at `80346C80`) have 1,536 pieces, six have 768, one has none.
+- Each piece was an object of its own: 613 bytes and 8 loads, the same loads for every piece. On a Pocket 5 that made 3 to 5
+  late pictures at the start of every fight.
+- After the first piece that was really drawn, the others only send their corners. By calculation, 1,536 pieces: 941,646 ->
+  210,986 bytes and 12,289 -> about 9 loads a picture, 5.66 -> 2.35 million instructions.
+- `80002C98`: a piece was drawn in full in this picture; `80002C9C` = 1: the old way; `80002CA0` / `80002CA4`: pieces in full / with
+  their corners only.
+
 **A cut whose old shot is gone (2026-12-25).** In a third (`2CE2F718`, a cockpit) the next shot's sky is an effect, which
 shows at once. Two cuts give the old shot's file back in the frame of the camera's command:
 the opening's hall (`363AFD81`) turned black for a picture, the wedding (`E9CC6063`) lost all its people. Giving the file back

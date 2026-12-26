@@ -87,6 +87,8 @@ cs_order:
 	ROW 0x6EB8DAC4, 99, 0x42, 95, 4, 0, 95	/* 081A2F9D me099a me099l */
 	ROW 0xDCF34D1A, 52, 0x41, 24, 6	/* AE916B93 me215a: an effect goes off */
 	ROW 0x04E5F166, 65, 0x42, 0, 60, 5, 19	/* 3E102E4D me250a: an effect goes on */
+	ROW 0x63229C48, 24, 0x43, 0, 19, 5, 24, 5, 18	/* A261C34B me200a: the old haze goes off */
+	ROW 0x407A0028, 4, 0x41, 4, 35	/* EE01BFC7 me028a: back to the saved camera */
 	.byte 0, 0, 0, 0, 0, 0
 	.balign 4
 

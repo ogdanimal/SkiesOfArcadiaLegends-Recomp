@@ -1601,7 +1601,7 @@ bool HeldCut()
       {0x2E653D9A, 1},  // me243a
       {0xC0DED010, 2},  // me243a
       {0x8F1203B1, 2},  // me243a
-      {0xEE01BFC7, 2},  // me028a
+      {0xEE01BFC7, 3},  // me028a
       {0x4373A2A4, 1},  // me201a
       {0x905CA5C9, 1},  // me243a
       {0x010D8764, 1},  // me243a

@@ -13,7 +13,7 @@ SECTIONS
   .text : {
     *(.text .text.*)
     /* (ws56: the area is full; turn.c's and wide56.c's numbers are in the fifth one) */
-    *(EXCLUDE_FILE(*turn.c.o *wide56.c.o *skin.c.o) .rodata EXCLUDE_FILE(*turn.c.o *wide56.c.o *skin.c.o) .rodata.* .sdata2 .sdata2.*)
+    *(EXCLUDE_FILE(*turn.c.o *wide56.c.o *skin.c.o *pieces.c.o) .rodata EXCLUDE_FILE(*turn.c.o *wide56.c.o *skin.c.o *pieces.c.o) .rodata.* .sdata2 .sdata2.*)
   }
   ASSERT(. <= 0x80002A00, "patch code doesn't fit below 0x80002A00")
   . = 0x80002A00;
@@ -153,6 +153,7 @@ SECTIONS
     *(.trkcave4_text .trkcave4_text.*)
     *(.trkcave4_rodata .trkcave4_rodata.*)
     *turn.c.o(.rodata .rodata.*) *wide56.c.o(.rodata .rodata.*) *skin.c.o(.rodata .rodata.*)
+    *pieces.c.o(.rodata .rodata.*)
     /* uv_scroll.S, ws57 */
     *(.trkcave4_ws57)
     /* skin.c, ws59 */
