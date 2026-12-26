@@ -1,0 +1,66 @@
+diff --git a/GXRuntime/graphics/aurora/lib/gx/gx.cpp b/GXRuntime/graphics/aurora/lib/gx/gx.cpp
+index 6590a1b..84ee79f 100644
+--- a/GXRuntime/graphics/aurora/lib/gx/gx.cpp
++++ b/GXRuntime/graphics/aurora/lib/gx/gx.cpp
+@@ -31,6 +31,7 @@
+ #include <bit>
+ #include <cfloat>
+ #include <cmath>
++#include <memory>
+ #include <mutex>
+ #include <optional>
+ #include <utility>
+@@ -73,10 +74,25 @@ struct DynamicPaletteKey {
+ 
+ struct DynamicPaletteEntry {
+   gfx::TextureHandle handle;
++  std::weak_ptr<gfx::TextureRef> source;  // Local (fork): see drop_entries_of_gone_sources
+   u32 sourceRevision = 0;
+   u32 tlutDataVersion = 0;
+ };
+ 
++// Local (fork): the textures made from a copy are found by the copy's address, and a new copy can get the address of one
++// that is gone, with the same revision: the break into a world map fight showed the screen of the fight before. So an
++// entry goes with its copy; whoever looks one up calls this first.
++template <typename Map>
++void drop_entries_of_gone_sources(Map& map) noexcept {
++  for (auto it = map.begin(); it != map.end();) {
++    if (it->second.source.expired()) {
++      map.erase(it++);
++    } else {
++      ++it;
++    }
++  }
++}
++
+ struct CachedTextureEntry {
+   gfx::TextureHandle handle;
+   u32 texDataVersion = 0;
+@@ -554,7 +570,9 @@ gfx::TextureHandle resolve_dynamic_palette_texture(const GXTexObj_& obj, const G
+ 
+   const auto tlutHandle = get_tlut_texture(tlut);
+   auto& tlutCache = s_tlutObjectCaches[tlut.tlutObjId];
++  drop_entries_of_gone_sources(tlutCache.dynamicPaletteTextures);
+   auto& entry = tlutCache.dynamicPaletteTextures[make_dynamic_palette_key(obj, source)];
++  entry.source = source.handle;
+   if (!entry.handle) {
+     // Use source size instead of target (logical) size
+     entry.handle = gfx::new_conv_texture(source.handle->size.width, source.handle->size.height, GX_TF_RGBA8,
+@@ -906,6 +924,7 @@ u64 copy_ram_fingerprint(const void* dest, u32 bytes) noexcept {
+ // the copy is made again or that memory changes.
+ struct PaddedCopy {
+   gfx::TextureHandle texture;
++  std::weak_ptr<gfx::TextureRef> source;
+   u32 width = 0;
+   u32 height = 0;
+   u32 revision = UINT32_MAX;
+@@ -1029,7 +1048,9 @@ static gfx::TextureHandle padded_copy_texture(const GXState::CopyTextureRef& cop
+   const float sy = static_cast<float>(src->size.height) / static_cast<float>(copy.logicalHeight);
+   const u32 w = std::max<u32>(static_cast<u32>(std::lround(width * sx)), src->size.width);
+   const u32 h = std::max<u32>(static_cast<u32>(std::lround(height * sy)), src->size.height);
++  drop_entries_of_gone_sources(s_paddedCopies);
+   auto& padded = s_paddedCopies[src.get()];
++  padded.source = src;
+   if (!padded.texture || padded.width != w || padded.height != h) {
+     // Local (fork): in the copy's own texture format, so the copy into it is valid: a converted copy's (a copy from
+     // an EFB without alpha is converted as RGB565, GXFrameBuffer.cpp), else the surface's

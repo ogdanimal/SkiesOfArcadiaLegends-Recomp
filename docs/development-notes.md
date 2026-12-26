@@ -5313,6 +5313,14 @@ with four fights, the same ones in every run:
 - 20 to 53 % of the draws that aren't merged (town 20, fights 38 to 53, world map 51). 3,043 pictures the same on and off: world
   map with the screen in 1,536 pieces at 30 and 60 fps, fights on three discs, a town. Not measured on a device yet.
 
+**The break showed the fight before (`recompcore-aurora-copy-lifetime.patch`, 2026-12-26).**
+
+- A fight's break draws the screen copy (640x480) as a 1024x512 texture; Aurora makes that texture (`padded_copy_texture`) and kept it by the address of the copy's object.
+- The next fight's copy is a new object. When it got the address of the last one, with the revision 1 again and the same memory around it, the old texture counted as current: the whole break showed the first fight's screen (no wall of haze, no rocks). Seen on a Mac in 12 of 30 runs with several games at once, at 60 and at 30 fps; it depends on the allocator alone, so any platform can have it.
+- Now an entry holds a weak pointer to its copy and goes when the copy is gone, before every lookup. The palette textures of a copy had the same key and got the same cure.
+- It also ends a leak: every fight left its texture behind (2 MB at 1x, 8 MB at 2x, twice with in-betweens).
+- Lesson: no cache keyed by an address without holding on to the object.
+
 **Fewer draws (`recompcore-aurora-fewer-draws.patch`, 2026-12-25).**
 - The game sends its vertex layout, formats, texture coordinate set-up, matrices and texture places again for every few
   strips, mostly with the values that are there. Aurora took each write for a change, and each change began a new draw.
