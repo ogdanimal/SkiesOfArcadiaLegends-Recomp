@@ -638,6 +638,7 @@ void GatherPipeBursted()
   if (!(s_cp_ctrl & CTRL_LINK))
   {
     // Not linked (a display list being recorded): the bytes only go to RAM.
+    InterpDisplayListBurst(g_pi_fifo_wptr);
     RunGpu();
     return;
   }

@@ -4894,6 +4894,15 @@ Seen over the burning port (Ramirez, the reporter's slot 5): at 60 fps puffs of 
 - **Cost on a Steam Deck** (four runs each, processor time): 0.9% more in a fight at 60 fps, 0.7% while turning, nothing at 30.
 - `SKIES_INTERP_EDGE=0` and `SKIES_INTERP_PARTS=0` turn the first two off.
 
+**A character that has just faded in (2026-12-26).** While it fades it is drawn from recorded blocks, each strip twice; solid
+it is drawn directly.
+
+- One block holds the whole character. Its model's number was asked when the recording began, before any model: always 0.
+- In the picture where it turns solid nothing paired by number, and strips went to others of the same character: an enemy
+  close to the camera was missing in one in-between (83 of his 179 strips were paired wrongly).
+- Now the number and the model are noted at each burst while a block is recorded, and a character that turns solid (or begins
+  to fade) finds its models again by the model and by where the camera's motion puts them. `SKIES_INTERP_FADE=0`: as before.
+
 ## Widescreen: what goes to the screen and back (2026-12-24, game patch ws52)
 
 - `njProjectScreen` gives a point's place on the screen. Drawn in 2D from there, x must be in HUD units

@@ -135,6 +135,9 @@ struct Prim
   // [Skies] Which of the object's models it belongs to (the game patch's ws_part: the models the object tested in this
   // picture, numbered; the top bit: that model was left out, and this is of an untested one after it), 0 if not known
   u32 part = 0, model = 0;
+  // [Skies] The same for a draw of a recorded block (a see-through strip, drawn late): the model tested last before it
+  // was recorded. Apart from part: a model's number in the recorded walk isn't its number in the direct one
+  u32 late_part = 0, late_model = 0;
   // [Skies] The colours the draw sends direct (CP colour 0 and 1: offset within a vertex, 0xFF if not direct, and
   // their ComponentFormat), blended with the positions (ApplyPlan)
   u8 col_off[2] = {0xFF, 0xFF};
@@ -279,7 +282,7 @@ u64 s_stat_collapsed = 0, s_stat_matrix_snaps = 0;  // draws and matrices snappe
 u64 s_stat_camera_paired = 0;  // [Skies] draws re-paired by the camera's motion (issue #24)
 u64 s_stat_camera_cuts = 0;    // [Skies] in-betweens dropped as camera cuts
 u64 s_stat_copies = 0;  // [Skies] draws of a trail's newest copy, blended from the copy before it
-u64 s_stat_tasked = 0, s_stat_kept_apart = 0, s_stat_by_number = 0, s_stat_by_part = 0, s_stat_moved = 0, s_stat_rigid_repaired = 0;  // draws with a known object; pairings refused as two objects'
+u64 s_stat_tasked = 0, s_stat_kept_apart = 0, s_stat_by_number = 0, s_stat_by_part = 0, s_stat_by_fade = 0, s_stat_moved = 0, s_stat_rigid_repaired = 0;  // draws with a known object; pairings refused as two objects'
 // Which game object drew each draw (the game's thread). Skies runs every object as a task (decomp
 // docs/draw.md: TaskRunAll calls each task's function, which updates and draws it), and the running task is
 // at 0x80311A7C (USA), so a draw made inside TaskRunAll's call belongs to that task. Most draws go straight into
@@ -291,9 +294,29 @@ u64 s_stat_tasked = 0, s_stat_kept_apart = 0, s_stat_by_number = 0, s_stat_by_pa
 // its loop (DeferredTask); the 2D layer and the frame's own drawing get 0. The pairing below never pairs two different
 // objects' draws: alike sprites of two objects that depth sorting swaps (#18, #24) stay apart. Each object's draws
 // are numbered in the order it made them (blocks by recording order, not the depth-sorted replay's).
-std::unordered_map<u32, std::pair<InterpObject, u32>> s_dl_tasks;  // block address (physical) -> object, its block number, this frame
+struct RecordedBlock
+{
+  InterpObject object;
+  u32 block = 0;                          // its number among its object's blocks
+  u32 parts_begin = 0, parts_end = 0;     // in s_dl_parts
+  u32 size = 0;                           // the bytes seen going into it
+};
+std::unordered_map<u32, RecordedBlock> s_dl_tasks;  // by block address (physical), this frame
+// [Skies] Which model the bytes of a recorded block belong to, from an offset in the block on. Asked at each burst: one
+// block holds a whole character, and when its recording begins none of its models is tested yet. (The burst in which the
+// number changes still belongs to the model before: a model's matrix alone takes longer than one)
+struct BlockPart
+{
+  u32 at, part, model;
+};
+std::vector<BlockPart> s_dl_parts;
+RecordedBlock* s_dl_recorded = nullptr;   // the block being recorded
+u32 s_dl_recorded_base = 0, s_dl_last_part = 0;
 InterpObject s_dl_task;                   // the top-level display list being replayed
 u32 s_dl_block = 0, s_dl_draw = 0;        // its number among its object's blocks; draws in it so far
+const RecordedBlock* s_dl_replayed = nullptr;
+const u8* s_dl_start = nullptr;
+u32 s_dl_part_at = 0;                     // in s_dl_parts: the first one after the draws so far
 std::unordered_map<u32, u32> s_task_blocks, s_task_draws;  // task -> blocks recorded, direct draws made, this frame
 bool s_in_dl = false;
 InterpObject s_top_task;                  // the top-level command being applied
@@ -1276,6 +1299,7 @@ struct FrameLists
     bool operator<(const Part& o) const { return std::tie(task, part, ordinal, index) < std::tie(o.task, o.part, o.ordinal, o.index); }
   };
   std::vector<Part> parts;                    // draws whose model is known, sorted
+  std::vector<Part> late;                     // the same for draws of recorded blocks (Prim::late_part)
   std::vector<std::pair<u32, u32>> tasks;     // float draws of an object: (task, index), sorted
   std::vector<std::pair<u64, u32>> colours;   // colour and light loads before a draw: (prim << 32 | address << 8 | count, load index), sorted
 };
@@ -1310,6 +1334,11 @@ const FrameLists& ListsFor(const Frame& frame)
     if (const Prim& prim = frame.prims[i]; prim.task != 0 && prim.part != 0)
       lists.parts.push_back({prim.task, prim.part & 0x7FFFFFFFu, prim.ordinal, i});
   std::sort(lists.parts.begin(), lists.parts.end());
+  lists.late.clear();
+  for (u32 i = 0; i < frame.prims.size(); ++i)
+    if (const Prim& prim = frame.prims[i]; prim.task != 0 && prim.late_part != 0)
+      lists.late.push_back({prim.task, prim.late_part & 0x7FFFFFFFu, prim.ordinal, i});
+  std::sort(lists.late.begin(), lists.late.end());
   lists.tasks.clear();
   for (size_t index = 0; index < frame.prims.size(); ++index)
     if (frame.prims[index].task != 0 && frame.prims[index].pos_format == FORMAT_FLOAT)
@@ -1658,6 +1687,123 @@ void BuildPlan(const Frame& cur_frame, const Frame& prev_frame, BlendPlan* plan)
       return p.num_vertices == q.num_vertices && p.vertex_size == q.vertex_size && p.pos_offset == q.pos_offset &&
              p.pos_format == q.pos_format && p.pos_count == q.pos_count;
     };
+    // A character that fades is drawn from recorded blocks, each strip twice; a solid one directly, its models numbered
+    // on from there. In the picture where one turns into the other (the end of a fade-in at a fight's start) nothing
+    // paired by number, and strips went to others of the same character. Its models are found again by the model and by
+    // where the camera's motion puts them (two of a kind have the same ones). SKIES_INTERP_FADE=0: not so (to compare).
+    static const bool fade_on = [] {
+      const char* env = std::getenv("SKIES_INTERP_FADE");
+      return !env || env[0] != '0';
+    }();
+    if (fade_on)
+    {
+      struct Group
+      {
+        size_t begin, end;  // in its list
+      };
+      const auto model_of = [](const Prim& p) { return p.late_part != 0 ? p.late_model : p.model; };
+      // The groups (one model each) of a task that the other frame's list of the same kind doesn't have
+      const auto groups_of = [&](const Frame& frame, const std::vector<Part>& list, const Frame& other_frame, const std::vector<Part>& other,
+                                 u32 task, std::vector<Group>* out) {
+        out->clear();
+        const auto less = [](const Part& a, const Part& b) { return std::tie(a.task, a.part) < std::tie(b.task, b.part); };
+        for (size_t at = std::lower_bound(list.begin(), list.end(), Part{task, 0, 0, 0}, less) - list.begin();
+             at < list.size() && list[at].task == task;)
+        {
+          size_t end = at + 1;
+          while (end < list.size() && list[end].task == task && list[end].part == list[at].part)
+            ++end;
+          const auto same = std::equal_range(other.begin(), other.end(), list[at], less);
+          if (same.first == same.second || model_of(other_frame.prims[same.first->index]) != model_of(frame.prims[list[at].index]))
+            out->push_back({at, end});
+          at = end;
+        }
+      };
+      struct Match
+      {
+        float distance;
+        u32 solid, faded;
+        bool operator<(const Match& o) const { return std::tie(distance, solid, faded) < std::tie(o.distance, o.solid, o.faded); }
+      };
+      static std::vector<Group> solid_groups, faded_groups;
+      static std::vector<Match> matches;
+      static std::vector<u8> solid_used, faded_used;
+      // solid_in_cur: it has just turned solid; else it has just begun to fade
+      const auto pair_fade = [&](const Frame& solid_frame, const std::vector<Part>& solid, const std::vector<Part>& other_solid,
+                                 const Frame& faded_frame, const std::vector<Part>& faded, const std::vector<Part>& other_faded, bool solid_in_cur) {
+        const auto first_at = [&](const Frame& frame, u32 index) {
+          const Prim& p = frame.prims[index];
+          const u8* x = frame.stream.data() + p.data_offset + p.pos_offset;
+          std::array<float, 3> at = {ReadFloat(x), ReadFloat(x + 4), ReadFloat(x + 8)};
+          if (&frame == &cur_frame && view)
+            at = MoveBack(motion, at.data());
+          return at;
+        };
+        for (size_t at = 0; at < solid.size();)
+        {
+          const u32 task = solid[at].task;
+          while (at < solid.size() && solid[at].task == task)
+            ++at;
+          groups_of(solid_frame, solid, faded_frame, other_solid, task, &solid_groups);
+          if (solid_groups.empty())
+            continue;
+          groups_of(faded_frame, faded, solid_frame, other_faded, task, &faded_groups);
+          matches.clear();
+          for (u32 s = 0; s < solid_groups.size(); ++s)
+            for (u32 f = 0; f < faded_groups.size(); ++f)
+            {
+              const Group &a = solid_groups[s], &b = faded_groups[f];
+              const size_t n = a.end - a.begin;
+              if (b.end - b.begin != 2 * n)
+                continue;
+              const Prim& first = solid_frame.prims[solid[a.begin].index];
+              const Prim& late = faded_frame.prims[faded[b.begin].index];
+              if (first.model != late.late_model || first.func != late.func)
+                continue;
+              bool same = true;
+              for (size_t k = 0; same && k < n; ++k)
+              {
+                const Prim& p = solid_frame.prims[solid[a.begin + k].index];
+                const Prim& q = faded_frame.prims[faded[b.begin + k].index];
+                const Prim& twice = faded_frame.prims[faded[b.begin + n + k].index];
+                same = p.pos_format == FORMAT_FLOAT && p.pos_count == 3 && alike(p, q) && alike(q, twice) &&
+                       std::memcmp(faded_frame.stream.data() + q.data_offset + q.pos_offset,
+                                   faded_frame.stream.data() + twice.data_offset + twice.pos_offset, 12) == 0 &&
+                       !(solid_in_cur ? far_apart(p, q) : far_apart(q, p));
+              }
+              if (!same)
+                continue;
+              const std::array<float, 3> x = first_at(solid_frame, solid[a.begin].index), y = first_at(faded_frame, faded[b.begin].index);
+              matches.push_back({std::hypot(x[0] - y[0], x[1] - y[1], x[2] - y[2]), s, f});
+            }
+          std::sort(matches.begin(), matches.end());
+          solid_used.assign(solid_groups.size(), 0);
+          faded_used.assign(faded_groups.size(), 0);
+          for (const Match& m : matches)
+          {
+            if (solid_used[m.solid] || faded_used[m.faded])
+              continue;
+            solid_used[m.solid] = faded_used[m.faded] = 1;
+            const Group &a = solid_groups[m.solid], &b = faded_groups[m.faded];
+            const size_t n = a.end - a.begin;
+            for (size_t k = 0; k < 2 * n; ++k)
+            {
+              const u32 s = solid[a.begin + k % n].index, f = faded[b.begin + k].index;
+              const u32 c = solid_in_cur ? s : f, q = solid_in_cur ? f : s;
+              if (!solid_in_cur || k < n)
+              {
+                partner[c] = &prev_frame.prims[q];
+                cur_identity[c] = exact[c] = 1;
+                ++s_stat_by_fade;
+              }
+              prev_identity[q] = 1;
+            }
+          }
+        }
+      };
+      pair_fade(cur_frame, cur_lists.parts, prev_lists.parts, prev_frame, prev_lists.late, cur_lists.late, true);
+      pair_fade(prev_frame, prev_lists.parts, cur_lists.parts, cur_frame, cur_lists.late, prev_lists.late, false);
+    }
     static std::vector<std::pair<u32, u32>> pairs;
     static std::vector<u32> lone_cur, lone_prev;
     size_t i = 0, j = 0;
@@ -4361,6 +4507,17 @@ void NoteDraw(const u8* p, u32 len)
     frame.prims.back().draw = static_cast<u32>(frame.draws.size() - 1);
     frame.prims.back().part = object.part;
     frame.prims.back().model = object.model;
+    if (s_in_dl && s_dl_replayed && task != 0 && p >= s_dl_start && static_cast<size_t>(p - s_dl_start) < s_dl_replayed->size)
+    {
+      const u32 at = static_cast<u32>(p - s_dl_start);
+      while (s_dl_part_at < s_dl_replayed->parts_end && s_dl_parts[s_dl_part_at].at <= at)
+        ++s_dl_part_at;
+      if (s_dl_part_at > s_dl_replayed->parts_begin)
+      {
+        frame.prims.back().late_part = s_dl_parts[s_dl_part_at - 1].part;
+        frame.prims.back().late_model = s_dl_parts[s_dl_part_at - 1].model;
+      }
+    }
     frame.prims.back().col_off[0] = direct_at[2];
     frame.prims.back().col_off[1] = direct_at[3];
     frame.prims.back().col_fmt[0] = static_cast<u8>((va >> 14) & 7);
@@ -4702,8 +4859,31 @@ void InterpDisplayListRecorded(u32 base)
   if (s_on_game && s_recording && TasksOn())
   {
     const u32 task = DrawTask();
-    s_dl_tasks[base & 0x01FFFFFFu] = {WithPart(task), task ? s_task_blocks[task]++ : 0u};
+    RecordedBlock& block = s_dl_tasks[base & 0x01FFFFFFu];
+    const u32 parts = static_cast<u32>(s_dl_parts.size());
+    block = {WithPart(task), task ? s_task_blocks[task]++ : 0u, parts, parts, 0};
+    s_dl_recorded = &block;
+    s_dl_recorded_base = base;
+    s_dl_last_part = Read32(WS_PART) != 0 ? Read32(WS_PART + 8) : 0;
   }
+  else
+    s_dl_recorded = nullptr;
+}
+
+void InterpDisplayListBurst(u32 end)
+{
+  if (!s_dl_recorded || end <= s_dl_recorded_base)
+    return;
+  s_dl_recorded->size = end - s_dl_recorded_base;
+  const u32 task = Read32(WS_PART);
+  if (task == 0 || task != s_dl_recorded->object.task)
+    return;
+  const u32 part = Read32(WS_PART + 8);
+  if (part == s_dl_last_part)
+    return;
+  s_dl_last_part = part;
+  s_dl_parts.push_back({s_dl_recorded->size, part, Read32(WS_PART + 12)});
+  s_dl_recorded->parts_end = static_cast<u32>(s_dl_parts.size());
 }
 
 void InterpDisplayListCall(u32 address, int depth, bool begin)
@@ -4714,13 +4894,17 @@ void InterpDisplayListCall(u32 address, int depth, bool begin)
   s_dl_task = {};
   s_dl_block = 0;
   s_dl_draw = 0;
+  s_dl_replayed = nullptr;
   if (!begin)
     return;
   const auto it = s_dl_tasks.find(address & 0x01FFFFFFu);
   if (it != s_dl_tasks.end())
   {
-    s_dl_task = it->second.first;
-    s_dl_block = it->second.second;
+    s_dl_task = it->second.object;
+    s_dl_block = it->second.block;
+    s_dl_replayed = &it->second;
+    s_dl_start = RamPtr(address, 32);
+    s_dl_part_at = it->second.parts_begin;
   }
 }
 
@@ -4930,6 +5114,9 @@ InterpHandoff InterpFrameEndGame()
     s_fresh_needed = 2;
   s_unkeyed.clear();
   s_dl_tasks.clear();
+  s_dl_parts.clear();
+  s_dl_recorded = nullptr;
+  s_dl_replayed = nullptr;
   s_task_blocks.clear();
   s_task_draws.clear();
   handoff.complete = !limited && s_recording && s_current->has_start && !s_current->stream.empty();
@@ -5016,17 +5203,17 @@ void LogStats()
   if (s_stats)
   {
     Log("[interp] per blend %.1f draws, %.1f matrix loads (%.1f blended, %.1f changed), %.1f with "
-        "positions (%.1f blended, %.1f changed, %.2f paired across a texture change, %.2f snapped turning, %.2f matrices snapped turning, %.1f with their object, %.1f paired by number, %.1f by part, %.2f moved with their object, %.2f re-paired by it, %.2f re-paired by its or the camera's motion, %.2f kept apart, %.2f load groups by object, %.2f colours held, %.2f jumps explained, %.2f new pieces, %.2f of new trail copies, %.3f camera cuts); ms per frame: keep real %.2f, blend %.2f, enter "
+        "positions (%.1f blended, %.1f changed, %.2f paired across a texture change, %.2f snapped turning, %.2f matrices snapped turning, %.1f with their object, %.1f paired by number, %.1f by part, %.2f of a fading object by it, %.2f moved with their object, %.2f re-paired by it, %.2f re-paired by its or the camera's motion, %.2f kept apart, %.2f load groups by object, %.2f colours held, %.2f jumps explained, %.2f new pieces, %.2f of new trail copies, %.3f camera cuts); ms per frame: keep real %.2f, blend %.2f, enter "
         "%.2f, feed %.2f, keep in-between %.2f, leave %.2f\n",
         s_stat_draws / 600.0, s_stat_loads / 600.0, s_stat_loads_blended / 600.0,
         s_stat_words_changed / 600.0, s_stat_prims / 600.0, s_stat_prims_blended / 600.0,
         s_stat_prims_changed / 600.0, s_stat_repaired / 600.0, s_stat_collapsed / 600.0, s_stat_matrix_snaps / 600.0,
-        s_stat_tasked / 600.0, s_stat_by_number / 600.0, s_stat_by_part / 600.0, s_stat_moved / 600.0, s_stat_rigid_repaired / 600.0, s_stat_camera_paired / 600.0, s_stat_kept_apart / 600.0, s_stat_loads_by_object / 600.0, s_stat_colours_held / 600.0, s_stat_jumps_explained / 600.0, s_stat_new_pieces / 600.0, s_stat_copies / 600.0, s_stat_camera_cuts / 600.0, s_ms[0] / 600, s_ms[1] / 600, s_ms[2] / 600, s_ms[3] / 600,
+        s_stat_tasked / 600.0, s_stat_by_number / 600.0, s_stat_by_part / 600.0, s_stat_by_fade / 600.0, s_stat_moved / 600.0, s_stat_rigid_repaired / 600.0, s_stat_camera_paired / 600.0, s_stat_kept_apart / 600.0, s_stat_loads_by_object / 600.0, s_stat_colours_held / 600.0, s_stat_jumps_explained / 600.0, s_stat_new_pieces / 600.0, s_stat_copies / 600.0, s_stat_camera_cuts / 600.0, s_ms[0] / 600, s_ms[1] / 600, s_ms[2] / 600, s_ms[3] / 600,
         s_ms[4] / 600, s_ms[5] / 600);
   }
   s_stat_loads = s_stat_prims = s_stat_loads_blended = s_stat_prims_blended = s_stat_words_changed =
       s_stat_draws = s_stat_prims_changed = s_stat_repaired = s_stat_collapsed = s_stat_matrix_snaps =
-      s_stat_tasked = s_stat_by_number = s_stat_by_part = s_stat_moved = s_stat_rigid_repaired = s_stat_camera_paired = s_stat_kept_apart = s_stat_loads_by_object = s_stat_colours_held = s_stat_jumps_explained = s_stat_new_pieces = s_stat_copies = s_stat_camera_cuts = 0;
+      s_stat_tasked = s_stat_by_number = s_stat_by_part = s_stat_by_fade = s_stat_moved = s_stat_rigid_repaired = s_stat_camera_paired = s_stat_kept_apart = s_stat_loads_by_object = s_stat_colours_held = s_stat_jumps_explained = s_stat_new_pieces = s_stat_copies = s_stat_camera_cuts = 0;
   std::fill(std::begin(s_ms), std::end(s_ms), 0.0);
 }
 }  // namespace
