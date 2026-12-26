@@ -5254,6 +5254,20 @@ with four fights, the same ones in every run:
   520 pictures (Japan), 530 (USA), 513 (Europe): in two normal runs each, no strip differs from that run.
 - Aurora's draw log hides the fault: it waits for the parser at every picture.
 
+**Small strips that cull either side in one draw (the same patch, 2026-12-26).**
+
+- Why: on the Pocket 5 each draw costs the graphics chip about 9.5 us at its lowest clock, however small it is. The screen
+  break's 1,538 draws took 14.65 ms a picture, twice per 33 ms, and the clock rose 8 to 10 pictures too late.
+- How: the strips keep their corners. Index bit 15 marks those that cull the other side than the draw's first, the pipeline
+  culls nothing and the shader drops the hidden side (`front_facing`, `ShaderConfig::sides`). Unlike `AURORA_CULL_JOIN`, no
+  corner is swapped, so the same pixels come out.
+- When: strips of 16 vertices at most, after four changes of side in a row with nothing else changed, and only when the
+  pipeline is made already (`pipeline_ready`): until then all is drawn as before. 32,767 vertices at most in such a draw.
+- World map with the break: 335,000 strips went into 26,417 draws; a fight: 100,000 into 10,613.
+- 8,821 pictures the same on and off: maps with the break, fights on three discs, a town, 30 and 60 fps, in-betweens; also
+  with Android's depth (`AURORA_GC_DEPTH=1`) and with 4x MSAA. Not measured on a device yet.
+- `AURORA_NO_SIDES_JOIN=1` is the old way.
+
 **The other side to cull keeps the textures (the same patch, 2026-12-26).**
 
 - Each draw that isn't merged asked again which textures it uses. For a copied picture that reads 130 words spread over its

@@ -1,5 +1,21 @@
+diff --git a/GXRuntime/graphics/aurora/lib/gfx/pipeline_cache.cpp b/GXRuntime/graphics/aurora/lib/gfx/pipeline_cache.cpp
+index 4c69e94..e744b57 100644
+--- a/GXRuntime/graphics/aurora/lib/gfx/pipeline_cache.cpp
++++ b/GXRuntime/graphics/aurora/lib/gfx/pipeline_cache.cpp
+@@ -1315,6 +1315,11 @@ void end_pipeline_frame() {
+   }
+ }
+ 
++bool pipeline_ready(PipelineRef ref) {
++  std::lock_guard guard{g_pipelineMutex};
++  return g_pipelines.contains(ref);
++}
++
+ bool get_pipeline(PipelineRef ref, wgpu::RenderPipeline& pipeline) {
+   std::lock_guard guard{g_pipelineMutex};
+   const auto it = g_pipelines.find(ref);
 diff --git a/GXRuntime/graphics/aurora/lib/gx/command_processor.cpp b/GXRuntime/graphics/aurora/lib/gx/command_processor.cpp
-index a921c52..4249afa 100644
+index a921c52..9c6f203 100644
 --- a/GXRuntime/graphics/aurora/lib/gx/command_processor.cpp
 +++ b/GXRuntime/graphics/aurora/lib/gx/command_processor.cpp
 @@ -24,6 +24,8 @@
@@ -11,7 +27,7 @@ index a921c52..4249afa 100644
  #include <type_traits>
  #include <cstring>
  #include <optional>
-@@ -44,6 +46,22 @@ static Module Log("aurora::gx::fifo");
+@@ -44,6 +46,29 @@ static Module Log("aurora::gx::fifo");
  static u32 s_display_list_depth = 0;
  static constexpr u32 MaxDisplayListDepth = 16;
  
@@ -29,12 +45,19 @@ index a921c52..4249afa 100644
 +}
 +
 +static bool drop_dummies() { static const bool on = std::getenv("AURORA_KEEP_DUMMIES") == nullptr; return on; }
++// Small strips that cull the other side than the draw before them join it, marked in their indices (ShaderConfig::sides).
++// AURORA_NO_SIDES_JOIN=1: each change of side is a draw of its own, as before.
++static bool sides_join() { static const bool on = std::getenv("AURORA_NO_SIDES_JOIN") == nullptr && !cull_join(); return on; }
++static constexpr u32 SidesJoinRun = 4;       // changes of side in a row before the first join
++static constexpr u32 SidesJoinStrip = 16;    // most vertices of a strip: its hidden side is drawn and dropped
++static constexpr u32 SidesJoinFirst = 64;    // most vertices of the draw that the first strip joins
++static std::array<PipelineConfig, 2> s_drawConfigs; // the last draw's, live and replay
 +static bool one_sided(GXCullMode mode) { return mode == GX_CULL_FRONT || mode == GX_CULL_BACK; }
 +
  static u16 prepare_idx_buffer(ByteBuffer& buf, GXPrimitive prim, u16 vtxStart, u16 vtxCount) {
    u16 numIndices = 0;
    if (prim == GX_QUADS) {
-@@ -272,11 +290,12 @@ static bool copy_xf_data(u32 addr, const u8* data, u32 len, bool bigEndian) {
+@@ -272,11 +297,12 @@ static bool copy_xf_data(u32 addr, const u8* data, u32 len, bool bigEndian) {
      CHECK(mtxIdx < MaxPnMtx, "XF: PosMtx copy oob? Should never happen; mtxIdx={}", mtxIdx);
      CHECK(startOffset == 0 && len == 12, "XF: PosMtx sub-copy unsupported: offs={}, len={}", startOffset, len);
      auto& mtx = g_gxState.pnMtx[mtxIdx].pos;
@@ -48,7 +71,7 @@ index a921c52..4249afa 100644
      return true;
    } else if (addr < 0x0F0) {
      // Texture matrices (0x078-0x0EF)
-@@ -289,11 +308,12 @@ static bool copy_xf_data(u32 addr, const u8* data, u32 len, bool bigEndian) {
+@@ -289,11 +315,12 @@ static bool copy_xf_data(u32 addr, const u8* data, u32 len, bool bigEndian) {
  
      // Determine if 2x4 or 3x4 from count
      auto& mtx = g_gxState.texMtxs[mtxIdx];
@@ -62,7 +85,7 @@ index a921c52..4249afa 100644
      return true;
    } else if (addr >= 0x400 && addr < 0x45A) {
      // Normal matrices (0x400-0x459)
-@@ -304,6 +324,7 @@ static bool copy_xf_data(u32 addr, const u8* data, u32 len, bool bigEndian) {
+@@ -304,6 +331,7 @@ static bool copy_xf_data(u32 addr, const u8* data, u32 len, bool bigEndian) {
      CHECK(mtxIdx < MaxPnMtx, "XF: NrmMtx copy oob? Should never happen; mtxIdx={}", mtxIdx);
      CHECK(startOffset == 0 && len == 9, "XF: NrmMtx sub-copy unsupported: offs={}, len={}", startOffset, len);
      auto& mtx = g_gxState.pnMtx[mtxIdx].nrm;
@@ -70,7 +93,7 @@ index a921c52..4249afa 100644
      f32* flat = reinterpret_cast<f32*>(&mtx);
      for (u32 i = 0; i < len; i++) {
        u32 xfIdx = i;
-@@ -313,7 +334,7 @@ static bool copy_xf_data(u32 addr, const u8* data, u32 len, bool bigEndian) {
+@@ -313,7 +341,7 @@ static bool copy_xf_data(u32 addr, const u8* data, u32 len, bool bigEndian) {
          flat[row * 4 + col] = read_f32(data + i * 4, bigEndian);
        }
      }
@@ -79,7 +102,7 @@ index a921c52..4249afa 100644
      return true;
    } else if (addr >= 0x500 && addr < 0x5F0) {
      // Post-transform texture matrices (0x500-0x5EF)
-@@ -323,11 +344,12 @@ static bool copy_xf_data(u32 addr, const u8* data, u32 len, bool bigEndian) {
+@@ -323,11 +351,12 @@ static bool copy_xf_data(u32 addr, const u8* data, u32 len, bool bigEndian) {
      CHECK(mtxIdx < MaxPTTexMtx, "XF: PTTexMtx copy oob? Should never happen; mtxIdx={}", mtxIdx);
      CHECK(startOffset == 0 && len == 12, "XF: PTTexMtx sub-copy unsupported: offs={}, len={}", startOffset, len);
      auto& mtx = g_gxState.ptTexMtxs[mtxIdx];
@@ -93,7 +116,7 @@ index a921c52..4249afa 100644
      return true;
    } else if (addr >= 0x600 && addr < 0x680) {
      // Lights (0x600-0x67F) - 8 lights, 16 values each
-@@ -338,6 +360,7 @@ static bool copy_xf_data(u32 addr, const u8* data, u32 len, bool bigEndian) {
+@@ -338,6 +367,7 @@ static bool copy_xf_data(u32 addr, const u8* data, u32 len, bool bigEndian) {
      CHECK(startOffset + len <= 0x10, "XF: Light copy that crosses across light boundaries unsupported: offs={}, len={}",
            startOffset, len);
      auto& light = g_gxState.lights[lightIdx];
@@ -101,7 +124,7 @@ index a921c52..4249afa 100644
      for (u32 i = 0; i < len; i++) {
        u32 field = startOffset + i;
        f32 val = read_f32(data + i * 4, bigEndian);
-@@ -386,7 +409,7 @@ static bool copy_xf_data(u32 addr, const u8* data, u32 len, bool bigEndian) {
+@@ -386,7 +416,7 @@ static bool copy_xf_data(u32 addr, const u8* data, u32 len, bool bigEndian) {
          break; // padding (0-2)
        }
      }
@@ -110,7 +133,7 @@ index a921c52..4249afa 100644
      return true;
    }
    return false;
-@@ -666,6 +689,15 @@ static void resolve_tlut_load_from_bp(u32 value) {
+@@ -666,6 +696,15 @@ static void resolve_tlut_load_from_bp(u32 value) {
      std::fprintf(stderr, "\n");
    }
    auto& slot = g_gxState.loadedTmemTluts[tmemOffset];
@@ -126,7 +149,7 @@ index a921c52..4249afa 100644
    slot.tlut = value;
    slot.loadTlut0 = g_gxState.bpRegCache[0x64];
    slot.numEntries = static_cast<u16>(byteSize / sizeof(u16));
-@@ -815,6 +847,8 @@ static void handle_bp(u32 value, bool bigEndian) {
+@@ -815,6 +854,8 @@ static void handle_bp(u32 value, bool bigEndian) {
    switch (regId) {
    // genMode (0x00)
    case 0x00: {
@@ -135,7 +158,7 @@ index a921c52..4249afa 100644
      g_gxState.numTexGens = bp_get(value, 4, 0);
      g_gxState.numChans = bp_get(value, 3, 4);
      g_gxState.numTevStages = bp_get(value, 4, 10) + 1;
-@@ -832,7 +866,17 @@ static void handle_bp(u32 value, bool bigEndian) {
+@@ -832,7 +873,17 @@ static void handle_bp(u32 value, bool bigEndian) {
        break;
      }
      g_gxState.numIndStages = bp_get(value, 3, 16);
@@ -154,7 +177,7 @@ index a921c52..4249afa 100644
      break;
    }
  
-@@ -1053,6 +1097,7 @@ static void handle_bp(u32 value, bool bigEndian) {
+@@ -1053,6 +1104,7 @@ static void handle_bp(u32 value, bool bigEndian) {
  
    // Texture copy
    case 0x52: {
@@ -162,7 +185,7 @@ index a921c52..4249afa 100644
      const bool clear = bp_get(value, 1, 11) != 0;
      if (bp_get(value, 1, 14) != 0) {
        shadow_undo();
-@@ -1133,6 +1178,11 @@ static void handle_bp(u32 value, bool bigEndian) {
+@@ -1133,6 +1185,11 @@ static void handle_bp(u32 value, bool bigEndian) {
      break;
    }
  
@@ -174,7 +197,7 @@ index a921c52..4249afa 100644
    // TLUT load address / execute (0x64, 0x65)
    case 0x64:
      break;
-@@ -1460,7 +1510,11 @@ static void handle_bp(u32 value, bool bigEndian) {
+@@ -1460,7 +1517,11 @@ static void handle_bp(u32 value, bool bigEndian) {
          break;
        case TexBpRegMapping::Kind::Image1:
        case TexBpRegMapping::Kind::Image2:
@@ -187,7 +210,7 @@ index a921c52..4249afa 100644
          break;
        }
        g_gxState.stateDirty = true;
-@@ -1488,6 +1542,7 @@ static void handle_cp(u8 addr, u32 value, bool bigEndian) {
+@@ -1488,6 +1549,7 @@ static void handle_cp(u8 addr, u32 value, bool bigEndian) {
    // VCD low (0x50)
    case 0x50: {
      auto& vd = g_gxState.vtxDescStream;
@@ -195,7 +218,7 @@ index a921c52..4249afa 100644
      vd[GX_VA_PNMTXIDX] = static_cast<GXAttrType>(bp_get(value, 1, 0));
      vd[GX_VA_TEX0MTXIDX] = static_cast<GXAttrType>(bp_get(value, 1, 1));
      vd[GX_VA_TEX1MTXIDX] = static_cast<GXAttrType>(bp_get(value, 1, 2));
-@@ -1502,14 +1557,16 @@ static void handle_cp(u8 addr, u32 value, bool bigEndian) {
+@@ -1502,14 +1564,16 @@ static void handle_cp(u8 addr, u32 value, bool bigEndian) {
      vd[GX_VA_CLR0] = static_cast<GXAttrType>(bp_get(value, 2, 13));
      vd[GX_VA_CLR1] = static_cast<GXAttrType>(bp_get(value, 2, 15));
      apply_vtx_desc();
@@ -214,7 +237,7 @@ index a921c52..4249afa 100644
      vd[GX_VA_TEX0] = static_cast<GXAttrType>(bp_get(value, 2, 0));
      vd[GX_VA_TEX1] = static_cast<GXAttrType>(bp_get(value, 2, 2));
      vd[GX_VA_TEX2] = static_cast<GXAttrType>(bp_get(value, 2, 4));
-@@ -1519,15 +1576,17 @@ static void handle_cp(u8 addr, u32 value, bool bigEndian) {
+@@ -1519,15 +1583,17 @@ static void handle_cp(u8 addr, u32 value, bool bigEndian) {
      vd[GX_VA_TEX6] = static_cast<GXAttrType>(bp_get(value, 2, 12));
      vd[GX_VA_TEX7] = static_cast<GXAttrType>(bp_get(value, 2, 14));
      apply_vtx_desc();
@@ -235,7 +258,7 @@ index a921c52..4249afa 100644
      break;
    }
  
-@@ -1541,6 +1600,7 @@ static void handle_cp(u8 addr, u32 value, bool bigEndian) {
+@@ -1541,6 +1607,7 @@ static void handle_cp(u8 addr, u32 value, bool bigEndian) {
      if (addr >= 0x70 && addr <= 0x77) {
        u32 fmt = addr - 0x70;
        auto& vf = g_gxState.vtxFmts[fmt];
@@ -243,7 +266,7 @@ index a921c52..4249afa 100644
        vf.attrs[GX_VA_POS].cnt = static_cast<GXCompCnt>(bp_get(value, 1, 0));
        vf.attrs[GX_VA_POS].type = static_cast<GXCompType>(bp_get(value, 3, 1));
        vf.attrs[GX_VA_POS].frac = static_cast<u8>(bp_get(value, 5, 4));
-@@ -1564,13 +1624,15 @@ static void handle_cp(u8 addr, u32 value, bool bigEndian) {
+@@ -1564,13 +1631,15 @@ static void handle_cp(u8 addr, u32 value, bool bigEndian) {
        vf.attrs[GX_VA_TEX0].cnt = static_cast<GXCompCnt>(bp_get(value, 1, 21));
        vf.attrs[GX_VA_TEX0].type = static_cast<GXCompType>(bp_get(value, 3, 22));
        vf.attrs[GX_VA_TEX0].frac = static_cast<u8>(bp_get(value, 5, 25));
@@ -261,7 +284,7 @@ index a921c52..4249afa 100644
        vf.attrs[GX_VA_TEX1].cnt = static_cast<GXCompCnt>(bp_get(value, 1, 0));
        vf.attrs[GX_VA_TEX1].type = static_cast<GXCompType>(bp_get(value, 3, 1));
        vf.attrs[GX_VA_TEX1].frac = static_cast<u8>(bp_get(value, 5, 4));
-@@ -1583,13 +1645,15 @@ static void handle_cp(u8 addr, u32 value, bool bigEndian) {
+@@ -1583,13 +1652,15 @@ static void handle_cp(u8 addr, u32 value, bool bigEndian) {
        vf.attrs[GX_VA_TEX4].cnt = static_cast<GXCompCnt>(bp_get(value, 1, 27));
        vf.attrs[GX_VA_TEX4].type = static_cast<GXCompType>(bp_get(value, 3, 28));
        // TEX4 frac is in VAT C
@@ -279,7 +302,7 @@ index a921c52..4249afa 100644
        vf.attrs[GX_VA_TEX4].frac = static_cast<u8>(bp_get(value, 5, 0));
        vf.attrs[GX_VA_TEX5].cnt = static_cast<GXCompCnt>(bp_get(value, 1, 5));
        vf.attrs[GX_VA_TEX5].type = static_cast<GXCompType>(bp_get(value, 3, 6));
-@@ -1600,8 +1664,9 @@ static void handle_cp(u8 addr, u32 value, bool bigEndian) {
+@@ -1600,8 +1671,9 @@ static void handle_cp(u8 addr, u32 value, bool bigEndian) {
        vf.attrs[GX_VA_TEX7].cnt = static_cast<GXCompCnt>(bp_get(value, 1, 23));
        vf.attrs[GX_VA_TEX7].type = static_cast<GXCompType>(bp_get(value, 3, 24));
        vf.attrs[GX_VA_TEX7].frac = static_cast<u8>(bp_get(value, 5, 27));
@@ -291,7 +314,7 @@ index a921c52..4249afa 100644
      }
      // Array base addresses (0xA0-0xAF)
      else if (addr >= 0xA0 && addr <= 0xAF) {
-@@ -1798,6 +1863,8 @@ static void handle_xf(const u8* data, u32& pos, u32 size, bool bigEndian) {
+@@ -1798,6 +1870,8 @@ static void handle_xf(const u8* data, u32& pos, u32 size, bool bigEndian) {
            std::memcpy(&p4, &s_rawProj[4], 4);
            std::memcpy(&p5, &s_rawProj[5], 4);
            u32 projType = s_rawProj[6];
@@ -300,7 +323,7 @@ index a921c52..4249afa 100644
            g_gxState.projType = static_cast<GXProjectionType>(projType);
            // Reconstruct 4x4 projection matrix from 6 params
            auto& proj = g_gxState.proj;
-@@ -1815,14 +1882,14 @@ static void handle_xf(const u8* data, u32& pos, u32 size, bool bigEndian) {
+@@ -1815,14 +1889,14 @@ static void handle_xf(const u8* data, u32& pos, u32 size, bool bigEndian) {
              proj.m1[2] = p3;
              proj.m3[2] = -1.0f;
            }
@@ -317,7 +340,7 @@ index a921c52..4249afa 100644
          break;
        default:
          // TexGen config (0x40-0x4F) and post-transform (0x50-0x5F)
-@@ -1830,6 +1897,7 @@ static void handle_xf(const u8* data, u32& pos, u32 size, bool bigEndian) {
+@@ -1830,6 +1904,7 @@ static void handle_xf(const u8* data, u32& pos, u32 size, bool bigEndian) {
            u32 tcIdx = reg - 0x40;
            if (tcIdx < MaxTexCoord) {
              auto& tcg = g_gxState.tcgs[tcIdx];
@@ -325,7 +348,7 @@ index a921c52..4249afa 100644
              bool proj = bp_get(val, 1, 1) != 0;
              u32 form = bp_get(val, 1, 2);
              u32 tgType = bp_get(val, 3, 4);
-@@ -1860,14 +1928,15 @@ static void handle_xf(const u8* data, u32& pos, u32 size, bool bigEndian) {
+@@ -1860,14 +1935,15 @@ static void handle_xf(const u8* data, u32& pos, u32 size, bool bigEndian) {
              } else if (tgType == 2) {
                tcg.src = GX_TG_COLOR0;
              }
@@ -343,7 +366,17 @@ index a921c52..4249afa 100644
            }
          } else {
  #ifndef NDEBUG
-@@ -2148,6 +2217,14 @@ static void draw_prim(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, const u8* da
+@@ -2135,6 +2211,9 @@ static bool s_drawCoversSamples = false; // the same for every sample with MSAA
+ // Draw command handler - parses vertices inline and caches results
+ static ByteBuffer handle_draw_idx_buf;
+ 
++static gfx::PipelineRef s_joinedPipeline{}; // join_sides' last
++static bool join_sides(GXPrimitive prim, u16 vtxCount);
++
+ static void draw_prim(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, const u8* data, u32& pos, u32 size, bool bigEndian) {
+   ZoneScoped;
+   u32 vtxSize;
+@@ -2148,6 +2227,14 @@ static void draw_prim(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, const u8* da
    if (pos + totalStreamBytes > size)
      UNLIKELY { handle_draw_overrun(totalStreamBytes, data, pos, size); }
  
@@ -358,21 +391,31 @@ index a921c52..4249afa 100644
    // Dereference indexed attributes on the CPU: the draw continues as a direct one
    const bool deref = aurora_deref_indexed && streamVtxSize != vtxSize;
    const u8* vertexSource = data + pos;
-@@ -2195,9 +2272,24 @@ static void draw_prim(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, const u8* da
+@@ -2195,9 +2282,34 @@ static void draw_prim(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, const u8* da
      ranges = array_ranges(arraySizes, &rangesReused);
    }
    static const bool mergeIndexed = std::getenv("AURORA_NO_INDEXED_MERGE") == nullptr;
++  bool joinSides = false;
++  if (g_gxState.stateDirty) {
++    g_gxState.sidesRun = 0;
++  } else if (g_gxState.sidesDirty) {
++    joinSides = join_sides(prim, vtxCount);
++  } else if (g_gxState.drawJoined) {
++    joinSides = vtxCount <= SidesJoinStrip;
++    g_gxState.sidesDirty = !joinSides;
++  }
 +  if (g_gxState.sidesDirty) {
 +    static const bool reuse = std::getenv("AURORA_NO_SIDES_REUSE") == nullptr;
 +    g_gxState.sidesOnly = reuse && !g_gxState.stateDirty;
 +    g_gxState.sidesDirty = false;
-+    g_gxState.stateDirty = true;
++    g_gxState.stateDirty = !joinSides;
 +  } else {
 +    g_gxState.sidesOnly = false;
 +  }
 +  // A strip that culls the other side than the draw before joins it with two corners of each triangle swapped: a model
 +  // that fades in changes sides from strip to strip, and each change was a draw of its own.
-+  const bool swapCorners = g_gxState.cullMode != g_gxState.drawCullMode;
++  const bool otherSide = g_gxState.cullMode != g_gxState.drawCullMode;
++  const bool swapCorners = otherSide && !joinSides;
 +  if (swapCorners && !g_gxState.stateDirty &&
 +      (g_gxState.frontOffset != g_gxState.backOffset || g_gxState.frontScale != g_gxState.backScale || shadow_active())) {
 +    g_gxState.stateDirty = true;
@@ -384,28 +427,37 @@ index a921c52..4249afa 100644
    if (canMerge && indexed) {
      canMerge = rangesReused;
      for (size_t i = 0; canMerge && i < ranges.vaRanges.size(); ++i) {
-@@ -2205,6 +2297,10 @@ static void draw_prim(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, const u8* da
+@@ -2205,6 +2317,13 @@ static void draw_prim(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, const u8* da
      }
    }
  
-+  if (swapCorners && !canMerge) {
++  if (joinSides && canMerge && u32(lastDraw->vtxCount) + vtxCount > 0x7FFF) {
++    canMerge = false;
++  }
++  if ((swapCorners || joinSides) && !canMerge) {
 +    g_gxState.stateDirty = true;
 +  }
 +
    // Push raw vertex data to buffer. Merged draws must remain byte-contiguous with the previous range.
    gfx::Range vertRange = gfx::push_verts(vertexSource, totalVtxBytes, canMerge ? 0 : 4);
    pos += totalStreamBytes;
-@@ -2215,12 +2311,19 @@ static void draw_prim(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, const u8* da
+@@ -2215,12 +2334,25 @@ static void draw_prim(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, const u8* da
      u32 numIndices = 0;
      gfx::Range idxRange;
      const bool hadIndexRange = lastDraw->idxRange.size != 0;
 -    if (lastDraw->indexCount == 0 && prim != GX_TRIANGLES) {
-+    if (lastDraw->indexCount == 0 && (prim != GX_TRIANGLES || swapCorners)) {
++    if (lastDraw->indexCount == 0 && (prim != GX_TRIANGLES || otherSide)) {
        // Generate triangle index buffer for previous draw
        lastDraw->indexCount = prepare_idx_buffer(handle_draw_idx_buf, GX_TRIANGLES, 0, lastDraw->vtxCount);
      }
      if (lastDraw->indexCount != 0) {
        numIndices += prepare_idx_buffer(handle_draw_idx_buf, prim, lastDraw->vtxCount, vtxCount);
++      if (joinSides && otherSide) {
++        auto* idx = reinterpret_cast<u16*>(handle_draw_idx_buf.data()) + (handle_draw_idx_buf.size() / sizeof(u16) - numIndices);
++        for (u32 i = 0; i < numIndices; ++i) {
++          idx[i] |= 0x8000;
++        }
++      }
 +      if (swapCorners) {
 +        // The new strip's indices: all that is in the buffer but a list just made for the draw before
 +        auto* idx = reinterpret_cast<u16*>(handle_draw_idx_buf.data()) + (handle_draw_idx_buf.size() / sizeof(u16) - numIndices);
@@ -416,15 +468,64 @@ index a921c52..4249afa 100644
        idxRange = gfx::push_indices(handle_draw_idx_buf.data(), handle_draw_idx_buf.size(), hadIndexRange ? 0 : 4);
        handle_draw_idx_buf.clear();
      }
-@@ -3259,6 +3362,7 @@ static void push_gx_draw(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, gfx::Rang
+@@ -2240,6 +2372,11 @@ static void draw_prim(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, const u8* da
+     }
+     lastDraw->vtxCount += vtxCount;
+     lastDraw->indexCount += numIndices;
++    if (joinSides && !g_gxState.drawJoined) {
++      lastDraw->pipeline = s_joinedPipeline;
++      g_gxState.drawJoined = true;
++      g_gxState.sidesRun = 0;
++    }
+     ++gfx::g_mergedDrawCallCount;
+     efb_merged_draw();
+     return;
+@@ -3197,6 +3334,35 @@ static bool shadow_draw(PipelineConfig& config) {
+ 
+ static bool shadow_active() { return shadow().step != ShadowStep::None; }
+ 
++// Only the side to cull changed since the last draw: may this strip join it? The first few of a row don't: they show that
++// there is a row, and the shader for it is made meanwhile. Until it is there, nothing joins.
++static bool join_sides(GXPrimitive prim, u16 vtxCount) {
++  auto& s = g_gxState;
++  if (!sides_join() || vtxCount > SidesJoinStrip || prim == GX_LINES || prim == GX_LINESTRIP || prim == GX_POINTS ||
++      !one_sided(s.cullMode) || !one_sided(s.drawCullMode) || s.frontOffset != s.backOffset ||
++      s.frontScale != s.backScale || shadow_active()) {
++    s.sidesRun = 0;
++    return false;
++  }
++  if (s.drawJoined) {
++    return true;
++  }
++  if (++s.sidesRun < SidesJoinRun || (s.sidesRun - SidesJoinRun) % 32 != 0) {
++    return false;
++  }
++  const auto* lastDraw = gfx::get_last_draw_command<DrawData>();
++  auto config = s_drawConfigs[in_replay_context() ? 1 : 0];
++  if (lastDraw == nullptr || lastDraw->vtxCount > SidesJoinFirst || lastDraw->instanceCount != 1 ||
++      config.cullMode != s.drawCullMode || config.shaderConfig.pad2 != 0 || config.shaderConfig.lineMode != 0) {
++    s.sidesRun = 0;
++    return false;
++  }
++  config.shaderConfig.sides = config.cullMode == GX_CULL_BACK ? 1 : 2;
++  config.cullMode = GX_CULL_NONE;
++  s_joinedPipeline = gfx::gx_pipeline_ref(config, cached_shader_entry(config.shaderConfig).pipeline_hash(config));
++  return gfx::pipeline_ready(s_joinedPipeline);
++}
++
+ static void push_gx_draw(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, gfx::Range vertRange, gfx::Range idxRange,
+                          u32 numIndices, const BindGroupRanges& ranges) {
+   // Local debug: AURORA_DRAW_RANGE=a-b draws only draws a..b (0-based, per process);
+@@ -3259,6 +3425,8 @@ static void push_gx_draw(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, gfx::Rang
                     g_gxState.alphaCompare.ref1);
      }
    }
 +  g_gxState.drawCullMode = g_gxState.cullMode;
++  g_gxState.drawJoined = false;
    // Build pipeline, bind groups, and push draw command
    PipelineConfig config{};
    populate_pipeline_config(config, prim, fmt);
-@@ -3327,15 +3431,27 @@ static void push_gx_draw(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, gfx::Rang
+@@ -3327,16 +3495,31 @@ static void push_gx_draw(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, gfx::Rang
    auto& entry = cached_shader_entry(config.shaderConfig);
    const ShaderInfo& info = entry.info;
    const auto pipelineHash = entry.pipeline_hash(config);
@@ -452,10 +553,14 @@ index a921c52..4249afa 100644
 -  const auto bindGroups = build_bind_groups(info);
 +  const auto bindGroups = sameTextures != nullptr ? sameTextures->bindGroups : build_bind_groups(info);
    const auto pipeline = gfx::gx_pipeline_ref(config, pipelineHash);
++  if (g_gxState.sidesRun != 0) {
++    s_drawConfigs[in_replay_context() ? 1 : 0] = config;
++  }
  
    uint32_t instanceCount = 1;
+   if (prim == GX_LINES) {
 diff --git a/GXRuntime/graphics/aurora/lib/gx/gx.hpp b/GXRuntime/graphics/aurora/lib/gx/gx.hpp
-index ee0a661..9297cf3 100644
+index ee0a661..e2f3aed 100644
 --- a/GXRuntime/graphics/aurora/lib/gx/gx.hpp
 +++ b/GXRuntime/graphics/aurora/lib/gx/gx.hpp
 @@ -12,6 +12,7 @@
@@ -466,7 +571,7 @@ index ee0a661..9297cf3 100644
  #include <cfloat>
  
  #define M_PIF 3.14159265358979323846f
-@@ -308,6 +309,13 @@ struct GXState {
+@@ -308,6 +309,16 @@ struct GXState {
    GXProjectionType projType; // for GXGetProjectionv
    FogState fog;
    GXCullMode cullMode = GX_CULL_BACK;
@@ -476,7 +581,79 @@ index ee0a661..9297cf3 100644
 +  // each piece, and each asked again whether the game had written over the copied picture.
 +  bool sidesDirty = false;
 +  bool sidesOnly = false; // for the draw being pushed
++  // Local (fork): the last draw holds strips that cull either side (ShaderConfig::sides); flips in a row before it
++  bool drawJoined = false;
++  u32 sidesRun = 0;
 +  std::bitset<MaxTextures> drawTextures, drawIndTextures; // the last pushed draw's
    u8 lineWidth = 0;
    u8 pointSize = 0;
    GXTexOffset lineTexOffset = GX_TO_ZERO;
+@@ -509,7 +520,10 @@ struct ShaderConfig {
+   u8 fogType = GX_FOG_NONE;
+   u8 vtxStride = 0;
+   u8 lineMode : 2 = 0; // 1 = GX_LINES, 2 = GX_LINESTRIP, 3 = GX_POINTS
+-  u8 pad1 : 6 = 0;
++  // Local (fork): strips that cull either side in one draw. Index bit 15 marks the ones that cull the other side than the
++  // draw's first, and the shader drops the hidden side. 1 = the unmarked ones cull the back, 2 = the front.
++  u8 sides : 2 = 0;
++  u8 pad1 : 4 = 0;
+   u8 pad2 = 0;
+   std::array<AttrConfig, MaxVtxAttr> attrs;
+   std::array<TevSwap, MaxTevSwap> tevSwapTable;
+diff --git a/GXRuntime/graphics/aurora/lib/gx/pipeline.hpp b/GXRuntime/graphics/aurora/lib/gx/pipeline.hpp
+index 336625c..f9ebef8 100644
+--- a/GXRuntime/graphics/aurora/lib/gx/pipeline.hpp
++++ b/GXRuntime/graphics/aurora/lib/gx/pipeline.hpp
+@@ -62,4 +62,6 @@ void queue_surface(const u8* dlStart, uint32_t dlSize, bool bigEndian) noexcept;
+ namespace aurora::gfx {
+ // hash is the canonical GX hash of this exact descriptor.
+ PipelineRef gx_pipeline_ref(const gx::PipelineConfig& config, PipelineRef hash);
++// Local (fork): made already, not only asked for
++bool pipeline_ready(PipelineRef ref);
+ } // namespace aurora::gfx
+diff --git a/GXRuntime/graphics/aurora/lib/gx/shader.cpp b/GXRuntime/graphics/aurora/lib/gx/shader.cpp
+index 0c65657..209de27 100644
+--- a/GXRuntime/graphics/aurora/lib/gx/shader.cpp
++++ b/GXRuntime/graphics/aurora/lib/gx/shader.cpp
+@@ -1734,6 +1734,16 @@ std::string build_shader_source(const ShaderConfig& config) noexcept {
+     const int bits = env != nullptr ? std::atoi(env) : 22;
+     return fmt::format("{:.1f}", static_cast<double>((1u << (bits > 8 && bits <= 24 ? bits : 22)) - 1u));
+   }();
++  // Local (fork): strips that cull either side in one draw (ShaderConfig::sides)
++  std::string_view vidxParam = "vidx"sv;
++  std::string_view facingParam;
++  if (config.sides != 0) {
++    vidxParam = "vidx_side"sv;
++    facingParam = ", @builtin(front_facing) facing: bool"sv;
++    vtxXfrAttrsPre.insert(0, "\n    let vidx = vidx_side & 0x7fffu;\n    out.side = vidx_side >> 15u;");
++    vtxOutAttrs += fmt::format("\n    @location({}) @interpolate(flat) side: u32,", vtxOutIdx++);
++    fragmentFnPre.insert(0, fmt::format("\n    if (facing == (in.side == {}u)) {{ discard; }}", config.sides == 1 ? 1 : 0));
++  }
+   std::string fragOutDecl;
+   std::string fragOutType = "@location(0) vec4f";
+   std::string fragReturn = "    return prev;";
+@@ -2100,7 +2110,7 @@ struct VertexOutput {{
+ 
+ @vertex
+ fn vs_main(
+-    @builtin(vertex_index) vidx: u32{3}
++    @builtin(vertex_index) {12}: u32{3}
+ ) -> VertexOutput {{
+     var out: VertexOutput;{7}{4}
+     return out;
+@@ -2108,13 +2118,13 @@ fn vs_main(
+ 
+ {9}
+ @fragment
+-fn fs_main(in: VertexOutput) -> {10} {{{6}{5}
++fn fs_main(in: VertexOutput{13}) -> {10} {{{6}{5}
+ {11}
+ }}
+ )""",
+                                         uniBufAttrs, texBindings, vtxOutAttrs, vtxInAttrs, vtxXfrAttrs, fragmentFn,
+                                         fragmentFnPre, vtxXfrAttrsPre, uniformPre, fragOutDecl, fragOutType,
+-                                        fragReturn);
++                                        fragReturn, vidxParam, facingParam);
+   if (EnableDebugPrints) {
+     Log.info("Generated shader (hash {:x}): {}", hash, shaderSource);
+   }
