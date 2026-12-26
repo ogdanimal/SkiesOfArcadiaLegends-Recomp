@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The game's 3x4 matrix product (PSMTXConcat; USA 0x80238b60) with SSE + FMA or NEON, in the Linux x86-64 and the Android
+// The game's 3x4 matrix product (PSMTXConcat; USA 0x80238b60) with SSE + FMA or NEON, in the x86-64 and the Android
 // module: 5 to 8% of the game's thread everywhere. Beside it a matrix times a vector (PSMTXMultVec) and the copy of a
 // matrix (PSMTXCopy). Registers, memory, flags and cycles come out as the recompiled routine leaves them; anything out of
 // the ordinary is declined and runs there (affine.S). SKIES_AFFINE=0 turns all three off, SKIES_AFFINE=product the last two.
@@ -15,6 +15,9 @@
 #include <arm_neon.h>
 #else
 #include <immintrin.h>
+#if defined(_WIN32)
+#include <intrin.h>
+#endif
 #endif
 
 extern "C" void (*g_mem_write_journal)(uint32_t, uint32_t, void*);
@@ -41,6 +44,16 @@ bool enabled()
     return false;
 #if defined(__aarch64__)
   return true;
+#elif defined(_WIN32)
+  // __builtin_cpu_supports needs a library that isn't linked. SSSE3, FMA, OSXSAVE and AVX, and the system saves the registers
+  constexpr int NEEDED = 1 << 9 | 1 << 12 | 1 << 27 | 1 << 28;
+  int leaf[4];
+  __cpuid(leaf, 1);
+  if ((leaf[2] & NEEDED) != NEEDED)
+    return false;
+  uint32_t low, high;
+  __asm__("xgetbv" : "=a"(low), "=d"(high) : "c"(0));
+  return (low & 6) == 6;
 #else
   return __builtin_cpu_supports("avx") && __builtin_cpu_supports("ssse3") && __builtin_cpu_supports("fma");
 #endif

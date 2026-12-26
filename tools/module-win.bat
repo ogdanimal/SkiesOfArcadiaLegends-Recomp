@@ -21,5 +21,37 @@ rem Forward slashes: CMake strips the backslashes of a path inside CMAKE_C_FLAGS
 set PROF=%~3
 if not "%~3"=="" set PROF=%PROF:\=/%
 if not "%~3"=="" set PGO="-DCMAKE_C_FLAGS=-fprofile-use=%PROF% -Wno-profile-instr-unprofiled" "-DCMAKE_SHARED_LINKER_FLAGS=-fprofile-use=%PROF%"
-cmake -S lib\ModernGekko\vendor\dolphin\module-template -B %2 -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang -DGAME_ID=%GAME_ID% -DGENERATED_DIR=%1 -DGXRUNTIME_DIR=%CD%\lib\ModernGekko\vendor\dolphin\GXRuntime -DCHASSIS_ABI_DIR=%CD%\lib\ModernGekko\vendor\dolphin\Source\Core\Core\PowerPC\StaticRecomp %PGO% %TABLES% || exit /b 1
+rem The matrix routines' faster path (standalone/module/affine.cpp, SKIES_AFFINE=0 turns it off), for LLVM objects. The linker has no
+rem --wrap: in the object that holds a routine it gets the name __real_..., and affine.S takes the old one. Once per output:
+rem a second link finds it renamed. A changed code generator fails here, not in the game (tools/module-routines.sh has the addresses).
+set AFFINE=
+if exist "%~1\chunks\*.o" call :affine "%~1" "%~2" || exit /b 1
+cmake -S lib\ModernGekko\vendor\dolphin\module-template -B %2 -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang -DGAME_ID=%GAME_ID% -DGENERATED_DIR=%1 -DGXRUNTIME_DIR=%CD%\lib\ModernGekko\vendor\dolphin\GXRuntime -DCHASSIS_ABI_DIR=%CD%\lib\ModernGekko\vendor\dolphin\Source\Core\Core\PowerPC\StaticRecomp %PGO% %TABLES% %AFFINE% || exit /b 1
 cmake --build %2 || exit /b 1
+exit /b 0
+
+:affine
+for /f "tokens=2-7" %%a in ('findstr /c:"%GAME_ID%) " tools\module-routines.sh') do (
+  set "%%a"
+  set "%%b"
+  set "%%c"
+  set "%%d"
+  set "%%e"
+  set "%%f"
+)
+if "%VECTOR_PART%"=="" echo no matrix routine known for %GAME_ID% & exit /b 1
+if not exist "%~2\affine" mkdir "%~2\affine"
+clang++ -std=c++20 -O3 -Wall -Wextra -Werror -D_CRT_SECURE_NO_WARNINGS -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH -fms-runtime-lib=dll -fno-exceptions -fno-rtti -fno-threadsafe-statics -ffp-contract=off -DSKIES_AFFINE_ENTRY=0x%ENTRY%u -DSKIES_AFFINE_CONSTANT=0x%CONSTANT%u -DSKIES_VECTOR_ENTRY=0x%VECTOR%u -DSKIES_MATRIX_COPY_ENTRY=0x%MATRIX_COPY%u -Ilib\ModernGekko\include -c standalone\module\affine.cpp -o "%~2\affine\affine.o" || exit /b 1
+set OBJECTS=%~2\affine\affine.o
+for %%p in (%PART% %VECTOR_PART%) do call :entry "%~1" "%~2" %%p || exit /b 1
+set AFFINE="-DCMAKE_SHARED_LINKER_FLAGS=%OBJECTS:\=/%"
+exit /b 0
+
+:entry
+clang -DSKIES_AFFINE_PART=func_%3_budget -c standalone\module\affine.S -o "%~2\affine\entry-%3.o" || exit /b 1
+set FOUND=
+for %%f in ("%~1\chunks\chunk_*_%3.o") do set "FOUND=%%~f"
+if "%FOUND%"=="" echo no object with func_%3_budget & exit /b 1
+llvm-objcopy --redefine-sym func_%3_budget=__real_func_%3_budget "%FOUND%" || exit /b 1
+set OBJECTS=%OBJECTS% %~2\affine\entry-%3.o
+exit /b 0

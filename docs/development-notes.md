@@ -4950,7 +4950,16 @@ Seen over the burning port (Ramirez, the reporter's slot 5): at 60 fps puffs of 
 - `PSMTXConcat` is the largest single function of the game's thread: 5 to 8% in a town, a fight and on the world map. Its
   faster version (`standalone/module/affine.cpp`) was for the Steam Deck's tuning only. It gives the same bits, flags and
   cycles, so it is on by default now, and `tools/android-ws-build.sh` links it too (NEON). `SKIES_AFFINE=0` turns it off.
-- Not on Windows and macOS: their linkers have no `--wrap`. Not on processors without FMA: there it runs the old one.
+- The linkers of Windows and macOS have no `--wrap`. There the function gets the name `__real_...` in the one object that holds
+  it (`tools/module-win.bat` with llvm-objcopy, `tools/module-macos.sh` with a few lines of Python), and `affine.S` takes the
+  old name. The object's own calls follow the new name, as with `--wrap`. If the function isn't there, the build stops.
+- Not on processors without FMA: there it runs the old one. On Windows the check is `cpuid` and `xgetbv`:
+  `__builtin_cpu_supports` needs a library that the module doesn't link.
+- Windows and macOS, `tools/sa-affine-test.cpp` on the three discs: 100,000 of 100,000 the same. In the game: the same
+  dispatches and cycles with it and without.
+- Gain (2026-12-26): Windows, no window and no speed limit, USA, four runs each: 9% less time in a town, about 4% in the second
+  scene (there the runs overlap). An M4 at normal speed, the game thread a picture: 0.21 ms less in a town (2.8%), 0.13 ms in a
+  fight (1.7%).
 - NEON: a plain multiply first, then fused steps, in the module's order (`-ffp-contract=off`, so nothing else is fused).
   Flush to zero is on in the game and must be accepted; inputs outside 2^-40 to 2^40 go to the old routine, so no step
   comes near a denormal.
@@ -5216,6 +5225,10 @@ with four fights, the same ones in every run:
 - ws57 waited for everything in the queue at such a token, so also for the replay of the in-between picture (5 ms) and the
   present (6 ms). A PC with a software renderer showed no cost. On a Pocket 5 in a town at 60 fps it was 9 ms a picture, and
   1,078 of 3,603 pictures were over 33.4 ms.
+- ws58 on the same Pocket 5, against `SKIES_ARRAY_FENCE=0`: town 5 announced changes a picture, none waited for, the game
+  thread's own time 22.4 against 22.3 ms (ws57: 31.3), no picture over 33.4 ms. Fight: 0.13 ms a picture, the worst 6.8, all of it
+  from one task, a model drawn several times (`0x80041C4C`).
+  World map: 219 announced changes a picture, about one waited for, 0.4 to 0.6 ms; the picture time is the same.
 - **How to check:** `SKIES_VIDEO_THREAD=0 SKIES_DRAIN=0` parses every command as it comes, so nothing can be read late. Both
   are needed: without `SKIES_DRAIN=0` up to 64 KB wait. Equal runs agreeing with each other prove nothing, most were wrong
   the same way. A fight's vertex data,
@@ -5233,4 +5246,7 @@ with four fights, the same ones in every run:
 - `AURORA_EQUAL_WRITES=1` and `AURORA_KEEP_DUMMIES=1`: as before. Like every switch they must be read inside a function: Android
   sets the environment in main, after the library's own constants.
 - `AURORA_CULL_JOIN=1` (off): strips that cull opposite sides join too, with two corners of each triangle swapped. 345 draws
-  in that picture, but 1 to 6 pixels are one step of 255 off, so it isn't the default.
+  in that picture, but some pixels are one step of 255 off (1 to 6 on a PC, up to 20 on a Pocket 5), and on a Pocket 5 the
+  picture time stays the same, so it isn't the default.
+- On a Pocket 5 (USA, 60 fps, three runs each, without the empty strips on either side) the default saves the video thread 0.4 ms
+  a picture: 8.2 to 7.8 ms in a fight, 10.9 to 10.6 ms in a town. No pixel changes. The time between pictures is the same.

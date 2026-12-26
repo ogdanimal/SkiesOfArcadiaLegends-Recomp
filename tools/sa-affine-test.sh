@@ -4,11 +4,12 @@
 #   tools/sa-affine-test.sh [MODULE_BUILD_DIR]    (default build/module-linux; GAME_ID=GEAP8P for the European one)
 # On Android: NDK=... and the module's build folder of tools/android-ws-build.sh (build/android/module-NAME-GEAE8P). Runs on
 # the device adb finds (ADB="adb -s SERIAL"), in /data/local/tmp, and takes the program away again.
+# On macOS: the build folder of tools/module-macos.sh, whose two renamed objects have the routines as __real_NAME.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 : "${GAME_ID:=GEAE8P}"
 . tools/module-routines.sh
-B=$(realpath "${1:-build/module-linux}")
+B=$(cd "${1:-build/module-linux}" && pwd)
 T=$(mktemp -d "$PWD/build/affine-test-XXXXXX")
 trap 'rm -rf "$T"' EXIT
 # The module's objects without the replacements' own
@@ -16,17 +17,20 @@ python3 -I - "$B" "$T/objects.rsp" "$GAME_ID" <<'P'
 import json, shlex, subprocess, sys
 build, out, game = sys.argv[1:]
 rules = json.loads(subprocess.check_output(["ninja", "-t", "compdb", "-x"], cwd=build))
-link = next(r["command"] for r in rules if r["output"] == f"g{game}_recomp.so")
-objects = [a for a in shlex.split(link) if a.endswith(".o") and "affine/" not in a]
+link = next(r["command"] for r in rules if r["output"] in (f"g{game}_recomp.so", f"g{game}_recomp.dylib"))
+mac = ".dylib" in link
+# On macOS our entries stay in: the module's other objects call them
+objects = [a for a in shlex.split(link) if a.endswith(".o") and ("affine/" not in a or mac and not a.endswith("affine/affine.o"))]
 assert len(objects) > 5000, len(objects)
 open(out, "w").write(shlex.join(objects))
 P
-CLANG=clang TRIPLE=x86_64-pc-linux-gnu
+CLANG=clang TRIPLE=x86_64-pc-linux-gnu REAL=
 if [ -n "${NDK:-}" ]; then
   CLANG=$(ls "$NDK"/toolchains/llvm/prebuilt/*/bin/clang | head -1) TRIPLE=aarch64-unknown-linux-android24
 fi
+if [ -z "${NDK:-}" ] && [ "$(uname -s)" = Darwin ]; then TRIPLE=arm64-apple-macosx13.0 REAL=__real_; fi
 # (--target: a clang made for another system, as the NDK's on macOS, would put its own in the place of the triple below)
-sed "s/VECTOR_PART/$VECTOR_PART/; s/PART/$PART/; s/TRIPLE/$TRIPLE/" <<'L' | "$CLANG" --target=$TRIPLE -x ir -O2 -c - -o "$T/original.o"
+sed "s/func_VECTOR_PART/${REAL}func_$VECTOR_PART/; s/func_PART/${REAL}func_$PART/; s/TRIPLE/$TRIPLE/" <<'L' | "$CLANG" --target=$TRIPLE -Wno-override-module -x ir -O2 -c - -o "$T/original.o"
 target triple = "TRIPLE"
 declare hidden fastcc void @func_PART_budget(ptr, ptr, i64)
 declare hidden fastcc void @func_VECTOR_PART_budget(ptr, ptr, i64)
@@ -61,5 +65,6 @@ SAN=("${ROUTINES[@]}" -fsanitize=address,undefined -fno-sanitize-recover=all -fn
 "${CXX:-c++}" -std=c++20 -O1 -g "${SAN[@]}" -Ilib/ModernGekko/include -c tools/sa-affine-test.cpp -o "$T/unit.o" &
 "${CXX:-c++}" -std=c++20 -O1 -g "${SAN[@]}" -Ilib/ModernGekko/include -c tools/sa-copy-test.cpp -o "$T/copy.o"
 wait $!
-(cd "$B" && "${CXX:-c++}" "${SAN[@]}" -no-pie "$T/unit.o" "$T/copy.o" "$T/original.o" "@$T/objects.rsp" -ldl -lm -o "$T/test")
+NO_PIE=(-no-pie); [ "$(uname -s)" != Darwin ] || NO_PIE=()
+(cd "$B" && "${CXX:-c++}" "${SAN[@]}" ${NO_PIE[@]+"${NO_PIE[@]}"} "$T/unit.o" "$T/copy.o" "$T/original.o" "@$T/objects.rsp" -ldl -lm -o "$T/test")
 "$T/test"

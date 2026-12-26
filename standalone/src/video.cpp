@@ -1605,6 +1605,11 @@ bool HeldCut()
       {0x4373A2A4, 1},  // me201a
       {0x905CA5C9, 1},  // me243a
       {0x010D8764, 1},  // me243a
+      {0x2B4E2FFD, 1},  // me018a
+      {0x4924D9C0, 1},  // me260a
+      {0xEBB682D5, 1},  // me122b
+      {0xE2FC69C8, 1},  // me017h: the people and the fire gone
+      {0xA8A00BE5, 1},  // me522a: the enemy ship gone
       // The new shot, but the old one's still: the lens, the fog, the light, an effect, the sky without the room
       {0xE2C23104, 2},  // me247a
       {0x0E68A063, 2},  // me247a, me297a
