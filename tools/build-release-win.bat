@@ -142,9 +142,11 @@ copy /y release\licenses\*.txt %P%\licenses\ >nul || exit /b 1
 set CRT=
 for /d %%D in ("%VCToolsRedistDir%x64\Microsoft.VC*.CRT") do set CRT=%%D
 if not defined CRT (echo no Visual C++ runtime under "%VCToolsRedistDir%" & exit /b 1)
-for %%F in (msvcp140.dll msvcp140_atomic_wait.dll vcruntime140.dll vcruntime140_1.dll) do (
+for %%F in (msvcp140.dll msvcp140_2.dll msvcp140_atomic_wait.dll vcruntime140.dll vcruntime140_1.dll) do (
   copy /y "%CRT%\%%F" %P%\ >nul || exit /b 1
 )
+rem A DLL left out here starts nowhere but on a PC with the Visual C++ runtime installed
+python tools\check-win-imports.py %P% || exit /b 1
 if exist %P%.zip del %P%.zip
 rem Windows' own tar (bsdtar) writes "/" separators; Compress-Archive writes "\", which other unzips mishandle
 tar -a -cf %P%.zip -C build SkiesOfArcadiaLegends-%VERSION%-windows || exit /b 1
