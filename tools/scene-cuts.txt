@@ -1,0 +1,43 @@
+# Camera cuts to look at with tools/scene-viewer.patch, one scene a line: seconds, A presses (a: every 1.2 s from 17 s on; -: none),
+# SKIES_WARP, the cuts' keys. KEY=N: in video.cpp's CUTS with this value; KEY?: likely wrong, no picture yet; KEY: looked at, right.
+# In Europe 60AB2A07 is 8D38CBE2 and 7A1B1FBE is D12FC431.
+148 a chapter:L;scene:me017c;run:me017cl03 F5C5CC34=1
+61 a chapter:I;scene:me247a;run:me247ah21 FC540657=1 7C1BA063=1 ABDF2063? 1E708EA6=1 EF638462=1 0DAB2063=1
+136 - chapter:B;scene:me299a 7335C7FF=2 BBCF7FAA=2 72D770F2=2 15D3FAB5=1 60AB2A07=1 7A1B1FBE=1
+245 a chapter:L;scene:me250a;run:me250al02 3E102E4D=1 51FE78A5? D3FC1270? F9BAEF87=1
+312 a chapter:L;scene:me017h;run:me017hk04 A355934D=1 229750DB=1 B9FB39F1=1 AB576C44=3 A7796D36=1 6C11787F=1 8E3DC503=1 BDD93E65=1 14D3774A=1 61E2A063=1 6DA9C91A=1 82EAEDE7=1 C36547D3=1 D51FF35C=1 0F782108=1 CFBED9F2 45C971EB=1 DFBAAE66=1 5DADD90C=1 95130D6B=1 10B4B01F
+285 a chapter:L;scene:me017i;run:me017ik04 BE5DEE7C=1 692B3936=1 5743E246=1 9AAE0616=1 7EF49A73=1 868AFD29=1 4AE7311F=1 E2E3E1D8=1 A8A24F83=1 13DDDC00=1 351AA063=1 BD8E5804=1 0E667337=1 B97BC6D2=1 5C9A1A3F=1 A83D314C=1 D25D4B2E=1 B30F14E0=1 350486D7=1
+98 a chapter:L;scene:me250a;run:me250al20 205103D1=1 C82AF18C=1 6DABAB91? 4CA8B6F8? 3EB212C5?
+80 a chapter:C;flag:-0xB;scene:me202a C75363DF=1
+131 a chapter:H;scene:me116c;run:me116cg07 F8BAA7B2=1 F7B92063? B39562EA?
+118 a chapter:L;scene:me250a;run:me250al22 1744FA52=1 EC093F46? 79C3FF73?
+68 a chapter:E;scene:me109e;run:me109ed07 D5CD1BA8=1 26DCE7A0?
+109 a chapter:E;scene:me204a;run:me204ad13 D7E06F67=1 43238615=1 B68D511D=1
+70 a chapter:L;scene:me017h;run:me017hk23 CE094EBF=1 764FC2DA F21BEFD8=1 612C7B5B
+67 a chapter:L;scene:me017i;run:me017ik23 289924D3=1 3D367F88=1
+80 a chapter:D;scene:me243a;run:me243ac17 B04A4344=1 514BF0D8=1
+130 a chapter:L;scene:me250a;run:me250al19 F6242E50=1 16EAA063=3 EFF6ED0F? 1B78A063? F70FD7AB? 10F21F7F?
+195 a chapter:F;scene:me215a;run:me215ae20 505D678C=1 AE916B93=1 B3103D18? 90DC49EB=1 4C18798C=1
+104 a chapter:G;scene:me013b;run:me013bf29 6FA74447=1 C81843A9=1
+129 a chapter:G;scene:me013d;run:me013df30 01F9B4B3=1
+94 a chapter:L;scene:me017h;run:me017hk03 F54FF04B=1 80DFE825=1 69A07839=1 5F84FBAE=1 5F32E95E=1 FB599889=1
+89 a chapter:L;scene:me017i;run:me017ik03 35BF8D4C=1 37911D25=1 74070EDF=1 6E422A9F=1 DFD08D2C=1
+191 a chapter:L;scene:me028c;run:me028ck13 7A60A063=1
+56 a chapter:J;scene:me034b;run:me034bi08 291A9D08
+166 a chapter:E;scene:me109a;run:me109ad08 7F5DD0F7=1 A90B0E9C
+173 a chapter:L;scene:me130d;run:me130dl14 50AAF881? 8BCD6245? 2F133EEC? 07A7CA14?
+84 a chapter:C;scene:me205a;run:me205ab01 225D066E? 617F971E? 4DFAA063?
+159 a chapter:D;scene:me209a;run:me209ac15 25442063? C3E199E7?
+182 a chapter:G;scene:me240a;run:me240af10 38965893? 4914477C?
+79 a chapter:F;scene:me241a;run:me241ae05 7484BAD6?
+64 a chapter:F;scene:me241a;run:me241ae06 10C35063?
+94 a chapter:F;scene:me241a;run:me241ae19 9142690D?
+73 a chapter:H;scene:me242a;run:me242ag26 BA3B3ECE?
+57 a chapter:H;scene:me243a;run:me243ag14 E166D758? 84EDDD9E?
+75 a chapter:J;scene:me246a;run:me246ai13 82D92063?
+66 a chapter:L;scene:me249a;run:me249al10 8C471CAD?
+119 a chapter:L;scene:me250a;run:me250ak22 8BCC4F30? 90820063? 1732E93D? 8185F43F? ACBB8063?
+215 a chapter:L;scene:me251a;run:me251ak26 C26FB161?
+130 a chapter:I;flag:+0x16F;flag:-0x170;scene:me099i@200 1972D863? 6B20365A? 022F27C8?
+110 a chapter:L;stage:11;flag:+0x1FB;flag:-0x1FD;scene:me099l@177 081A2F9D?
+205 a chapter:L;scene:me250a;run:me250ak12 15EEA063?

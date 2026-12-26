@@ -1610,6 +1610,94 @@ bool HeldCut()
       {0xEBB682D5, 1},  // me122b
       {0xE2FC69C8, 1},  // me017h: the people and the fire gone
       {0xA8A00BE5, 1},  // me522a: the enemy ship gone
+      {0x505D678C, 1},  // me215a: black
+      {0xAE916B93, 1},  // me215a: with its row in cutscene_order.S
+      {0xF5C5CC34, 1},  // me017c: a camera of one picture
+      {0x7C1BA063, 1},  // me247a, me297a: the ship gone
+      {0xFC540657, 1},  // me247a, me297a: the fleet gone
+      {0x3E102E4D, 1},  // me250a: the man gone
+      {0xA355934D, 1},  // me017h
+      {0xBE5DEE7C, 1},  // me017i
+      {0xC82AF18C, 1},  // me250a: everybody gone
+      {0x205103D1, 1},  // me250a: the light gone
+      {0x1744FA52, 1},  // me250a: everybody gone
+      {0x16EAA063, 3},  // me250a: the lens, then a camera of one picture
+      {0xF6242E50, 1},  // me250a
+      {0xC75363DF, 1},  // me202a: the spyglass a picture early
+      {0xF8BAA7B2, 1},  // me116c: the sky gone
+      {0xD5CD1BA8, 1},  // me109e: the light a picture early
+      {0xD7E06F67, 1},  // me204a
+      {0x43238615, 1},  // me204a
+      {0xB68D511D, 1},  // me204a: the ship gone
+      {0x229750DB, 1},  // me017h
+      {0xB9FB39F1, 1},  // me017h
+      {0xAB576C44, 3},  // me017h: then the next one without its fires
+      {0xCE094EBF, 1},  // me017h: the night a picture early
+      {0x692B3936, 1},  // me017i
+      {0x5743E246, 1},  // me017i
+      {0x9AAE0616, 1},  // me017i
+      {0x7EF49A73, 1},  // me017i
+      {0x289924D3, 1},  // me017i: the night a picture early
+      {0xB04A4344, 1},  // me243a
+      {0x514BF0D8, 1},  // me243a
+      {0x90DC49EB, 1},  // me215a: the light gone
+      {0x4C18798C, 1},  // me215a: the light gone
+      {0x1E708EA6, 1},  // me247a, me297a: the ship gone
+      {0xEF638462, 1},  // me247a, me297a: the ships gone
+      {0x0DAB2063, 1},  // me247a
+      {0xF9BAEF87, 1},  // me250a: the windows black
+      {0x15D3FAB5, 1},  // me299a: the ships gone
+      {0x60AB2A07, 1},  // me299a: the explosion gone
+      {0x8D38CBE2, 1},  // the same in Europe
+      {0x7A1B1FBE, 1},  // me299a: the haze gone
+      {0xD12FC431, 1},  // the same in Europe
+      {0x350486D7, 1},  // me017i: the fires gone
+      {0x6FA74447, 1},  // me013b: three ships gone
+      {0xC81843A9, 1},  // me013b: a fire gone
+      {0x01F9B4B3, 1},  // me013d: the smoke gone
+      {0xF54FF04B, 1},  // me017h: a fire gone
+      {0x80DFE825, 1},  // me017h: a fire gone
+      {0x69A07839, 1},  // me017h: a fire gone
+      {0x5F84FBAE, 1},  // me017h: a fire gone
+      {0x5F32E95E, 1},  // me017h: a fire gone
+      {0xFB599889, 1},  // me017h: the next fire
+      {0xA7796D36, 1},  // me017h: a fire gone
+      {0x6C11787F, 1},  // me017h: a fire gone
+      {0x8E3DC503, 1},  // me017h: a fire gone
+      {0xBDD93E65, 1},  // me017h: a fire gone
+      {0x14D3774A, 1},  // me017h: a fire gone
+      {0x61E2A063, 1},  // me017h: a fire gone
+      {0x6DA9C91A, 1},  // me017h: a fire gone
+      {0x82EAEDE7, 1},  // me017h: a fire gone
+      {0xC36547D3, 1},  // me017h: a fire gone
+      {0xD51FF35C, 1},  // me017h: a fire gone
+      {0x0F782108, 1},  // me017h: a fire gone
+      {0x45C971EB, 1},  // me017h: a fire gone
+      {0xDFBAAE66, 1},  // me017h: the rays gone
+      {0x5DADD90C, 1},  // me017h: a fire gone
+      {0x95130D6B, 1},  // me017h: a fire gone
+      {0xF21BEFD8, 1},  // me017h: the smoke gone, the next haze
+      {0x35BF8D4C, 1},  // me017i: a fire gone
+      {0x37911D25, 1},  // me017i: a fire gone
+      {0x74070EDF, 1},  // me017i: a fire gone
+      {0x6E422A9F, 1},  // me017i: a fire gone
+      {0xDFD08D2C, 1},  // me017i: a fire gone
+      {0x868AFD29, 1},  // me017i: a fire gone
+      {0x4AE7311F, 1},  // me017i: a fire gone
+      {0xE2E3E1D8, 1},  // me017i: a fire gone
+      {0xA8A24F83, 1},  // me017i: a fire gone
+      {0x13DDDC00, 1},  // me017i: a fire gone
+      {0x351AA063, 1},  // me017i: a fire gone
+      {0xBD8E5804, 1},  // me017i: a fire gone
+      {0x0E667337, 1},  // me017i: a fire gone
+      {0xB97BC6D2, 1},  // me017i: a fire gone
+      {0x5C9A1A3F, 1},  // me017i: a fire gone
+      {0xA83D314C, 1},  // me017i: Vyse and Aika gone
+      {0xD25D4B2E, 1},  // me017i: the rays gone
+      {0xB30F14E0, 1},  // me017i: a fire gone
+      {0x3D367F88, 1},  // me017i: the haze gone
+      {0x7A60A063, 1},  // me028c: the light gone
+      {0x7F5DD0F7, 1},  // me109a: the light gone
       // The new shot, but the old one's still: the lens, the fog, the light, an effect, the sky without the room
       {0xE2C23104, 2},  // me247a
       {0x0E68A063, 2},  // me247a, me297a
@@ -1626,6 +1714,11 @@ bool HeldCut()
       {0x56B3B59F, 2},  // me243a
       {0xE12075D5, 2},  // me243a
       {0xA805E190, 2},  // me240a
+      {0xBBCF7FAA, 2},  // me299a: the sky without the ship
+      {0x7335C7FF, 2},  // me299a: the lens
+      {0x72D770F2, 2},  // me299a: the ship a picture late
+      {0x20D77A55, 2},  // me249a: the old sky
+      {0xA261C34B, 2},  // me200a: the soldier's old pose
       {0x2626A063, 6},  // me130d: by day, then black and the light comes up
       {0xD74AB227, 4},  // me109a: the sandstorm is gone for a picture
       {0xAA281374, 6},  // me249a: the barrier's tower by day, then without the barrier

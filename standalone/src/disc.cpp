@@ -75,9 +75,9 @@ std::ifstream* Stream(const std::string& path, DiscReadStats* stats)
   if (stats)
     ++stats->opens;
   OpenFile& f = s_open[s_open_next++ % std::size(s_open)];
-  f.stream.close();
-  f.stream.clear();
-  f.stream.open(path, std::ios::binary);
+  // A new stream, not close() and open() on the old one: libc++ (macOS, Android) reads a reopened one without a proper buffer,
+  // 512 KB took 5 to 30 ms on a Snapdragon 865 in place of 0.2 to 1.
+  f.stream = std::ifstream(path, std::ios::binary);
   f.path = f.stream ? path : std::string();
   return f.stream ? &f.stream : nullptr;
 }

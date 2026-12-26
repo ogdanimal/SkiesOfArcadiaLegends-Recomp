@@ -1043,6 +1043,7 @@ struct BlendPlan
   Turn turn;
   std::vector<u8> turn_prims, turn_loads, turn_moved;
   size_t total = 0;
+  size_t before = 0;  // the same of the picture before
   bool cut = false;  // [Skies] the camera cut to another shot: no in-between (ApplyPlan's false)
   u64 version = 0;   // [Skies] a new number at each BuildPlan (ApplyPlan's decisions are kept by it)
 };
@@ -3042,7 +3043,7 @@ void BuildPlan(const Frame& cur_frame, const Frame& prev_frame, BlendPlan* plan)
     std::unordered_map<u32, u32> alone;
     u32 count = 0;
     for (size_t i = 0; i < cur_frame.prims.size(); ++i)
-      if (!partner[i])
+      if (!partner[i] && !moved_prim[i])
         ++count, ++alone[cur_frame.prims[i].task ? Read32(cur_frame.prims[i].task) : 0u];
     std::string most;
     for (int n = 0; n < 3 && !alone.empty(); ++n)
@@ -3072,7 +3073,7 @@ void BuildPlan(const Frame& cur_frame, const Frame& prev_frame, BlendPlan* plan)
     for (size_t i = 0; i < cur_frame.prims.size(); ++i)
     {
       Count& count = objects[{cur_frame.prims[i].task, cur_frame.prims[i].func}];
-      ++count.now, count.alone += partner[i] ? 0 : 1;
+      ++count.now, count.alone += partner[i] || moved_prim[i] ? 0 : 1;
     }
     std::map<u32, Count> functions;
     for (const auto& [object, count] : objects)
@@ -3097,6 +3098,9 @@ void BuildPlan(const Frame& cur_frame, const Frame& prev_frame, BlendPlan* plan)
   plan->total = cur_frame.prims.size();
   for (const Load& load : cur_frame.loads)
     plan->total += IsColourLoad(load.address, load.count) ? 0 : 1;
+  plan->before = prev_frame.prims.size();
+  for (const Load& load : prev_frame.loads)
+    plan->before += IsColourLoad(load.address, load.count) ? 0 : 1;
   s_stat_loads += cur_frame.loads.size();
   s_stat_prims += cur_frame.prims.size();
   s_stat_draws += cur_frame.draws.size();
@@ -4078,11 +4082,21 @@ bool ApplyPlan(const Frame& cur_frame, const Frame& prev_frame, const BlendPlan&
         std::memmove(out->data() + prim.data_offset + v * prim.vertex_size + prim.pos_offset, first, size * prim.pos_count);
     }
   }
-  const bool enough = plan.total != 0 && paired * 2 >= plan.total;
+  // At least half have a partner: of this picture's, or of those of the picture before. In a smooth camera move a large object
+  // comes into the picture (a ship's deck, 792 of 1031 draws), and all that was there before still moves on. Not when next to
+  // nothing was there (a sixth): a scene that comes out of the black.
+  static const bool grown = [] {
+    const char* v = std::getenv("SKIES_INTERP_GROWN");
+    return !v || v[0] != '0';
+  }();
+  const bool enough = plan.total != 0 && (paired * 2 >= plan.total || (grown && paired * 6 >= plan.total && paired * 2 >= plan.before));
   static const bool cut_log = std::getenv("SKIES_INTERP_CUT_LOG") != nullptr;
   if (cut_log && !enough)
-    Log("[cutlog] %llu no in-between: %zu of %zu draws paired\n", static_cast<unsigned long long>(cur_frame.serial), static_cast<size_t>(paired),
-        static_cast<size_t>(plan.total));
+    Log("[cutlog] %llu no in-between: %zu of %zu draws paired, %zu before\n", static_cast<unsigned long long>(cur_frame.serial),
+        static_cast<size_t>(paired), static_cast<size_t>(plan.total), static_cast<size_t>(plan.before));
+  if (cut_log && enough && paired * 2 < plan.total)
+    Log("[cutlog] %llu grown: %zu of %zu draws paired, %zu before%s\n", static_cast<unsigned long long>(cur_frame.serial),
+        static_cast<size_t>(paired), static_cast<size_t>(plan.total), static_cast<size_t>(plan.before), plan.cut ? " (cut)" : "");
   return enough && !plan.cut;
 }
 

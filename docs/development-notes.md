@@ -5148,6 +5148,9 @@ clouds with no ship, each for one picture right after a cut.
   not a second time after it (`cs_fog_step`), so a slow blend ends when it did.
 - Fog in the camera's own frame was right and stays: 24 of 24 pictures of four such cuts are the same.
 - Not cured: fog given a frame before the camera (five cuts).
+- 2026-12-26: 91 more cuts in `CUTS`, found by reading every scene script frame by frame and then looked at one by one. In most a
+  fire or a light goes off a picture before the cut, in some the people or a ship. `tools/scene-cuts.txt` has the line that
+  starts each scene for `tools/scene-viewer.patch`.
 
 **A cut whose old shot is gone (2026-12-25).** In a third (`2CE2F718`, a cockpit) the next shot's sky is an effect, which
 shows at once. Two cuts give the old shot's file back in the frame of the camera's command:
@@ -5198,6 +5201,8 @@ with four fights, the same ones in every run:
 - 39 or 40: a picture without an in-between because of what it shows (a camera cut, or fewer than half of the draws have a
   partner in the picture before). `SKIES_INTERP_CUT_LOG=1` says which, and whose draws have none. One is 1.5 s before every
   fight: the map makes way for the pieces of the shattering screen, so it has nothing to stand between.
+  Since 2026-12-26 also kept: at least half of the picture before has a partner and a sixth of this one (a ship's deck of 792 draws
+  that comes into a smooth camera move). `SKIES_INTERP_GROWN=0` is the old rule.
 - 12: the game stops for its files at the fight's start and on the way back.
 - 3 to 6: a big read right after a frame's end. The read runs on the game's thread for 10 ms and more, and the frame's
   replay for 60 fps is posted with the game's next token or retrace, so it waited for the read. Now `DmaRead` posts it before
