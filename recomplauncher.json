@@ -24,7 +24,8 @@
       "SkiesOfArcadiaLegends-x86_64.AppImage",
       "SkiesOfArcadiaLegends"
     ],
-    "args": ["--play"]
+    "args": ["--play"],
+    "opens": "game"
   },
   "prepare": {
     "program": [
@@ -106,8 +107,8 @@
     { "id": "logs", "label": "Open Logs Folder", "open": "logs" }
   ],
   "system": {
-    "windows": { "version": "10.0.15063" },
-    "linux": { "glibc": "2.35" },
-    "macos": { "version": "13" }
+    "windows": { "version": "10.0.15063", "minimum": { "os": "64-bit Windows 10 (version 1703 or later) or 11" } },
+    "linux": { "glibc": "2.35", "minimum": { "os": "64-bit (x86_64)", "gpu": "A Vulkan or OpenGL ES driver" } },
+    "macos": { "version": "13", "minimum": { "os": "macOS 13 or later on an Apple Silicon Mac (M1 or newer)" } }
   }
 }
