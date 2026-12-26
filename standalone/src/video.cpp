@@ -1719,7 +1719,7 @@ bool HeldCut()
       {0xACBB8063, 1},  // me250a: the haze gone
       {0x1732E93D, 1},  // me250a: the haze gone
       {0xBA3B3ECE, 1},  // me242a: the next rock
-      {0x15EEA063, 1},  // me250a: the moon
+      {0x15EEA063, 2},  // me250a: the new shot's clouds (its old effects: cutscene_order.S)
       // The new shot, but the old one's still: the lens, the fog, the light, an effect, the sky without the room
       {0xE2C23104, 2},  // me247a
       {0x0E68A063, 2},  // me247a, me297a

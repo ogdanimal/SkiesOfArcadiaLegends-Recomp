@@ -5153,13 +5153,16 @@ clouds with no ship, each for one picture right after a cut.
   starts each scene for `tools/scene-viewer.patch`.
 - Faults that last two pictures can't be cured by leaving one out: their commands are reordered (`cutscene_order.S`, ws59).
 
-**The screen breaks at a fight's start (2026-12-26, `patches/game/pieces.c`, not measured on a device yet).**
+**The screen breaks at a fight's start (2026-12-26, `patches/game/pieces.c`).**
 
-- Three of the ten variants (random number at `80346C80`) have 1,536 pieces, six have 768, one has none.
+- Random fights roll one of ten variants (`80346C80`): three have 1,536 pieces, seven have 768. Fights started by an event
+  always have variant 0 (768).
 - Each piece was an object of its own: 613 bytes and 8 loads, the same loads for every piece. On a Pocket 5 that made 3 to 5
   late pictures at the start of every fight.
 - After the first piece that was really drawn, the others only send their corners. By calculation, 1,536 pieces: 941,646 ->
   210,986 bytes and 12,289 -> about 9 loads a picture, 5.66 -> 2.35 million instructions.
+- Checked: every draw the same in 1,692 calculated pictures (three discs), and the pictures in the game on macOS (USA, Japan).
+- Pocket 5: replay work 11.9 -> 6.0 ms a picture, loads 12,293 -> 13, but as many late pictures as before (3 or 4 of 10).
 - `80002C98`: a piece was drawn in full in this picture; `80002C9C` = 1: the old way; `80002CA0` / `80002CA4`: pieces in full / with
   their corners only.
 
@@ -5250,6 +5253,15 @@ with four fights, the same ones in every run:
   the same way. A fight's vertex data,
   520 pictures (Japan), 530 (USA), 513 (Europe): in two normal runs each, no strip differs from that run.
 - Aurora's draw log hides the fault: it waits for the parser at every picture.
+
+**The other side to cull keeps the textures (the same patch, 2026-12-26).**
+
+- Each draw that isn't merged asked again which textures it uses. For a copied picture that reads 130 words spread over its
+  memory (`copy_ram_fingerprint`), and the bind group was built and hashed again.
+- Where only the side to cull changed since the last draw, both are the last draw's now, as for a merged draw.
+  `AURORA_NO_SIDES_REUSE=1` is the old way.
+- 20 to 53 % of the draws that aren't merged (town 20, fights 38 to 53, world map 51). 3,043 pictures the same on and off: world
+  map with the screen in 1,536 pieces at 30 and 60 fps, fights on three discs, a town. Not measured on a device yet.
 
 **Fewer draws (`recompcore-aurora-fewer-draws.patch`, 2026-12-25).**
 - The game sends its vertex layout, formats, texture coordinate set-up, matrices and texture places again for every few

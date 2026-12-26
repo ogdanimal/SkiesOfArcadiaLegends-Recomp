@@ -89,6 +89,7 @@ cs_order:
 	ROW 0x04E5F166, 65, 0x42, 0, 60, 5, 19	/* 3E102E4D me250a: an effect goes on */
 	ROW 0x63229C48, 24, 0x43, 0, 19, 5, 24, 5, 18	/* A261C34B me200a: the old haze goes off */
 	ROW 0x407A0028, 4, 0x41, 4, 35	/* EE01BFC7 me028a: back to the saved camera */
+	ROW 0x4028DF77, 96, 0x49, 0, 5, 59, 26, 58, 1, 64, 19, 58, 6, 69, 1, 53, 5, 5, 48, 16, 0	/* 15EEA063 me250a: three effects go off */
 	.byte 0, 0, 0, 0, 0, 0
 	.balign 4
 

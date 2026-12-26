@@ -41,4 +41,4 @@
 215 a chapter:L;scene:me251a;run:me251ak26 C26FB161
 130 a chapter:I;flag:+0x16F;flag:-0x170;scene:me099i@200 1972D863=1 6B20365A=1 022F27C8=1
 110 a chapter:L;stage:11;flag:+0x1FB;flag:-0x1FD;scene:me099l@177 081A2F9D=ws59
-205 a chapter:L;scene:me250a;run:me250ak12 15EEA063=1
+205 a chapter:L;scene:me250a;run:me250ak12 15EEA063=2

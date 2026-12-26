@@ -90,7 +90,7 @@ new file mode 100644
 index 0000000..ad23cd1
 --- /dev/null
 +++ b/standalone/src/warp.cpp
-@@ -0,0 +1,632 @@
+@@ -0,0 +1,641 @@
 +// SKIES_WARP (tests and bug reproduction, not a player feature): put the game at a story point and a
 +// scene without the reporter's save or a long play. Steps run in order, each once the field has settled
 +// (game mode 6, field state 8, for half a second):
@@ -634,6 +634,15 @@ index 0000000..ad23cd1
 +      for (int i = k.from; i < end; ++i)
 +        w.push_back(Read32(a + 4 * i));
 +      size_t at = 0;
++      bool inside = true;  // a move past the block's end would take a word that isn't in w
++      for (size_t r = 0; r + 1 < k.moves.size(); at += k.moves[r + 1], r += 2)
++        inside = inside && at + k.moves[r] + k.moves[r + 1] <= w.size();
++      if (!inside)
++      {
++        Log("[order] row %08X reaches past its block: not applied\n", k.hash);
++        continue;
++      }
++      at = 0;
 +      for (size_t r = 0; r + 1 < k.moves.size(); r += 2)
 +      {
 +        if (!k.moves[r])

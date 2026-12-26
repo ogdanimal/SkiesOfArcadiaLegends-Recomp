@@ -1,15 +1,17 @@
 diff --git a/GXRuntime/graphics/aurora/lib/gx/command_processor.cpp b/GXRuntime/graphics/aurora/lib/gx/command_processor.cpp
+index a921c52..4249afa 100644
 --- a/GXRuntime/graphics/aurora/lib/gx/command_processor.cpp
 +++ b/GXRuntime/graphics/aurora/lib/gx/command_processor.cpp
-@@ -24,6 +24,7 @@
+@@ -24,6 +24,8 @@
  #include <cmath>
  #include <cstdint>
  #include <cstddef>
 +#include <tuple>
++#include <utility>
  #include <type_traits>
  #include <cstring>
  #include <optional>
-@@ -44,6 +45,22 @@
+@@ -44,6 +46,22 @@ static Module Log("aurora::gx::fifo");
  static u32 s_display_list_depth = 0;
  static constexpr u32 MaxDisplayListDepth = 16;
  
@@ -32,7 +34,7 @@ diff --git a/GXRuntime/graphics/aurora/lib/gx/command_processor.cpp b/GXRuntime/
  static u16 prepare_idx_buffer(ByteBuffer& buf, GXPrimitive prim, u16 vtxStart, u16 vtxCount) {
    u16 numIndices = 0;
    if (prim == GX_QUADS) {
-@@ -272,11 +289,12 @@
+@@ -272,11 +290,12 @@ static bool copy_xf_data(u32 addr, const u8* data, u32 len, bool bigEndian) {
      CHECK(mtxIdx < MaxPnMtx, "XF: PosMtx copy oob? Should never happen; mtxIdx={}", mtxIdx);
      CHECK(startOffset == 0 && len == 12, "XF: PosMtx sub-copy unsupported: offs={}, len={}", startOffset, len);
      auto& mtx = g_gxState.pnMtx[mtxIdx].pos;
@@ -46,7 +48,7 @@ diff --git a/GXRuntime/graphics/aurora/lib/gx/command_processor.cpp b/GXRuntime/
      return true;
    } else if (addr < 0x0F0) {
      // Texture matrices (0x078-0x0EF)
-@@ -289,11 +307,12 @@
+@@ -289,11 +308,12 @@ static bool copy_xf_data(u32 addr, const u8* data, u32 len, bool bigEndian) {
  
      // Determine if 2x4 or 3x4 from count
      auto& mtx = g_gxState.texMtxs[mtxIdx];
@@ -60,7 +62,7 @@ diff --git a/GXRuntime/graphics/aurora/lib/gx/command_processor.cpp b/GXRuntime/
      return true;
    } else if (addr >= 0x400 && addr < 0x45A) {
      // Normal matrices (0x400-0x459)
-@@ -304,6 +323,7 @@
+@@ -304,6 +324,7 @@ static bool copy_xf_data(u32 addr, const u8* data, u32 len, bool bigEndian) {
      CHECK(mtxIdx < MaxPnMtx, "XF: NrmMtx copy oob? Should never happen; mtxIdx={}", mtxIdx);
      CHECK(startOffset == 0 && len == 9, "XF: NrmMtx sub-copy unsupported: offs={}, len={}", startOffset, len);
      auto& mtx = g_gxState.pnMtx[mtxIdx].nrm;
@@ -68,7 +70,7 @@ diff --git a/GXRuntime/graphics/aurora/lib/gx/command_processor.cpp b/GXRuntime/
      f32* flat = reinterpret_cast<f32*>(&mtx);
      for (u32 i = 0; i < len; i++) {
        u32 xfIdx = i;
-@@ -313,7 +333,7 @@
+@@ -313,7 +334,7 @@ static bool copy_xf_data(u32 addr, const u8* data, u32 len, bool bigEndian) {
          flat[row * 4 + col] = read_f32(data + i * 4, bigEndian);
        }
      }
@@ -77,7 +79,7 @@ diff --git a/GXRuntime/graphics/aurora/lib/gx/command_processor.cpp b/GXRuntime/
      return true;
    } else if (addr >= 0x500 && addr < 0x5F0) {
      // Post-transform texture matrices (0x500-0x5EF)
-@@ -323,11 +343,12 @@
+@@ -323,11 +344,12 @@ static bool copy_xf_data(u32 addr, const u8* data, u32 len, bool bigEndian) {
      CHECK(mtxIdx < MaxPTTexMtx, "XF: PTTexMtx copy oob? Should never happen; mtxIdx={}", mtxIdx);
      CHECK(startOffset == 0 && len == 12, "XF: PTTexMtx sub-copy unsupported: offs={}, len={}", startOffset, len);
      auto& mtx = g_gxState.ptTexMtxs[mtxIdx];
@@ -91,7 +93,7 @@ diff --git a/GXRuntime/graphics/aurora/lib/gx/command_processor.cpp b/GXRuntime/
      return true;
    } else if (addr >= 0x600 && addr < 0x680) {
      // Lights (0x600-0x67F) - 8 lights, 16 values each
-@@ -338,6 +359,7 @@
+@@ -338,6 +360,7 @@ static bool copy_xf_data(u32 addr, const u8* data, u32 len, bool bigEndian) {
      CHECK(startOffset + len <= 0x10, "XF: Light copy that crosses across light boundaries unsupported: offs={}, len={}",
            startOffset, len);
      auto& light = g_gxState.lights[lightIdx];
@@ -99,7 +101,7 @@ diff --git a/GXRuntime/graphics/aurora/lib/gx/command_processor.cpp b/GXRuntime/
      for (u32 i = 0; i < len; i++) {
        u32 field = startOffset + i;
        f32 val = read_f32(data + i * 4, bigEndian);
-@@ -386,7 +408,7 @@
+@@ -386,7 +409,7 @@ static bool copy_xf_data(u32 addr, const u8* data, u32 len, bool bigEndian) {
          break; // padding (0-2)
        }
      }
@@ -108,7 +110,7 @@ diff --git a/GXRuntime/graphics/aurora/lib/gx/command_processor.cpp b/GXRuntime/
      return true;
    }
    return false;
-@@ -666,6 +688,15 @@
+@@ -666,6 +689,15 @@ static void resolve_tlut_load_from_bp(u32 value) {
      std::fprintf(stderr, "\n");
    }
    auto& slot = g_gxState.loadedTmemTluts[tmemOffset];
@@ -124,7 +126,7 @@ diff --git a/GXRuntime/graphics/aurora/lib/gx/command_processor.cpp b/GXRuntime/
    slot.tlut = value;
    slot.loadTlut0 = g_gxState.bpRegCache[0x64];
    slot.numEntries = static_cast<u16>(byteSize / sizeof(u16));
-@@ -815,6 +846,8 @@
+@@ -815,6 +847,8 @@ static void handle_bp(u32 value, bool bigEndian) {
    switch (regId) {
    // genMode (0x00)
    case 0x00: {
@@ -133,7 +135,7 @@ diff --git a/GXRuntime/graphics/aurora/lib/gx/command_processor.cpp b/GXRuntime/
      g_gxState.numTexGens = bp_get(value, 4, 0);
      g_gxState.numChans = bp_get(value, 3, 4);
      g_gxState.numTevStages = bp_get(value, 4, 10) + 1;
-@@ -832,7 +865,12 @@
+@@ -832,7 +866,17 @@ static void handle_bp(u32 value, bool bigEndian) {
        break;
      }
      g_gxState.numIndStages = bp_get(value, 3, 16);
@@ -142,12 +144,17 @@ diff --git a/GXRuntime/graphics/aurora/lib/gx/command_processor.cpp b/GXRuntime/
 +    const bool sides = cull_join() && one_sided(cullBefore) && one_sided(g_gxState.cullMode) &&
 +                       before == std::tuple{g_gxState.numTexGens, g_gxState.numChans, g_gxState.numTevStages, g_gxState.numIndStages};
 +    if (!sides) {
-+      g_gxState.stateDirty = true;
++      const auto after = std::tuple{g_gxState.numTexGens, g_gxState.numChans, g_gxState.numTevStages, g_gxState.numIndStages};
++      if (before == after) {
++        g_gxState.sidesDirty = true;
++      } else {
++        g_gxState.stateDirty = true;
++      }
 +    }
      break;
    }
  
-@@ -1053,6 +1091,7 @@
+@@ -1053,6 +1097,7 @@ static void handle_bp(u32 value, bool bigEndian) {
  
    // Texture copy
    case 0x52: {
@@ -155,7 +162,7 @@ diff --git a/GXRuntime/graphics/aurora/lib/gx/command_processor.cpp b/GXRuntime/
      const bool clear = bp_get(value, 1, 11) != 0;
      if (bp_get(value, 1, 14) != 0) {
        shadow_undo();
-@@ -1133,6 +1172,11 @@
+@@ -1133,6 +1178,11 @@ static void handle_bp(u32 value, bool bigEndian) {
      break;
    }
  
@@ -167,7 +174,7 @@ diff --git a/GXRuntime/graphics/aurora/lib/gx/command_processor.cpp b/GXRuntime/
    // TLUT load address / execute (0x64, 0x65)
    case 0x64:
      break;
-@@ -1460,7 +1504,11 @@
+@@ -1460,7 +1510,11 @@ static void handle_bp(u32 value, bool bigEndian) {
          break;
        case TexBpRegMapping::Kind::Image1:
        case TexBpRegMapping::Kind::Image2:
@@ -180,7 +187,7 @@ diff --git a/GXRuntime/graphics/aurora/lib/gx/command_processor.cpp b/GXRuntime/
          break;
        }
        g_gxState.stateDirty = true;
-@@ -1488,6 +1536,7 @@
+@@ -1488,6 +1542,7 @@ static void handle_cp(u8 addr, u32 value, bool bigEndian) {
    // VCD low (0x50)
    case 0x50: {
      auto& vd = g_gxState.vtxDescStream;
@@ -188,7 +195,7 @@ diff --git a/GXRuntime/graphics/aurora/lib/gx/command_processor.cpp b/GXRuntime/
      vd[GX_VA_PNMTXIDX] = static_cast<GXAttrType>(bp_get(value, 1, 0));
      vd[GX_VA_TEX0MTXIDX] = static_cast<GXAttrType>(bp_get(value, 1, 1));
      vd[GX_VA_TEX1MTXIDX] = static_cast<GXAttrType>(bp_get(value, 1, 2));
-@@ -1502,14 +1551,16 @@
+@@ -1502,14 +1557,16 @@ static void handle_cp(u8 addr, u32 value, bool bigEndian) {
      vd[GX_VA_CLR0] = static_cast<GXAttrType>(bp_get(value, 2, 13));
      vd[GX_VA_CLR1] = static_cast<GXAttrType>(bp_get(value, 2, 15));
      apply_vtx_desc();
@@ -207,7 +214,7 @@ diff --git a/GXRuntime/graphics/aurora/lib/gx/command_processor.cpp b/GXRuntime/
      vd[GX_VA_TEX0] = static_cast<GXAttrType>(bp_get(value, 2, 0));
      vd[GX_VA_TEX1] = static_cast<GXAttrType>(bp_get(value, 2, 2));
      vd[GX_VA_TEX2] = static_cast<GXAttrType>(bp_get(value, 2, 4));
-@@ -1519,15 +1570,17 @@
+@@ -1519,15 +1576,17 @@ static void handle_cp(u8 addr, u32 value, bool bigEndian) {
      vd[GX_VA_TEX6] = static_cast<GXAttrType>(bp_get(value, 2, 12));
      vd[GX_VA_TEX7] = static_cast<GXAttrType>(bp_get(value, 2, 14));
      apply_vtx_desc();
@@ -228,7 +235,7 @@ diff --git a/GXRuntime/graphics/aurora/lib/gx/command_processor.cpp b/GXRuntime/
      break;
    }
  
-@@ -1541,6 +1594,7 @@
+@@ -1541,6 +1600,7 @@ static void handle_cp(u8 addr, u32 value, bool bigEndian) {
      if (addr >= 0x70 && addr <= 0x77) {
        u32 fmt = addr - 0x70;
        auto& vf = g_gxState.vtxFmts[fmt];
@@ -236,7 +243,7 @@ diff --git a/GXRuntime/graphics/aurora/lib/gx/command_processor.cpp b/GXRuntime/
        vf.attrs[GX_VA_POS].cnt = static_cast<GXCompCnt>(bp_get(value, 1, 0));
        vf.attrs[GX_VA_POS].type = static_cast<GXCompType>(bp_get(value, 3, 1));
        vf.attrs[GX_VA_POS].frac = static_cast<u8>(bp_get(value, 5, 4));
-@@ -1564,13 +1618,15 @@
+@@ -1564,13 +1624,15 @@ static void handle_cp(u8 addr, u32 value, bool bigEndian) {
        vf.attrs[GX_VA_TEX0].cnt = static_cast<GXCompCnt>(bp_get(value, 1, 21));
        vf.attrs[GX_VA_TEX0].type = static_cast<GXCompType>(bp_get(value, 3, 22));
        vf.attrs[GX_VA_TEX0].frac = static_cast<u8>(bp_get(value, 5, 25));
@@ -254,7 +261,7 @@ diff --git a/GXRuntime/graphics/aurora/lib/gx/command_processor.cpp b/GXRuntime/
        vf.attrs[GX_VA_TEX1].cnt = static_cast<GXCompCnt>(bp_get(value, 1, 0));
        vf.attrs[GX_VA_TEX1].type = static_cast<GXCompType>(bp_get(value, 3, 1));
        vf.attrs[GX_VA_TEX1].frac = static_cast<u8>(bp_get(value, 5, 4));
-@@ -1583,13 +1639,15 @@
+@@ -1583,13 +1645,15 @@ static void handle_cp(u8 addr, u32 value, bool bigEndian) {
        vf.attrs[GX_VA_TEX4].cnt = static_cast<GXCompCnt>(bp_get(value, 1, 27));
        vf.attrs[GX_VA_TEX4].type = static_cast<GXCompType>(bp_get(value, 3, 28));
        // TEX4 frac is in VAT C
@@ -272,7 +279,7 @@ diff --git a/GXRuntime/graphics/aurora/lib/gx/command_processor.cpp b/GXRuntime/
        vf.attrs[GX_VA_TEX4].frac = static_cast<u8>(bp_get(value, 5, 0));
        vf.attrs[GX_VA_TEX5].cnt = static_cast<GXCompCnt>(bp_get(value, 1, 5));
        vf.attrs[GX_VA_TEX5].type = static_cast<GXCompType>(bp_get(value, 3, 6));
-@@ -1600,8 +1658,9 @@
+@@ -1600,8 +1664,9 @@ static void handle_cp(u8 addr, u32 value, bool bigEndian) {
        vf.attrs[GX_VA_TEX7].cnt = static_cast<GXCompCnt>(bp_get(value, 1, 23));
        vf.attrs[GX_VA_TEX7].type = static_cast<GXCompType>(bp_get(value, 3, 24));
        vf.attrs[GX_VA_TEX7].frac = static_cast<u8>(bp_get(value, 5, 27));
@@ -284,7 +291,7 @@ diff --git a/GXRuntime/graphics/aurora/lib/gx/command_processor.cpp b/GXRuntime/
      }
      // Array base addresses (0xA0-0xAF)
      else if (addr >= 0xA0 && addr <= 0xAF) {
-@@ -1798,6 +1857,8 @@
+@@ -1798,6 +1863,8 @@ static void handle_xf(const u8* data, u32& pos, u32 size, bool bigEndian) {
            std::memcpy(&p4, &s_rawProj[4], 4);
            std::memcpy(&p5, &s_rawProj[5], 4);
            u32 projType = s_rawProj[6];
@@ -293,7 +300,7 @@ diff --git a/GXRuntime/graphics/aurora/lib/gx/command_processor.cpp b/GXRuntime/
            g_gxState.projType = static_cast<GXProjectionType>(projType);
            // Reconstruct 4x4 projection matrix from 6 params
            auto& proj = g_gxState.proj;
-@@ -1815,14 +1876,14 @@
+@@ -1815,14 +1882,14 @@ static void handle_xf(const u8* data, u32& pos, u32 size, bool bigEndian) {
              proj.m1[2] = p3;
              proj.m3[2] = -1.0f;
            }
@@ -310,7 +317,7 @@ diff --git a/GXRuntime/graphics/aurora/lib/gx/command_processor.cpp b/GXRuntime/
          break;
        default:
          // TexGen config (0x40-0x4F) and post-transform (0x50-0x5F)
-@@ -1830,6 +1891,7 @@
+@@ -1830,6 +1897,7 @@ static void handle_xf(const u8* data, u32& pos, u32 size, bool bigEndian) {
            u32 tcIdx = reg - 0x40;
            if (tcIdx < MaxTexCoord) {
              auto& tcg = g_gxState.tcgs[tcIdx];
@@ -318,7 +325,7 @@ diff --git a/GXRuntime/graphics/aurora/lib/gx/command_processor.cpp b/GXRuntime/
              bool proj = bp_get(val, 1, 1) != 0;
              u32 form = bp_get(val, 1, 2);
              u32 tgType = bp_get(val, 3, 4);
-@@ -1860,14 +1922,15 @@
+@@ -1860,14 +1928,15 @@ static void handle_xf(const u8* data, u32& pos, u32 size, bool bigEndian) {
              } else if (tgType == 2) {
                tcg.src = GX_TG_COLOR0;
              }
@@ -336,7 +343,7 @@ diff --git a/GXRuntime/graphics/aurora/lib/gx/command_processor.cpp b/GXRuntime/
            }
          } else {
  #ifndef NDEBUG
-@@ -2148,6 +2211,14 @@
+@@ -2148,6 +2217,14 @@ static void draw_prim(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, const u8* da
    if (pos + totalStreamBytes > size)
      UNLIKELY { handle_draw_overrun(totalStreamBytes, data, pos, size); }
  
@@ -351,10 +358,18 @@ diff --git a/GXRuntime/graphics/aurora/lib/gx/command_processor.cpp b/GXRuntime/
    // Dereference indexed attributes on the CPU: the draw continues as a direct one
    const bool deref = aurora_deref_indexed && streamVtxSize != vtxSize;
    const u8* vertexSource = data + pos;
-@@ -2195,9 +2266,16 @@
+@@ -2195,9 +2272,24 @@ static void draw_prim(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, const u8* da
      ranges = array_ranges(arraySizes, &rangesReused);
    }
    static const bool mergeIndexed = std::getenv("AURORA_NO_INDEXED_MERGE") == nullptr;
++  if (g_gxState.sidesDirty) {
++    static const bool reuse = std::getenv("AURORA_NO_SIDES_REUSE") == nullptr;
++    g_gxState.sidesOnly = reuse && !g_gxState.stateDirty;
++    g_gxState.sidesDirty = false;
++    g_gxState.stateDirty = true;
++  } else {
++    g_gxState.sidesOnly = false;
++  }
 +  // A strip that culls the other side than the draw before joins it with two corners of each triangle swapped: a model
 +  // that fades in changes sides from strip to strip, and each change was a draw of its own.
 +  const bool swapCorners = g_gxState.cullMode != g_gxState.drawCullMode;
@@ -369,7 +384,7 @@ diff --git a/GXRuntime/graphics/aurora/lib/gx/command_processor.cpp b/GXRuntime/
    if (canMerge && indexed) {
      canMerge = rangesReused;
      for (size_t i = 0; canMerge && i < ranges.vaRanges.size(); ++i) {
-@@ -2205,6 +2283,10 @@
+@@ -2205,6 +2297,10 @@ static void draw_prim(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, const u8* da
      }
    }
  
@@ -380,7 +395,7 @@ diff --git a/GXRuntime/graphics/aurora/lib/gx/command_processor.cpp b/GXRuntime/
    // Push raw vertex data to buffer. Merged draws must remain byte-contiguous with the previous range.
    gfx::Range vertRange = gfx::push_verts(vertexSource, totalVtxBytes, canMerge ? 0 : 4);
    pos += totalStreamBytes;
-@@ -2215,12 +2297,19 @@
+@@ -2215,12 +2311,19 @@ static void draw_prim(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, const u8* da
      u32 numIndices = 0;
      gfx::Range idxRange;
      const bool hadIndexRange = lastDraw->idxRange.size != 0;
@@ -401,7 +416,7 @@ diff --git a/GXRuntime/graphics/aurora/lib/gx/command_processor.cpp b/GXRuntime/
        idxRange = gfx::push_indices(handle_draw_idx_buf.data(), handle_draw_idx_buf.size(), hadIndexRange ? 0 : 4);
        handle_draw_idx_buf.clear();
      }
-@@ -3259,6 +3348,7 @@
+@@ -3259,6 +3362,7 @@ static void push_gx_draw(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, gfx::Rang
                     g_gxState.alphaCompare.ref1);
      }
    }
@@ -409,7 +424,38 @@ diff --git a/GXRuntime/graphics/aurora/lib/gx/command_processor.cpp b/GXRuntime/
    // Build pipeline, bind groups, and push draw command
    PipelineConfig config{};
    populate_pipeline_config(config, prim, fmt);
+@@ -3327,15 +3431,27 @@ static void push_gx_draw(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, gfx::Rang
+   auto& entry = cached_shader_entry(config.shaderConfig);
+   const ShaderInfo& info = entry.info;
+   const auto pipelineHash = entry.pipeline_hash(config);
+-  resolve_sampled_textures(info);
++  // Only the side to cull is another than the last draw's: its textures stand, as they do for a draw merged into it
++  const auto* sameTextures = std::exchange(g_gxState.sidesOnly, false) && !logicOpDst &&
++                                     info.sampledTextures == g_gxState.drawTextures &&
++                                     info.sampledIndTextures == g_gxState.drawIndTextures
++                                 ? gfx::get_last_draw_command<DrawData>()
++                                 : nullptr;
++  if (sameTextures == nullptr) {
++    resolve_sampled_textures(info);
++  }
++  g_gxState.drawTextures = info.sampledTextures;
++  g_gxState.drawIndTextures = info.sampledIndTextures;
+   if (logicOpDst) {
++    g_gxState.drawTextures.reset(); // its slot isn't the game's
++    g_gxState.drawIndTextures.set();
+     GXTexObj_ obj{};
+     obj.mWidth = webgpu::g_frameBuffer.size.width;
+     obj.mHeight = webgpu::g_frameBuffer.size.height;
+     obj.mFormat = GX_TF_RGBA8;
+     g_gxState.textures[LogicOpDstTexMap] = gfx::TextureBind{obj, logicOpDst};
+   }
+-  const auto bindGroups = build_bind_groups(info);
++  const auto bindGroups = sameTextures != nullptr ? sameTextures->bindGroups : build_bind_groups(info);
+   const auto pipeline = gfx::gx_pipeline_ref(config, pipelineHash);
+ 
+   uint32_t instanceCount = 1;
 diff --git a/GXRuntime/graphics/aurora/lib/gx/gx.hpp b/GXRuntime/graphics/aurora/lib/gx/gx.hpp
+index ee0a661..9297cf3 100644
 --- a/GXRuntime/graphics/aurora/lib/gx/gx.hpp
 +++ b/GXRuntime/graphics/aurora/lib/gx/gx.hpp
 @@ -12,6 +12,7 @@
@@ -420,11 +466,17 @@ diff --git a/GXRuntime/graphics/aurora/lib/gx/gx.hpp b/GXRuntime/graphics/aurora
  #include <cfloat>
  
  #define M_PIF 3.14159265358979323846f
-@@ -308,6 +309,7 @@
+@@ -308,6 +309,13 @@ struct GXState {
    GXProjectionType projType; // for GXGetProjectionv
    FogState fog;
    GXCullMode cullMode = GX_CULL_BACK;
 +  GXCullMode drawCullMode = GX_CULL_BACK; // the last pushed draw's (see draw_prim)
++  // Local (fork): the side to cull changed since the last pushed draw. While nothing else did (stateDirty), its textures
++  // and bind groups hold for the next draw too (push_gx_draw): a screen that breaks into 1,536 pieces changes sides at
++  // each piece, and each asked again whether the game had written over the copied picture.
++  bool sidesDirty = false;
++  bool sidesOnly = false; // for the draw being pushed
++  std::bitset<MaxTextures> drawTextures, drawIndTextures; // the last pushed draw's
    u8 lineWidth = 0;
    u8 pointSize = 0;
    GXTexOffset lineTexOffset = GX_TO_ZERO;
