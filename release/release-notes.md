@@ -33,7 +33,7 @@ Shorter waits around battles, smoother 60 fps, and less work for your device.
 
 - **Cutscenes:** 16 more shots no longer show the edge of the set, such as the shops on Sailors' Island and Vyse's house ([#10](https://github.com/ogdanimal/SkiesOfArcadiaLegends-Recomp/issues/10)).
 - **Effects:** more of them reach the sides of the picture, such as Galcian's flames and Grendel's glow.
-- **4:3 screens:** if you never chose a picture shape, a 4:3 screen now starts with the original 4:3 in full screen. This can also happen on Android if you had picked 16:9. You can change it with **Graphics → Widescreen**.
+- **4:3 screens:** if you never chose a picture shape, a 4:3 screen now starts with the original 4:3 in full screen. This can also happen on Android if you had picked 16:9. You can change it with **Graphics → Picture**.
 
 ## Fixed
 
@@ -42,6 +42,7 @@ Shorter waits around battles, smoother 60 fps, and less work for your device.
 - **Save states at 6x resolution:** saving no longer fails right before or after a world map battle.
 - **Full disk:** if your disk is full, the game no longer empties your memory card save or your settings. It can't write the new save then, and it doesn't tell you yet. Free some space and save again.
 - **Small screens:** the launcher window now fits on laptops with a small or enlarged screen.
+- **Windows PCs with Intel Iris Xe graphics:** grey, red or white blocks no longer show up around some battle effects.
 
 ## Steam Deck
 
@@ -50,7 +51,7 @@ Shorter waits around battles, smoother 60 fps, and less work for your device.
 
 ## Android
 
-- **Steadier picture:** one late picture no longer holds up the next one.
+- **Steadier picture on devices with a Snapdragon chip:** one late picture no longer holds up the next one.
 - **Settings page:** it now fits large text sizes.
 
 ## Performance
@@ -62,3 +63,6 @@ Shorter waits around battles, smoother 60 fps, and less work for your device.
 
 - Short pauses can still happen when a new place loads.
 - A save state made in this version may not load in 0.95.0.
+- **After you save, wait two seconds before you close the game.** If you close it right away, the new save can get lost. This will be fixed in the next version.
+- **Saves:** if you load an old save state and then save in the game, the next start can show an older save. Your new save is still there. We're working on a fix that brings it back.
+- **Android: let the game finish starting.** If you close it during "Preparing shaders" or in the first 10 seconds, it uses OpenGL ES from then on. To go back: **Settings → Graphics → Renderer → Vulkan**. We're working on solving this in the next release.

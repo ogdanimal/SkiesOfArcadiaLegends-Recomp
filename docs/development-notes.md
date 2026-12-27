@@ -5360,6 +5360,18 @@ with four fights, the same ones in every run:
 - It also ends a leak: every fight left its texture behind (2 MB at 1x, 8 MB at 2x, twice with in-betweens).
 - Lesson: no cache keyed by an address without holding on to the object.
 
+**Blocks of old pictures around battle effects on Intel's Iris Xe (`recompcore-aurora-intel-textures.patch`, 2026-12-27).**
+
+- Seen on a laptop with an Iris Xe (driver 32.0.101.6874), Direct3D 12 only: the sleep effect's clouds had grey, red and white blocks around them, a counter attack's flash a white
+  square behind it. Vulkan and Direct3D 11 were right there; so were an RTX 5080 and a UHD Graphics 770 (driver 32.0.101.7088) on Direct3D 12.
+- Fits a fault other projects reported for Intel's driver (gfx-rs/wgpu issues 3552 and 10651): in a new texture written by one copy, 4x4 blocks whose texels are all zero keep what the
+  memory held before. 35 to 53 % of the sleep effect's blocks are all zero.
+- It needs memory that was used and freed: a state loaded right after starting the program looked right; after some minutes of play, or with a state loaded then, it showed. Play from the start to test it.
+- Cure: two Dawn switches (textures get memory of their own; that memory is zeroed), as Dawn does for Intel's generation before, for the Xe-LP family on Direct3D 12 only (Dawn's "Gen 12 LP" list).
+  On that laptop, played from the start: without the switches faulty, with them right, twice each in turn; the first switch alone was faulty too.
+  Those players prepare their shaders once more, because the switches are part of Dawn's cache key.
+- Not new in the way textures are made, but freeing the breaks' screen copies (above) gives such memory back at each next fight and may bring it out more often (not measured). Whether 0.95.0 shows it is open.
+
 **Fewer draws (`recompcore-aurora-fewer-draws.patch`, 2026-12-25).**
 - The game sends its vertex layout, formats, texture coordinate set-up, matrices and texture places again for every few
   strips, mostly with the values that are there. Aurora took each write for a change, and each change began a new draw.
