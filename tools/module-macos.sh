@@ -13,7 +13,7 @@ TABLES=()
 [ -n "${MODULE_TABLES_INC:-}" ] &&
   TABLES=("-DMODULE_TABLES_INC=$(cd "$(dirname "$MODULE_TABLES_INC")" && pwd)/$(basename "$MODULE_TABLES_INC")")
 # The matrix routines' faster path (standalone/module/affine.cpp; SKIES_AFFINE=0 turns it off), as tools/module-linux.sh links it.
-# Apple's linker has no --wrap. So the two functions are renamed to __real_NAME in the object that defines them, which keeps its
+# Apple's linker has no --wrap. So the functions are renamed to __real_NAME in the object that defines them, which keeps its
 # own calls, and affine.S has the old names for all the others. In a copy of the folder, links but for the renamed objects: the
 # input stays as it is. A changed code generator fails here, not in the game.
 . tools/module-routines.sh
@@ -22,10 +22,18 @@ rm -rf "$OUT/affine"; mkdir -p "$OUT/affine"
 "${CXX:-c++}" "${SDK[@]}" -std=c++20 -O3 -Wall -Wextra -Werror -fPIC -fvisibility=hidden -fno-exceptions -fno-rtti \
   -fno-threadsafe-statics -ffp-contract=off "${ROUTINES[@]}" \
   -I"$PWD/lib/ModernGekko/include" -c standalone/module/affine.cpp -o "$OUT/affine/affine.o"
+"${CXX:-c++}" "${SDK[@]}" -std=c++20 -O3 -Wall -Wextra -Werror -fPIC -fvisibility=hidden -fno-exceptions -fno-rtti \
+  -fno-threadsafe-statics -ffp-contract=off "${ROUTINES[@]}" \
+  -I"$PWD/lib/ModernGekko/include" -c standalone/module/sine.cpp -o "$OUT/affine/sine.o"
 for part in $PART $VECTOR_PART; do
   "${CC:-cc}" "${SDK[@]}" -DSKIES_AFFINE_PART=func_${part}_budget -c standalone/module/affine.S -o "$OUT/affine/entry-$part.o"
 done
-python3 -I - "$GEN" "$OUT/affine/generated" "_func_${PART}_budget" "_func_${VECTOR_PART}_budget" <<'P'
+for part in $SINE_PART $COSINE_PART; do
+  "${CC:-cc}" "${SDK[@]}" -DSKIES_AFFINE_PART=func_${part}_budget -DSKIES_TRY=SkiesTrySine -c standalone/module/affine.S \
+    -o "$OUT/affine/entry-$part.o"
+done
+python3 -I - "$GEN" "$OUT/affine/generated" "_func_${PART}_budget" "_func_${VECTOR_PART}_budget" \
+  "_func_${SINE_PART}_budget" "_func_${COSINE_PART}_budget" <<'P'
 import os, struct, sys
 source, target, *names = sys.argv[1:]
 
@@ -81,7 +89,7 @@ assert not missing, f"no object defines {missing}"
 print("renamed:", ", ".join(f"{n.decode()} in {f}" for n, f in defined.items()))
 P
 GEN=$OUT/affine/generated
-TABLES+=("-DCMAKE_SHARED_LINKER_FLAGS=$OUT/affine/entry-$PART.o $OUT/affine/entry-$VECTOR_PART.o $OUT/affine/affine.o")
+TABLES+=("-DCMAKE_SHARED_LINKER_FLAGS=$OUT/affine/entry-$PART.o $OUT/affine/entry-$VECTOR_PART.o $OUT/affine/entry-$SINE_PART.o $OUT/affine/entry-$COSINE_PART.o $OUT/affine/affine.o $OUT/affine/sine.o")
 # thousands of chunk objects: the link line doesn't fit in ARG_MAX without a response file
 export CMAKE_NINJA_FORCE_RESPONSE_FILE=1
 cmake -S "$D/module-template" -B "$OUT" -G Ninja -DCMAKE_BUILD_TYPE=Release \

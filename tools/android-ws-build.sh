@@ -140,15 +140,22 @@ module() {
   $cc++ --target=aarch64-linux-android24 -std=c++20 -O3 -mtune=cortex-a77 $PREFIX_MAP -Wall -Wextra -Werror -fPIC -fvisibility=hidden \
     -fno-exceptions -fno-rtti -fno-threadsafe-statics -ffp-contract=off "${ROUTINES[@]}" \
     -Ilib/ModernGekko/include -c standalone/module/affine.cpp -o $wrap/affine.o
+  $cc++ --target=aarch64-linux-android24 -std=c++20 -O3 -mtune=cortex-a77 $PREFIX_MAP -Wall -Wextra -Werror -fPIC -fvisibility=hidden \
+    -fno-exceptions -fno-rtti -fno-threadsafe-statics -ffp-contract=off "${ROUTINES[@]}" \
+    -Ilib/ModernGekko/include -c standalone/module/sine.cpp -o $wrap/sine.o
   for part in $PART $VECTOR_PART; do
     $cc --target=aarch64-linux-android24 -DSKIES_AFFINE_PART=func_${part}_budget -c standalone/module/affine.S -o $wrap/entry-$part.o
+  done
+  for part in $SINE_PART $COSINE_PART; do
+    $cc --target=aarch64-linux-android24 -DSKIES_AFFINE_PART=func_${part}_budget -DSKIES_TRY=SkiesTrySine -c standalone/module/affine.S \
+      -o $wrap/entry-$part.o
   done
   cmake -G Ninja -S $V/module-template -B $A/module-$NAME-$id \
     -DCMAKE_TOOLCHAIN_FILE=$NDK/build/cmake/android.toolchain.cmake -DANDROID_ABI=arm64-v8a \
     -DANDROID_PLATFORM=android-24 -DGENERATED_DIR=$gen -DGXRUNTIME_DIR=$V/GXRuntime \
     -DCHASSIS_ABI_DIR=$V/Source/Core/Core/PowerPC/StaticRecomp -DGAME_ID=$id -DCMAKE_BUILD_TYPE=Release \
     -DRECOMPCORE_MODULE_ENABLE_IPO=ON -DRECOMPCORE_MODULE_OPT_LEVEL=2 "-DCMAKE_C_FLAGS=-mtune=cortex-a77 $PREFIX_MAP" \
-    "-DCMAKE_SHARED_LINKER_FLAGS=-Wl,-z,max-page-size=16384 -Wl,--wrap=func_${PART}_budget -Wl,--wrap=func_${VECTOR_PART}_budget $(realpath $wrap)/entry-$PART.o $(realpath $wrap)/entry-$VECTOR_PART.o $(realpath $wrap)/affine.o" "${tables[@]}" > $A/module-$NAME-$id.cmake.log 2>&1
+    "-DCMAKE_SHARED_LINKER_FLAGS=-Wl,-z,max-page-size=16384 -Wl,--wrap=func_${PART}_budget -Wl,--wrap=func_${VECTOR_PART}_budget -Wl,--wrap=func_${SINE_PART}_budget -Wl,--wrap=func_${COSINE_PART}_budget $(realpath $wrap)/entry-$PART.o $(realpath $wrap)/entry-$VECTOR_PART.o $(realpath $wrap)/entry-$SINE_PART.o $(realpath $wrap)/entry-$COSINE_PART.o $(realpath $wrap)/affine.o $(realpath $wrap)/sine.o" "${tables[@]}" > $A/module-$NAME-$id.cmake.log 2>&1
   ninja -C $A/module-$NAME-$id > $A/module-$NAME-$id.log 2>&1
   mkdir -p $A/jniLibs-$NAME/arm64-v8a
   $NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip --strip-debug \

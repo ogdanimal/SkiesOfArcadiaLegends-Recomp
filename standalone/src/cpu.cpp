@@ -1,4 +1,3 @@
-#include "mapdecode.h"
 // The CPU side: the recompiled module, its CPUState hooks, the dispatch loop, exceptions and the
 // special-purpose registers the module leaves to its host.
 // SPDX-License-Identifier: GPL-3.0-or-later
@@ -271,6 +270,9 @@ enum : u16
 };
 
 const StaticRecompModuleDesc* s_module = nullptr;
+// standalone/module/sine.cpp's, in a module that has them: mode, calls, from the table, kept, too late in the slice, left to the
+// routine, differ; and the first difference's kind, angle and entry
+const u64* s_sine = nullptr;
 u32 s_spr[1024];
 u8 s_locked_cache[0x4000];
 constexpr u32 LC_BASE = 0xE0000000u;
@@ -553,6 +555,7 @@ bool LoadModule(const char* path)
   }
   auto get = reinterpret_cast<StaticRecompGetModuleFn>(
       reinterpret_cast<void*>(GetProcAddress(handle, STATICRECOMP_GET_MODULE_SYMBOL)));
+  const auto* sine = reinterpret_cast<const u64*>(reinterpret_cast<void*>(GetProcAddress(handle, "skies_sine_counters")));
 #else
   void* handle = dlopen(path, RTLD_NOW | RTLD_LOCAL);
   if (!handle)
@@ -561,6 +564,7 @@ bool LoadModule(const char* path)
     return false;
   }
   auto get = reinterpret_cast<StaticRecompGetModuleFn>(dlsym(handle, STATICRECOMP_GET_MODULE_SYMBOL));
+  const auto* sine = static_cast<const u64*>(dlsym(handle, "skies_sine_counters"));
 #endif
   if (!get)
   {
@@ -582,6 +586,7 @@ bool LoadModule(const char* path)
     HintModuleCode(reinterpret_cast<const void*>(get));
 #endif
   s_module = desc;
+  s_sine = sine;
   Log("[cpu] module %s for %s: %u code ranges, %u chunks, entry %08x\n", path, desc->game_id,
       desc->num_code_ranges, desc->num_chunk_ranges, desc->entry_point);
   return true;
@@ -1188,48 +1193,6 @@ void LogPlaces(const TuningDisc& disc, const LoadWaits& waits)
 }
 constexpr u32 RESET_BUTTONS = 0x1600;
 
-// mapdecode.h, compared with the game's own code first with SKIES_MAP_DECODE=verify
-template <u32 SHIFT>
-bool MapDecode(CPUState& c, u32 pc)
-{
-  auto& a = *mapdecode::current;
-  ++a.attempts;
-  mapdecode::Step<SHIFT> s;
-  if (!s.run(c, g_ram))
-  {
-    // SKIES_MAP_DECODE_TRACE=1: where the game's code ran instead
-    static const bool trace = std::getenv("SKIES_MAP_DECODE_TRACE") != nullptr;
-    if (trace)
-      Log("[decode-left] %08x\n", pc - SHIFT);
-    return false;
-  }
-  ++a.accepted;
-  a.bytes += s.outCount - s.base;
-  a.bulk += s.groups;
-  if (mapdecode::mode != 2)
-  {
-    s.regs(c);
-    s.commit();
-    return true;
-  }
-  CPUState copy;
-  std::memcpy(&copy, &c, sizeof(copy));
-  s.regs(copy);
-  if (!s_module->dispatch(&c, pc))
-    Fatal("decoder reference dispatch failed");
-  if (!std::memcmp(&copy, &c, sizeof(copy)) && s.matches())
-    ++a.verified;
-  else if (++a.errors <= 4)
-  {
-    unsigned k = 0;
-    while (k < sizeof(c) && reinterpret_cast<u8*>(&copy)[k] == reinterpret_cast<u8*>(&c)[k])
-      ++k;
-    Log("[decode-diff] %s pc=%08x predicted=%08x/%u actual=%08x/%d byte=%u mem=%d groups=%u cr=%x/%x\n", a.name, pc, s.pc,
-        s.cycles, c.pc, -c.downcount, k, s.matches(), s.groups, s.cr, c.cr >> 28);
-  }
-  return true;
-}
-
 bool InFrameWait(const CPUState& c, u32 pc)
 {
   if (s_wait.head == 0 || !(c.msr & PPC_MSR_EE))
@@ -1364,22 +1327,14 @@ void RunCpu()
     s_module->on_state_loaded(&c);
   u64 pollTick=0,pollRuns=0,pollEnd=0,pollStride=0,folded=0;
   u32 pollKey=0;
-  const char* flag=std::getenv("SKIES_MAP_DECODE");
-  mapdecode::mode=flag && !std::strcmp(flag,"verify") ? 2 : flag && !std::strcmp(flag,"1");
   static LoadWait s_load_wait;
   const char* load_option = std::getenv("SKIES_LOAD_WAIT");
   const TuningDisc& disc = Tuning();
-  mapdecode::setup(disc);
   const bool load_wait = !(load_option && load_option[0] == '0') && FindTuningDisc(ModuleGameId());
   LoadWaits waits;
   waits.Setup(disc);
   if (FindTuningDisc(ModuleGameId()))
     LogPlaces(disc, waits);
-  const auto map_decode = disc.decoder_shift == TUNING_DISCS[1].decoder_shift ? MapDecode<TUNING_DISCS[1].decoder_shift> :
-                          disc.decoder_shift == TUNING_DISCS[2].decoder_shift ? MapDecode<TUNING_DISCS[2].decoder_shift> :
-                                                                                MapDecode<0>;
-  const u32 decoder = 0x801c6f34 + disc.decoder_shift;
-  const bool foldModel=std::getenv("SKIES_MODEL_FOLD") && !std::strcmp(std::getenv("SKIES_MODEL_FOLD"),"1");
   u64 dispatches = 0;
   while (!s_quit)
   {
@@ -1457,13 +1412,13 @@ void RunCpu()
       const bool drive = q >= 0x80004000 && q <= 0x817fff00 && !(q & 3) && Read32(q+132) == 0 && Read32(q+76) != 0 &&
                          Read32(q+68) != 1 && Read32(q) == 3 && Read32(q+16) == 1 && Read32(s_wait.queue+4) == 1;
       const u8 state = drive ? Read8(q+92) : 0;
-      if (state == 7 && !mapdecode::current)
+      if (state == 7)
       {
-        // The next part of any other packed file: a trip like the one before, as at the loading loops
+        // The next part of a packed file: a trip like the one before, as at the loading loops
         if (load_wait)
           s_load_wait.Skip(c, pc, dispatches);
       }
-      else if (state == 2 || state == 4 || (state == 7 && (!mapdecode::current->model || foldModel)))
+      else if (state == 2 || state == 4)
       {
         const auto key = q | (state >> 1);
         const auto step = g_cycles - pollTick;
@@ -1472,7 +1427,7 @@ void RunCpu()
           Log("[poll] %u: %llu dispatches, %llu cycles\n", state, static_cast<unsigned long long>(dispatches - pollRuns),
               static_cast<unsigned long long>(step));
         const bool same = key == pollKey && pollEnd == g_next_event &&
-                          (state == 7 ? (dispatches == pollRuns+disc.unpack_runs && step == disc.unpack_cycles) : (dispatches == pollRuns+disc.drive_runs && step >= 90 && step <= 160));
+                          dispatches == pollRuns+disc.drive_runs && step >= 90 && step <= 160;
         if (same && pollStride == step)
         {
           const auto turns = (g_next_event-g_cycles-1)/step;
@@ -1563,8 +1518,7 @@ void RunCpu()
       }
     }
 
-    const bool decoded = pc - decoder <= 0x54c && mapdecode::current && !s_watch_address && map_decode(c, pc);
-    if (!decoded && !s_module->dispatch(&c, pc))
+    if (!s_module->dispatch(&c, pc))
       Fatal("no recompiled code at %08x\n", pc);
     ++dispatches;
     Watch(pc);
@@ -1584,7 +1538,6 @@ void RunCpu()
     if (c.pc == s_idle_pc && s_idle_pc != 0 && g_next_event > g_cycles && g_next_event != ~0ull)
       SkipTo(c, g_next_event);
   }
-  for(const auto& a:mapdecode::assets)Log("[mapdecode] %s mode=%d refills=%u attempts=%u accepted=%u verified=%u errors=%u bytes=%u bulk=%u\n",a.name,mapdecode::mode,a.refills,a.attempts,a.accepted,a.verified,a.errors,a.bytes,a.bulk);
   Log("[mapfold] %llu trips\n", static_cast<unsigned long long>(folded));
   Log("[copyloop] mode %d: %u and %u bytes a dispatch, %llu dispatches in %llu goes; %llu checked, %llu differ\n", copyloop::mode,
       copyloop::loops[0].bytes, copyloop::loops[1].bytes, static_cast<unsigned long long>(copyloop::dispatches),
@@ -1593,6 +1546,15 @@ void RunCpu()
   Log("[vertexloop] mode %d at %08x: %llu dispatches in %llu goes, %llu to the end; %llu checked, %llu differ\n", vertexloop::mode, vertexloop::top,
       static_cast<unsigned long long>(vertexloop::dispatches), static_cast<unsigned long long>(vertexloop::goes), static_cast<unsigned long long>(vertexloop::ends),
       static_cast<unsigned long long>(vertexloop::checked), static_cast<unsigned long long>(vertexloop::errors));
+  if (s_sine)
+  {
+    unsigned long long n[10];
+    std::copy(s_sine, s_sine + 10, n);
+    Log("[sine] mode %llu: %llu calls, %llu from the table, %llu kept, %llu late in a slice, %llu left; %llu differ\n", n[0], n[1], n[2], n[3],
+        n[4], n[5], n[6]);
+    if (n[6])
+      Log("[sine] the first difference: kind %llu, angle %016llx, routine %08llx\n", n[7], n[8], n[9]);
+  }
   Log("[copyloop] heap search: %llu dispatches in %llu goes\n", static_cast<unsigned long long>(copyloop::search_dispatches),
       static_cast<unsigned long long>(copyloop::search_goes));
   Log("[places] in use: the edge %llu by the patch, %llu by us; cuts held %llu in scenes, %llu in battles\n",

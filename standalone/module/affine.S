@@ -5,8 +5,12 @@
 // rename the function to __real_ in the object that holds it, and the entry here takes its name.
 // The generated functions are LLVM fastcc (cpu, chain, route), on x86-64 and ARM64 the registers of the C convention, and end
 // in tail calls, so the fallback is a jump. (clang -O2 made this from LLVM IR; assembly, so gcc alone builds it.)
+// The sine and the cosine come through here too, with SKIES_TRY=SkiesTrySine (sine.cpp).
 #define JOIN(a, b) a##b
 #define NAME(a, b) JOIN(a, b)
+#if !defined(SKIES_TRY)
+#define SKIES_TRY SkiesTryAffine
+#endif
 #if defined(_WIN32)
 #define WRAP SKIES_AFFINE_PART
 #else
@@ -30,7 +34,7 @@ ENTRY:
 	stp	x0, x1, [sp, #16]
 	str	x2, [sp, #32]
 	mov	x29, sp
-	bl	_SkiesTryAffine
+	bl	NAME(_, SKIES_TRY)
 	mov	w9, w0
 	ldp	x0, x1, [sp, #16]
 	ldr	x2, [sp, #32]
@@ -59,7 +63,7 @@ WRAP:
 	stp	x0, x1, [sp, #16]
 	str	x2, [sp, #32]
 	mov	x29, sp
-	bl	SkiesTryAffine
+	bl	SKIES_TRY
 	mov	w9, w0
 	ldp	x0, x1, [sp, #16]
 	ldr	x2, [sp, #32]
@@ -91,7 +95,7 @@ WRAP:
 	movq	%rcx, 32(%rsp)
 	movq	%rdx, 40(%rsp)
 	movq	%r8, 48(%rsp)
-	callq	SkiesTryAffine
+	callq	SKIES_TRY
 	movq	32(%rsp), %rcx
 	movq	40(%rsp), %rdx
 	movq	48(%rsp), %r8
@@ -123,7 +127,7 @@ WRAP:
 	movq	%rdx, %rbx
 	movq	%rsi, %r14
 	movq	%rdi, %r15
-	callq	SkiesTryAffine@PLT
+	callq	SKIES_TRY@PLT
 	testl	%eax, %eax
 	je	.LBB0_2
 	popq	%rbx

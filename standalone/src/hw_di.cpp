@@ -1,4 +1,3 @@
-#include "mapdecode.h"
 // Disc interface: the DI registers and the drive commands a GameCube game sends
 // (DVDInterface.cpp: RegisterMMIO, ExecuteCommand, UpdateInterrupts). Reads complete when Dolphin's
 // drive model says (DVDMath.cpp, ScheduleReads: seeks, rotation, the CAV read speed and the 1 MiB read-ahead
@@ -148,7 +147,6 @@ u64 s_music_restored_return = 0;
 
 void ResetDriveTiming()
 {
-  mapdecode::reset();
   dspwait::reset();
   ResetReadBuffer();
   s_phase = BattleDrive::Normal;
@@ -204,7 +202,6 @@ void ObserveBattle()
   if (s_phase == next)
     return;
   ResetReadBuffer();
-  mapdecode::reset();
   s_phase = next;
   const char* prefetch = std::getenv("SKIES_RETURN_PREFETCH");
   s_prefetch_pending = next == BattleDrive::Battle && prefetch && std::string_view(prefetch) == "1";
@@ -759,15 +756,6 @@ bool DmaRead(u64 disc_offset, u32 source_length)
       VideoReleaseDeferred();
     const auto start = timing ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
     const bool ok = dst && DiscRead(disc_offset, dst, length, timing ? &stats : nullptr);
-    static const bool model = []{
-      const char* value=std::getenv("SKIES_MODEL_TRIAL");
-      return value && std::string_view(value)=="1";
-    }();
-    const bool returning = ok && s_battle_enabled && s_phase == BattleDrive::Returning;
-    u64 at = 0;
-    const std::string file = returning || (ok && model && s_battle_enabled) ? DiscPathAt(disc_offset, &at) : std::string();
-    const bool entryModel = ok && model && s_battle_enabled && at >= 0x10 && file == "mg000.mld";
-    mapdecode::request(returning, entryModel, file, at, length, s_dimar);
     if (timing)
     {
       const auto elapsed = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start);
@@ -913,9 +901,7 @@ std::string DiTuningReport()
                      ", map return " + std::to_string(s_return_reads) + ", ship entry " + std::to_string(s_ship_reads) +
                      ", battle entry " + std::to_string(s_entry_reads) + ", battle return " + std::to_string(s_back_reads) +
                      ", world map " + std::to_string(s_world_reads) + ", map change " + std::to_string(s_change_reads) + ", map models " + std::to_string(s_model_reads) +
-                     ", menu files " + std::to_string(s_menu_reads) + ", script banks " + std::to_string(s_bank_reads) + ", unpacked:";
-  for (const mapdecode::Asset& a : mapdecode::assets)
-    text += std::string(" ") + a.name + " " + std::to_string(a.accepted);
+                     ", menu files " + std::to_string(s_menu_reads) + ", script banks " + std::to_string(s_bank_reads);
   return text;
 }
 
@@ -1004,7 +990,6 @@ void DiDoState(StateIO& p)
   if (p.Reading())
   {
     ResetDriveTiming();
-    mapdecode::reset();
     // Native DoAll has already restored RAM. Never reuse a pre-load deadline.
     s_music_restored_battle = s_battle_enabled && Read32(Tuning().map) == 99 && Read32(Tuning().mode) == 7;
   }
