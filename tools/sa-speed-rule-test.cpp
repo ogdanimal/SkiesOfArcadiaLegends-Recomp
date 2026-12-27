@@ -18,6 +18,7 @@ struct Result
   int gaps = 0, changes = 0, tail_changes = 0, downs = 0, last = 0, low = 99, tail_low = 99, tail_high = 0;
   double settled = 0;
 };
+constexpr double WALL_WORK = 2.5;
 struct Scene
 {
   int wanted = 8;
@@ -29,8 +30,9 @@ struct Scene
   bool saves_power = false;  // the clock follows the work: nothing to spare to be seen
   double noise = 0;
   int wall = 99;  // from this speed on (quarters) the graphics chip needs WALL_WORK times as long
+  double wall_until = 1e9;  // seconds
+  double wall_work = WALL_WORK;
 };
-constexpr double WALL_WORK = 2.5;
 Result Run(SpeedRule& rule, const Scene& s)
 {
   Result r;
@@ -67,7 +69,7 @@ Result Run(SpeedRule& rule, const Scene& s)
     phase += q;
     const int pictures = static_cast<int>(phase / 8);
     phase -= pictures * 8;
-    double work = FIXED + pictures * (s.work(t) - FIXED + s.noise * d(rng)) * (q >= s.wall ? WALL_WORK : 1);
+    double work = FIXED + pictures * (s.work(t) - FIXED + s.noise * d(rng)) * (q >= s.wall && t < s.wall_until ? s.wall_work : 1);
     work = std::max(0.5, work);
     wall += work;
     const double deadline = start + (f + 1) * FIELD;
@@ -192,6 +194,38 @@ int main()
     SpeedRule rule;  // easy at normal speed, the graphics chip far too slow above it
     const Result r = Run(rule, {.wanted = wanted, .work = [](double) { return 14.0; }, .wall = 5});
     Check("a graphics chip that only holds normal speed", r.missing < 500 && r.tail_changes < 80 && r.tail < 1.1 && r.downs <= 6, r);
+  }
+  {
+    SpeedRule rule;  // two minutes in a fight that not even the lowest cap holds, then an easy one with one stop
+    const auto heavy = Steady(190), easy = Steady(80);
+    int before = 0, low = 99;
+    const Result r = Run(rule, {.seconds = 200, .work = [&, heavy, easy](double t) {
+                                  const int cap = rule.caps[SpeedRule::Battle].cap;
+                                  if (t < 150)
+                                    before = cap;
+                                  else
+                                    low = std::min(low, cap);
+                                  return (t < 120 ? heavy(t) : easy(t)) + (t >= 150 && t < 150.016 ? 200.0 : 0.0);
+                                },
+                                .kind = [](double) { return SpeedRule::Battle; }, .settle = [](double t) { return t >= 120 && t < 120.02; }});
+    Check("a stop long after a fight far too heavy", before == 8 && low == 8, r);
+  }
+  {
+    SpeedRule rule;  // the graphics chip holds only normal speed for five minutes, then a door to an easy place
+    double back = 0;
+    const Result r = Run(rule, {.seconds = 900, .work = [&, easy = Steady(60)](double t) {
+                                  if (t > 300 && back == 0 && rule.caps[SpeedRule::Field].cap == 8)
+                                    back = t;
+                                  return easy(t);
+                                },
+                                .settle = [](double t) { return t >= 300 && t < 300.02; }, .wall = 5, .wall_until = 300, .wall_work = 6});
+    Check("tries that failed don't hold back a new place", back > 0 && back < 310, r);
+  }
+  {
+    SpeedRule rule;  // heavy and light parts of one place, 15 s each
+    const auto heavy = Steady(125), light = Steady(60);
+    const Result r = Run(rule, {.seconds = 600, .work = [heavy, light](double t) { return std::fmod(t, 30) < 15 ? heavy(t) : light(t); }});
+    Check("the same step down again and again is said once", r.downs <= 2, r);
   }
   {
     SpeedRule rule;

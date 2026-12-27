@@ -46,6 +46,8 @@ struct SpeedRule
   static constexpr double MOST_BUSY = 0.85;      // of the time, at the speed it goes up to
   static constexpr double LATE = 0.2;            // seconds behind before the cap falls: a single stop isn't the device
   static constexpr double FORGET = 300;          // seconds until a failed speed may be tried in one step again
+  static constexpr double NEW_PLACE = 60;        // the same, in a new place
+  static constexpr double SAY_AGAIN = 300;       // seconds until the same step down is worth the same message again
   static constexpr double TRY_FIRST = 30, TRY_MOST = 600;  // seconds without time to spare before a try
 
   struct Cap
@@ -63,6 +65,8 @@ struct SpeedRule
     double held = 0;         // seconds of play since the try
     double since_down = 1e9;
     bool tell = false;       // stepped down, not said yet
+    int told = 99;           // the lowest cap said lately
+    double told_for = 0;     // seconds of play since then
   };
   Cap caps[Kinds];
   double settling = SETTLE;
@@ -88,7 +92,14 @@ struct SpeedRule
       kind = in.kind;
       settling = SETTLE;
       c.given = c.cap;
-      c.calm = c.room = 0;
+      c.calm = c.room = c.late_for = 0;
+      // What failed there may hold here: tried anew, but once a minute at most (a door every few seconds)
+      if (c.failed_for > NEW_PLACE)
+      {
+        c.failed = 99;
+        c.failed_for = 0;
+        c.wait = TRY_FIRST;
+      }
     }
     if (in.wanted <= 4)
       return in.wanted;
@@ -99,15 +110,21 @@ struct SpeedRule
       return gives;
     settling = std::max(0.0, settling - dt);
     c.since_down += dt;
+    if (c.told != 99 && (c.told_for += dt) > SAY_AGAIN)
+      c.told = 99;
     if (c.tell && c.since_down > 2)
     {
       c.tell = false;
-      stepped_down = true;
+      // Between a heavy and a light part of one place the same step down comes back every time: said once
+      stepped_down = c.cap < c.told;
+      if (stepped_down)
+        c.told = c.cap, c.told_for = 0;
     }
     if (settling > 0)
       return gives;
     c.given += (gives - c.given) * dt;
-    c.late_for = in.late > GIVE_FROM_MS ? c.late_for + dt : std::max(0.0, c.late_for - dt);
+    // (no further than it matters: minutes behind at the lowest cap would make the next single stop count, much later)
+    c.late_for = in.late > GIVE_FROM_MS ? std::min(c.late_for + dt, 2 * LATE) : std::max(0.0, c.late_for - dt);
     if (c.failed != 99 && (c.failed_for += dt) > FORGET)
       c.failed = 99;
     const int least = in.kind >= Battle ? 5 : 4;  // a battle doesn't switch 60 fps on and off
