@@ -5186,7 +5186,7 @@ void WidenEdges(const Frame* frame)
       const int value = env ? std::atoi(env) : 0;
       return value == 2 ? 1.0f : value >= 10 && value <= 99 ? value / 100.0f : 0.0f;
     }();
-    const float share = on && frame ? (test > 0.0f ? test : Mode() == 2 ? 0.85f : 0.5f) : 0.0f;
+    const float share = on && frame ? (test > 0.0f ? test : Mode() == 2 ? 1.0f : 0.5f) : 0.0f;
     if (Read32(WS_TURN) != std::bit_cast<u32>(share))
       Write32(WS_TURN, std::bit_cast<u32>(share));
     if (frame)
@@ -5201,7 +5201,7 @@ void WidenEdges(const Frame* frame)
     // (from 0.1 degrees on; over 50 it is another shot)
     if (turn > 0.0017 && turn < 0.873 && across > 0.05 && across < 20.0 && up > 0.05 && up < 20.0)
     {
-      const double back = turn * (Mode() == 2 ? 0.85 : 0.5);
+      const double back = turn * (Mode() == 2 ? 1.0 : 0.5);
       const auto wider = [&](double side) { return std::tan(std::min(std::atan(side) + back, 1.5)) / side; };
       edge = static_cast<float>(std::min(std::max(wider(across), wider(up)), 1.6));
     }
