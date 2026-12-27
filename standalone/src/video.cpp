@@ -935,8 +935,9 @@ static void PlaceWindow()
     height = static_cast<int>(height * fit);
     SDL_SetWindowSize(window, width, height);
   }
-  SDL_SetWindowPosition(window, area.x + left + std::max(0, (free_width - width) / 2),
-                        area.y + top + std::max(0, (free_height - height) / 2));
+  const int x = area.x + left + std::max(0, (free_width - width) / 2), y = area.y + top + std::max(0, (free_height - height) / 2);
+  SDL_SetWindowPosition(window, x, y);
+  Log("[video] window %dx%d at %d,%d (free area %dx%d)\n", width, height, x, y, area.w, area.h);
 }
 #endif
 
@@ -1016,6 +1017,10 @@ bool VideoInit(bool headless)
 #if !defined(__ANDROID__) && !defined(__APPLE__)
   aurora_set_backend_filter([](AuroraBackend api) { return GpuStartAttempt(BackendName(api)); });
 #endif
+#if defined(_WIN32)
+  if (!w && !h)
+    aurora_set_window_created(PlaceWindow);  // before it is seen, and before the graphics take its size
+#endif
   if (!dol_aurora_initialize(1, argv, &config))
   {
     Log("[video] Aurora could not initialize its window or GPU device\n");
@@ -1038,10 +1043,6 @@ bool VideoInit(bool headless)
     return false;
   }
   aurora_backend_set_guest_address_resolver(ResolveGuestAddress, nullptr);
-#if defined(_WIN32)
-  if (!w && !h)
-    PlaceWindow();
-#endif
   // config.ini's Screen (the launcher's Fullscreen)
   if (g_window.fullscreen)
     if (SDL_Window* window = MainWindow())

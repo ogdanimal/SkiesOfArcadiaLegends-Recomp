@@ -1,0 +1,61 @@
+diff --git a/GXRuntime/graphics/aurora/include/aurora/aurora.h b/GXRuntime/graphics/aurora/include/aurora/aurora.h
+index 39e30f5..3da8aa4 100644
+--- a/GXRuntime/graphics/aurora/include/aurora/aurora.h
++++ b/GXRuntime/graphics/aurora/include/aurora/aurora.h
+@@ -166,6 +166,8 @@ uint32_t aurora_get_msaa_modes(uint32_t* modes, uint32_t capacity);
+ 
+ /* Optional startup hook. False skips a backend before window or driver initialization. */
+ void aurora_set_backend_filter(bool (*filter)(AuroraBackend));
++/* Optional startup hook. Called with each new window, still hidden and before the graphics take its size: a host places it here. */
++void aurora_set_window_created(void (*callback)(void));
+ AuroraBackend aurora_get_backend();
+ 
+ /*
+diff --git a/GXRuntime/graphics/aurora/lib/aurora.cpp b/GXRuntime/graphics/aurora/lib/aurora.cpp
+index 38801c4..bc20cb1 100644
+--- a/GXRuntime/graphics/aurora/lib/aurora.cpp
++++ b/GXRuntime/graphics/aurora/lib/aurora.cpp
+@@ -606,6 +606,7 @@ const AuroraEvent* aurora_update() { return aurora::update(); }
+ bool aurora_begin_frame() { return aurora::begin_frame(); }
+ void aurora_end_frame() { aurora::end_frame(); }
+ void aurora_set_backend_filter(bool (*filter)(AuroraBackend)) { aurora::s_backendFilter = filter; }
++void aurora_set_window_created(void (*callback)(void)) { aurora::window::set_created_callback(callback); }
+ 
+ AuroraBackend aurora_get_backend() { return aurora::g_config.desiredBackend; }
+ void aurora_set_native_window(void* window, uint32_t width, uint32_t height) {
+diff --git a/GXRuntime/graphics/aurora/lib/window.cpp b/GXRuntime/graphics/aurora/lib/window.cpp
+index 4ab3d2a..5f236c2 100644
+--- a/GXRuntime/graphics/aurora/lib/window.cpp
++++ b/GXRuntime/graphics/aurora/lib/window.cpp
+@@ -273,6 +273,9 @@ const AuroraEvent* poll_events() {
+   return g_events.data();
+ }
+ 
++static void (*s_createdCallback)() = nullptr;
++void set_created_callback(void (*callback)()) { s_createdCallback = callback; }
++
+ bool create_window(AuroraBackend backend) {
+   SDL_WindowFlags flags = SDL_WINDOW_HIGH_PIXEL_DENSITY;
+ #if TARGET_OS_IOS || TARGET_OS_TV
+@@ -325,6 +328,9 @@ bool create_window(AuroraBackend backend) {
+   }
+   SDL_SetWindowMinimumSize(g_window, 640, 480);
+   set_window_icon();
++  if (s_createdCallback != nullptr) {
++    s_createdCallback();
++  }
+   return true;
+ }
+ 
+diff --git a/GXRuntime/graphics/aurora/lib/window.hpp b/GXRuntime/graphics/aurora/lib/window.hpp
+index c22dc35..ee7cc7c 100644
+--- a/GXRuntime/graphics/aurora/lib/window.hpp
++++ b/GXRuntime/graphics/aurora/lib/window.hpp
+@@ -33,6 +33,7 @@ bool initialize_event_watch();
+ bool push_custom_event(CustomEvent eventType);
+ void shutdown();
+ bool create_window(AuroraBackend backend);
++void set_created_callback(void (*callback)());
+ bool create_renderer();
+ void destroy_window();
+ void show_window();
