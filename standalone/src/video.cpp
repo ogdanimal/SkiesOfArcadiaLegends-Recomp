@@ -43,6 +43,7 @@ extern "C" int restore_disposable(const void*, unsigned, void*, unsigned);
 #include <SDL3/SDL_video.h>
 #include <aurora/aurora.h>
 #include <aurora/gfx.h>
+#include <aurora/texture.hpp>
 #include <dolphin/gx.h>
 #include <dolphin/pad.h>
 #include <dolphin/vi.h>
@@ -460,6 +461,53 @@ void Present(int slot)
   UpdateSurfaceSize();
 }
 
+// SKIES_PICTURE_LOG=1, measuring only: who was late with which picture. Kept in memory (6 minutes at 60 fps) and written
+// at the end, so the writing disturbs nothing; read it with docs' pics.py. Times are steady_clock, in us.
+//   C / T / R  a frame's copy, a retrace, the 60 fps replay: its guest time on the clock, posted, begun, done
+//              C: game frame, the game's time (ms), its waits for pictures so far (us), pipelines made / asked for,
+//                 the pack's textures and their uploads so far (us)
+//              R: 1 = an in-between was made
+//   S          a picture went to the screen
+//   D          a disc read on the game's thread: begun, done, bytes
+struct PictureEvent
+{
+  char what;
+  s64 t[4];
+  u64 n[6];
+};
+constexpr u32 PICTURE_EVENTS = 1 << 17;
+std::unique_ptr<PictureEvent[]> s_picture_events;
+std::atomic<u32> s_picture_count{0};
+
+s64 Micros(std::chrono::steady_clock::time_point t)
+{
+  return std::chrono::duration_cast<std::chrono::microseconds>(t.time_since_epoch()).count();
+}
+
+void PictureAdd(const PictureEvent& e)
+{
+  const u32 i = s_picture_count.fetch_add(1, std::memory_order_relaxed);
+  if (i < PICTURE_EVENTS)
+    s_picture_events[i] = e;
+}
+
+void PictureLogWrite()
+{
+  if (!s_picture_events)
+    return;
+  const u32 n = std::min(s_picture_count.load(), PICTURE_EVENTS);
+  for (u32 i = 0; i < n; ++i)
+  {
+    const PictureEvent& e = s_picture_events[i];
+    Log("[pic] %c %lld %lld %lld %lld %llu %llu %llu %llu %llu %llu\n", e.what, static_cast<long long>(e.t[0]),
+        static_cast<long long>(e.t[1]), static_cast<long long>(e.t[2]), static_cast<long long>(e.t[3]),
+        static_cast<unsigned long long>(e.n[0]), static_cast<unsigned long long>(e.n[1]),
+        static_cast<unsigned long long>(e.n[2]), static_cast<unsigned long long>(e.n[3]),
+        static_cast<unsigned long long>(e.n[4]), static_cast<unsigned long long>(e.n[5]));
+  }
+  Log("[pic] end: %u events, %u kept\n", s_picture_count.load(), n);
+}
+
 // On the render worker after each present: the interval between presents, as the Dolphin build's
 // [present-pacing] (>20 / >25 ms counts with 60 fps; Skies presents 30 frames a second otherwise, so
 // then >40 / >50 ms)
@@ -469,6 +517,8 @@ void PresentDone()
   static PacingWindow window;
   const auto now = std::chrono::steady_clock::now();
   const bool sixty = s_retrace_presents.load(std::memory_order_relaxed);
+  if (PictureLogOn())
+    PictureAdd({'S', {Micros(now), 0, 0, 0}, {sixty, 0, 0, 0, 0, 0}});
   if (last.time_since_epoch().count() != 0)
     PacingAdd(window, std::chrono::duration<double, std::milli>(now - last).count(), "present-pacing", "interval",
               sixty ? 20.0 : 40.0, sixty ? 25.0 : 50.0);
@@ -1093,8 +1143,33 @@ void AudioResetPacket()
 #endif
 }
 
+bool PictureLogOn()
+{
+#ifdef SKIES_STANDALONE_AURORA
+  static const bool on = [] {  // (at first use: Android sets the environment in main)
+    if (!std::getenv("SKIES_PICTURE_LOG"))
+      return false;
+    s_picture_events = std::make_unique<PictureEvent[]>(PICTURE_EVENTS);
+    return true;
+  }();
+  return on;
+#else
+  return false;
+#endif
+}
+
+void PictureLogRead([[maybe_unused]] std::chrono::steady_clock::time_point begun, [[maybe_unused]] u32 bytes)
+{
+#ifdef SKIES_STANDALONE_AURORA
+  PictureAdd({'D', {Micros(begun), 0, 0, Micros(std::chrono::steady_clock::now())}, {bytes, 0, 0, 0, 0, 0}});
+#endif
+}
+
 void VideoShutdown()
 {
+#ifdef SKIES_STANDALONE_AURORA
+  PictureLogWrite();
+#endif
   AudioResetPacket();
   WavClose();
 #ifdef SKIES_STANDALONE_AURORA
@@ -1380,6 +1455,8 @@ void VideoPrepareShaders()
       {
         MenuShaderProgress(width, height, done, done + queued, touch);
         shown = true;
+        if (now - start >= std::chrono::seconds(4))
+          CrashTestAt("shaders");
       }
     }
     Present(-1);
@@ -2311,16 +2388,17 @@ void FrameEndVideo(const FrameEnd& end)
 }
 
 // The frame's 60 fps replay (interp60.cpp), after the copy and the next frame's tokens
-void ReplayVideo()
+bool ReplayVideo()  // whether an in-between was made
 {
   const int kept = InterpReplayVideo();
   if (!s_disp.empty())
-    return;  // FrameMode 2: the frame joined the timeline's
+    return kept == 1;  // FrameMode 2: the frame joined the timeline's
   if (kept == 1 && !s_shown.empty())
     s_shown.back().interp = true;
   if (InterpTrace() && kept >= 0 && !s_shown.empty())
     Log("[interp-trace] frame %llu replayed: %s\n", static_cast<unsigned long long>(s_shown.back().frame),
         kept == 1 ? "in-between kept" : "no in-between");
+  return kept == 1;
 }
 }  // namespace
 #endif
@@ -2414,7 +2492,21 @@ void VideoFrameEnd()
     s_shown_field = s_fields;
   s_retrace_presents_wanted = end.interp.wanted && !end.interp.display;
   s_disp_cap.store(SettingGet(SettingFile::Main, "Skies", "MaxFrameRate", 0), std::memory_order_relaxed);
-  if (LateTrace())
+  if (PictureLogOn())
+    VideoPost([end, posted = std::chrono::steady_clock::now(), game_ms = Now() * 1000 / CPU_HZ,
+               waited = VideoWaited()] {
+      const auto begun = std::chrono::steady_clock::now();
+      FrameEndVideo(end);
+      const AuroraStats* stats = aurora_get_stats();
+      const aurora::texture::ReplacementStats pack = aurora::texture::replacement_stats();
+      PictureAdd({'C',
+                  {Micros(end.wall), Micros(posted), Micros(begun), Micros(std::chrono::steady_clock::now())},
+                  {end.frame, game_ms,
+                   static_cast<u64>(std::chrono::duration_cast<std::chrono::microseconds>(waited).count()),
+                   (u64{stats->createdPipelines} << 32) | stats->queuedPipelines, pack.loaded,
+                   static_cast<u64>(pack.uploadMsTotal * 1000)}});
+    });
+  else if (LateTrace())
     VideoPost([end, posted = std::chrono::steady_clock::now()] {
       const auto begun = std::chrono::steady_clock::now();
       FrameEndVideo(end);
@@ -2425,7 +2517,9 @@ void VideoFrameEnd()
   if (end.interp.wanted && !end.interp.display)  // (FrameMode 2: the timeline's at the frame end)
     VideoPostDeferred([wall = end.wall] {
       const auto begun = std::chrono::steady_clock::now();
-      ReplayVideo();
+      const bool made = ReplayVideo();
+      if (PictureLogOn())
+        PictureAdd({'R', {Micros(wall), 0, Micros(begun), Micros(std::chrono::steady_clock::now())}, {made, 0, 0, 0, 0, 0}});
       if (LateTrace())
         LateTraceLine("replay", wall, begun, begun, -1.0);
     });
@@ -2440,21 +2534,22 @@ void VideoFrameEnd()
   if (VideoStats() && (s_frames % 600) == 0)
   {
     static std::chrono::steady_clock::time_point s_last_wall = std::chrono::steady_clock::now();
-    static std::chrono::steady_clock::duration s_last_busy{}, s_last_present{};
+    static std::chrono::steady_clock::duration s_last_busy{}, s_last_present{}, s_last_waited[3]{};
     const auto now = std::chrono::steady_clock::now();
     const auto ms = [](std::chrono::steady_clock::duration d) {
       return std::chrono::duration<double, std::milli>(d).count() / 600;
     };
     Log("[video-stats] ms per frame: wall %.2f; the game's thread waited %.2f at tokens, %.2f at frame "
         "ends, %.2f on a full queue; the video thread worked %.2f (%.2f in present calls)\n",
-        ms(now - s_last_wall), ms(s_waited[0]), ms(s_waited[1]), ms(s_waited[2]), ms(VideoBusy() - s_last_busy),
+        ms(now - s_last_wall), ms(s_waited[0] - s_last_waited[0]), ms(s_waited[1] - s_last_waited[1]),
+        ms(s_waited[2] - s_last_waited[2]), ms(VideoBusy() - s_last_busy),
         ms(VideoPresentTime() - s_last_present));
     Log("[video-stats] arrays about to change: %u, waited for %u\n", s_array_fences, s_array_waits);
     s_array_fences = s_array_waits = 0;
     s_last_wall = now;
     s_last_busy = VideoBusy();
     s_last_present = VideoPresentTime();
-    s_waited[0] = s_waited[1] = s_waited[2] = {};
+    std::copy(std::begin(s_waited), std::end(s_waited), std::begin(s_last_waited));  // (s_waited counts on: VideoWaited)
   }
   if (VideoQuitRequested())
     RequestQuit();
@@ -2747,6 +2842,17 @@ void VideoRetrace()
     return;
   PostDeferred();  // the replay before the presents
   const auto wall = WallForGuest(Now());
+  if (PictureLogOn())
+  {
+    VideoPost([wall, posted = std::chrono::steady_clock::now()] {
+      const auto begun = std::chrono::steady_clock::now();
+      RetraceVideo(wall);
+      PictureAdd({'T',
+                  {Micros(wall), Micros(posted), Micros(begun), Micros(std::chrono::steady_clock::now())},
+                  {0, 0, 0, 0, 0, 0}});
+    });
+    return;
+  }
   if (LateTrace())
   {
     VideoPost([wall, posted = std::chrono::steady_clock::now()] {
@@ -3184,7 +3290,7 @@ void AudioPushSamples(const s16* samples, u32 frames)
         aurora_backend_audio_reserve_next_push();
       if (trace)
       {
-        // Values are cumulative. The video wait totals reset at each stats report.
+        // Values are cumulative
         const auto ms = [](auto d) { return std::chrono::duration<double, std::milli>(d).count(); };
         double cpu = -1;
 #if defined(__linux__)

@@ -32,6 +32,10 @@ void LogAlsoToFile(const std::string& path);
 int LogFileFd();  // the log file's descriptor (-1: none; stderr is 2)
 // crash.cpp: a crash's report into the log (and a minidump on Windows) beside USER/Logs
 void CrashHandlerInstall(const std::string& logs_dir);
+// A crash writes "crash" into this open file first (-1: none): the Android renderer safeguard's marker (main.cpp)
+void CrashMarkInto(int fd);
+// Tests: crashes here when SKIES_CRASH_AT names this point ("vulkan", "shaders", "background")
+void CrashTestAt(const char* point);
 // main.cpp: USER/Logs/skies-standalone.log kept as .1.log before a start writes a new one (.2, .3 older)
 void RotateLogs(const std::string& logs_dir);
 // The game has shown its first frames: the renderer started (main.cpp, Vulkan's crash safeguard on Android)
@@ -320,6 +324,8 @@ constexpr u32 ARAM_SIZE = 0x01000000;
 
 void DiInit();
 void DiPicture();  // every frame end
+bool PictureLogOn();  // SKIES_PICTURE_LOG=1 (video.cpp)
+void PictureLogRead(std::chrono::steady_clock::time_point begun, u32 bytes);  // the game's thread, after a disc read
 void DiObserveField();
 std::string DspTuningReport();  // copies out of sound memory the game stood still for (hw_dsp.cpp)
 std::string DiTuningReport();  // how often each part of the Steam Deck tuning in hw_di.cpp acted

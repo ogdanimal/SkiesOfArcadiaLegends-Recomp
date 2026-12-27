@@ -814,7 +814,10 @@ void Execute()
     {
       const u32 length = s_dilength < s_cmd[2] ? s_dilength : s_cmd[2];
       latency = ReadLatency(static_cast<u64>(s_cmd[1]) << 2, length);
+      const auto begun = std::chrono::steady_clock::now();
       error = !DmaRead(static_cast<u64>(s_cmd[1]) << 2, s_cmd[2]);
+      if (PictureLogOn())
+        PictureLogRead(begun, length);
       static const bool s_trace = std::getenv("SKIES_DI_TRACE") != nullptr;
       if (s_trace)
         Log("[di] read %llx +%x to %08x (%.3f s) %s\n", static_cast<unsigned long long>(s_cmd[1]) << 2,

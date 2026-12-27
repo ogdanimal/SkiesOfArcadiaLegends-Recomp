@@ -2297,6 +2297,9 @@ const RegionAddress FIELD_STATE{0x80311AEC, 0x8031517C, 0x8031156C};  // 8: a sc
 const RegionAddress DRIVE_FATAL{0x80347A18, 0x8034B0F0, 0x80347490};    // the drive has given up: "turn the power off"
 const RegionAddress DRIVE_COMMAND{0x80347A00, 0x8034B0D8, 0x80347478};  // the command block the drive works on, or 0
 constexpr double CARD_QUIET_SECONDS = 10.0;
+// One that came due in a fight or on the way to another scene fell on the very first picture after it, where the game has
+// the most to do. It waits until play has gone on for this long
+constexpr std::chrono::seconds PLAY_QUIET{5};
 
 // The disc error screen is up, whichever of its messages, or the drive looks at the disc again after one. The game asks
 // DVDGetDriveStatus, which is this: a read that failed leaves the drive waiting in state 11, with the fatal flag at 0
@@ -2353,8 +2356,11 @@ void Poll()
     s_due = now + Interval(minutes);
     return;
   }
-  if (now < s_due || s_mode != Mode::Closed || g_state_request || Read32(GAME_MODE) != 6 ||
-      InShipBattle() || NotPlay() || CardSecondsSinceLastAccess() < CARD_QUIET_SECONDS)
+  static Clock::time_point s_not_play = now;
+  if (Read32(GAME_MODE) != 6 || InShipBattle() || NotPlay())
+    s_not_play = now;
+  if (now < s_due || s_mode != Mode::Closed || g_state_request || now - s_not_play < PLAY_QUIET ||
+      CardSecondsSinceLastAccess() < CARD_QUIET_SECONDS)
     return;
   s_due = now + Interval(minutes);
   char stamp[32];

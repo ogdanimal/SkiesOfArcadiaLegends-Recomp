@@ -5422,3 +5422,201 @@ commands, special attacks and its end. Both switches showed, about 0.1 s each, s
 
 **Test at the settings players use:** every pacing test ran at battle speed 1x. (`showngaps.py` in our test tools follows the pictures
 really shown, on and off; the older one looked at the refreshes only and saw nothing at 2x.)
+
+## Shorter waits at map changes, menus and sound banks (v0.95.2, 2026-12-27)
+Marks: **[run]** = seen in a run. **[not run]** = only read or built, nothing has shown it yet; take the mark out when a run has.
+
+The game often stops its picture and waits for the disc drive. Most of that time is the drive's jumps, not the reading. Reads that a
+standing or black picture waits for now come without the jump (`WithoutSeek` in `hw_di.cpp`). They still take the time of their bytes.
+
+| What | Switch (0 = the drive's own timing) | Counter in `[tuning] acted: ... reads:` |
+|---|---|---|
+| Sound banks a scene's script waits for (command 0x45) | `SKIES_SCRIPT_BANKS` | `script banks` |
+| Files of the save menu, the chart, a shop, the discoveries, the bounties | `SKIES_MENU_FILES` | `menu files` |
+| A new map's script and tables | `SKIES_MAP_ENTRY` | `map change` |
+| The player's and the map's models | `SKIES_MAP_MODELS` | `map models` |
+| The same two for the scenes from 200 up | `SKIES_MAP_SCENES` | the same two |
+| The way to the world map | `SKIES_WORLD_ENTRY` | `world map` |
+
+**Measured [run]:** the same route through five maps on the three discs, switches on against off, with the same files and bytes. USA, in the game's
+own time, from the first read of the script to the last file (Europe and Japan are within 0.1 s of it):
+
+| To | Before | Now |
+|---|---|---|
+| `me111b` | 1.54 s | 0.50 s |
+| `me101b` | 1.90 s | 0.61 s |
+| `me107a` | 1.87 s | 0.70 s |
+| `me004a` | 2.67 s | 0.87 s |
+| `me099k` (world map) | 5.16 s | 1.10 s |
+
+- New Game, script banks: 10 reads on the USA and European discs, 16 on the Japanese **[run]**. USA: pictures that stood 180 ms or longer went from
+  12 to 8, together from 5.1 to 4.3 s.
+- Four other arrivals, on a PC, unthrottled, in the game's time **[run]**: `me002b` 2.36 to 0.85 s, `me101b` 1.85 to 0.61, `me004a` 3.36 to 1.52,
+  `me099a` (world map) 3.96 to 0.85.
+- Menu files: the chart's files are counted (7 reads in one USA run) **[run]**. From the first to the last read, USA, Linux **[run]**:
+  save menu 360 to 11 ms, chart 177 to 22 ms. A shop, the discoveries and the bounties: **[not run]**.
+- The whole intro with `SKIES_MAP_SCENES` on, three discs **[run]**. The pauses over 50 ms between the start of the first scene and the scenes after
+  the first fight (without the fight's own two): USA seven, 1.19 s together, to two of 0.11 s; Japan seven, 1.25 s, to three of 0.19 s.
+- Sound at a map change: **[not run]**, eight phone runs are prepared. The runs above drew on the processor at 0.27 to 0.43 of real speed, so the sound ran out all the time, with the
+  switches on and off. It takes a run at full speed, best on a phone.
+
+**What must stay slow, and how it is told apart:**
+
+- A file that a running script asks for keeps the drive's time. The USA intro stalls when a model of `me299a` comes too soon. So the map rules end when
+  the field runs (state 8), and 299 and the chapter menu 355 stay out.
+- Command 0xF8 asks for some of the same banks as 0x45 and doesn't wait. The name can't tell them apart, but the calls on the stack can:
+  `ScriptBankRead` looks for the return into command 0x45 (`script_bank` in `tuning_disc.h`).
+- The way back from a fight has rules of its own, so the map rules ask first whether one is on.
+- The world map's rule ends one second after the last of its files. Later pieces come in while the ship sails, and nothing waits for them.
+- After these reads the drive counts as being at the file (`s_keep_place`). Else the next file, often right behind it, pays for a jump
+  that it never paid before.
+- Three scripts have capitals on the disc: `ME199F.sct`, `ME355A.sct`, `ME398A.sct`. The way back from a fight missed them. **[not run]**
+
+**All fixed press times move.** With these on, a run is seconds earlier after the first map change. To compare with an older recording,
+set all six switches to 0.
+
+## `[places]`: is every address still what the program takes it for? (v0.95.2, 2026-12-27)
+- Speed-ups look for places in the game's code. When a new game patch moves one, the speed-up stops acting and nobody is told. One was dead
+  for weeks that way.
+- At the start `LogPlaces` (`cpu.cpp`) checks each place in `tuning_disc.h` and the three calls the game patch takes over for the menu:
+  `[places] 24 of 24 as expected`, on all three discs **[run]**. A wrong one is named with its address.
+- At the end: `[places] in use: the edge N by the patch, N by us; cuts held N in scenes, N in battles`. The edge counts were seen acting **[run]**.
+  So were the held cuts: 3 in scenes in the USA intro of 265 s, 1 in battles in another run **[run]**.
+- `SKIES_PLACES_BREAK=1` makes one check fail, to test the test: 23 of 24, the changed place is named, and the game plays on **[run]**.
+- **Lesson:** the first version said 23 of 24, since the check itself looked one instruction too early. A failed place may be the check's fault: look at the code first.
+
+## Saves, settings and states on a full disk (v0.95.2, 2026-12-27)
+Before, the game said "Saving completed." although the file never reached the disk. Marks stand at each point.
+
+- **The game's save** (`hw_memcard.cpp`): a write that fails is told ("Your save is NOT on the disk. Is the disk full?") and tried again every
+  10 seconds. When it works: "Your save is on the disk now." **[run]**, with the test switch, not with a really full disk
+  - The next try is on the wall clock and in no save state. A state that held it would put its old card over a newer save.
+  - After a state is loaded, the card is written only once the game writes to it.
+  - On closing, a desktop window asks to free some space and tries once more **[not run]**. Not on Android, and not in the Steam Deck's Gaming Mode, until
+    a box was closed there with its controls.
+  - A save half written by the game counts as neither good nor failed.
+- **Settings:** one message, "Settings can't be saved. Is the disk full?", then none until a save works again. On a really full disk the old settings
+  file stays whole **[run]**; the message itself was not looked at.
+- **States:** a message without file names; the reason is in the log. An automatic one says "Auto-save failed". Both, and the one for the settings, seen on the screen with a full disk **[run]**.
+- **Auto-saves:** the oldest goes only when the new one is written. Before, it went first. Full disk, ten failed ones: the three old ones stayed **[run]**. (the full disk run had no older ones; `q212.sh B` now has three)
+- **The launcher** (`moderngekko-launcher-disk-full.patch`): the same question. Start writes nothing that didn't change, so a full disk no longer stops
+  the game from starting. "Reset" is only said when it was. Settings whole, message clear, no unfinished file, the game starts **[run]**.
+- An unfinished `.tmp` is deleted. One case keeps it: the save is whole and only the renaming failed.
+- The imported Dreamcast files and the texture pack's text files are closed before the program believes they were written
+  (`recompcore-string-file-full-disk.patch`, `texture_pack_file.h`).
+- **Nothing half made goes to the disk [not run].** The game deletes the old save, makes a new file, fills it and marks it last. Closing the game or
+  loading a state in between stored that moment: the old save became `.deleted` or half a file (v0.95.1 too). Now only a whole save is written then
+  (`SaveWhole`: the comment's address is set and the words add up to 0). Log: `[card] closed in the middle of a save: the file from before stays`.
+- **A save is on the disk 20 ms after the game's last write [not run]**, not a second later (`FLUSH_SOON`). Android may end an app in the background
+  without a word, so nothing may wait for that moment. There is no write in the background event itself: it comes on the picture's thread, and the card
+  belongs to the game's.
+- **Order:** the launcher's part belongs with or after the save's message. Else the game starts on a full disk and a lost save stays silent.
+
+| Test | How |
+|---|---|
+| `SKIES_CARD_FAIL=1` **[run]** | the first write fails: `written 1, failed 1, tried again 1, still missing 0` |
+| `SKIES_CARD_FAIL=99` **[run]**, without the box | all fail: one message a save, `still missing 1`, the box on closing |
+| Counter | `[card] saves written N, failed N, tried again N, still missing N` |
+
+## A save that hid behind an older one (v0.95.2, 2026-12-27)
+- **The fault, in v0.95.1 too [run]:** load a state from before a slot's first save, then save in that slot. The state's list didn't know the file, so the
+  new save got a name with one more 0 (`...LEGENDS.0000.gci`). The next start took the first of the two: the old one.
+- Now it goes under the save's own name, as on a card. The old file is kept beside it as `.replaced` (`hw_memcard.cpp`). The next start loads the
+  new one **[run]**. Log: `[card] NAME is there from another time: kept as NAME.replaced`.
+- **Kept files are numbered** (`.replaced`, `.replaced2`, ...) and never written over or deleted **[not run]**. Before, the second save from the same state
+  wrote over the first kept file. A state that knows an older save of the slot keeps the newer file too (`KeepAside`).
+  - If the old file can't be kept, it stays, and the new save goes into `...LEGENDS.0000.gci`. The game says so. The next start makes it the save's own
+    file and the old one `.older`. Test: `SKIES_CARD_KEEP_FAIL=N`, the first N files can't be kept.
+  - The start reads only `.gci`, so kept files are never offered and cost no time.
+- Before a state is loaded, what the game saved in the last second goes to the disk first (`CardBeforeStateLoad`). **[run]**
+- A write planned before the load is dropped, so an old save can't land on a newer one. **[run]** v0.95.1 fails both.
+- **Folders that already hold two files of one save** are put right at the start (`MergeDoubles`). The newer one gets the save's own name, the other is kept
+  as `.older`. Nothing is deleted. **[run]**
+  - The file's date decides, not the time inside the save: after a state was loaded, the game's clock goes on from the state's time, so the newer save
+    can hold the earlier time. Only files dated within 10 seconds of each other go by the time inside.
+  - A state from v0.95.1 may still know the longer name. Loading it now turns the name into the save's own. **[run]**
+
+## Game files that go away while playing (v0.95.2, 2026-12-27)
+
+- When a memory card or a drive was pulled out, the program gave the game zeros instead of its file, and the game crashed later somewhere else.
+- A read of the disc's own file that comes back short is now tried again with the file opened anew: at once, then every 250 ms for up to 3 seconds
+  (`ReadOwnFile` in `disc.cpp`). Meant for a card or a USB drive that answers a moment late.
+  - Six failed reads, there again at the seventh, and the game went on **[run]**. A real sleep with a real card: **[not run]**.
+- Then it is a read error, and the game shows its own error screen **[run]**.
+  - Only the first such read waits. The ones after it try twice, until one is good again.
+- A file that is already shorter than on the disc when the game starts is no pulled card: one log line (`is shorter than on the disc`) and zeros for the
+  rest, as in v0.95.1, without the wait **[not run]**.
+- The copies the program serves in place of a file may be shorter than the original. They still get zeros at the end.
+- **Held together for half a second**, B, X and Start restart the console on that screen, as on a GameCube. B alone does nothing. The program now starts
+  again, three discs **[run]**; before, the game stood in an endless loop. Only a change of
+  bit 0 at PI 0x24 counts, bit 2 is the drive's own reset (`hw_pi.cpp`).
+- **When the files are back, the game goes on by itself**, three discs **[run]** (`CloseLidWhenReadable` in `hw_di.cpp`).
+  - After a read error the game's drive library waits for the lid to open and close. It never asks again by itself, and nobody here has a lid.
+  - So the failed read is tried quietly once a second. When it works, the lid "closes": the library looks at the disc and reads anew.
+  - All of it is in the drive's registers. A state made on the error screen goes on too **[run]**.
+  - Log: `[di] the disc can be read again: the game reads anew`.
+- Files missing at the start: a window says so. The exit code 20 keeps the launcher from showing a second message. **[not run]**
+- **No automatic save** in the title's films, in the game over scene or on the error screen (`NotPlay` in `menu.cpp`). They run in the field's mode and could push
+  out the good ones. **[run]**, USA, one a second: 17 in play, none in the game over scene, the title screen or its film (v0.95.1: 1, 1 and 37).
+  Three discs, one every 10 s: 10, 3 and 6, all in play. The error screen: **[run]**.
+  - The game over scene leaves by asking for a scene that doesn't exist (`me002z`): for its last frames the map is 2, not 90, and one automatic save came
+    through. So the field state must be 8, "a scene runs". That also keeps them out of a scene change. **[run]**: 0, before that change 1.
+  - **Lesson:** the "fatal" flag of the drive library stays 0 after a read error. The error screen follows the state in the drive's command block (11 = the disc
+    could not be read), so `DriveError` reads that. The first version read only the flag and went on saving the dead screen.
+  - One automatic save can still fall in the moment of the error, before the state is 11. Loaded, it goes on by itself, three discs **[run]**.
+- Test: `SKIES_DISC_FAIL=+20:6` (late, the game goes on), `+20:40` (error screen, back after about 13 s), `+20` (error screen, then the restart). Log: `[disc] NAME: N of M bytes`,
+  `[pi] the game restarts the console: starting again`. A run with `--seconds` or `--headless` only ends there. Normal play must show neither line.
+
+## A battle on its way to 2x at 60 fps (v0.95.2, 2026-12-27)
+- 60 fps stays on during the climb only with time to spare. That was asked during the climb, which takes that time itself. On a middle device the
+  answer flipped.
+- Now it is asked once, at normal speed: the game's thread must sleep more than 55% (`InterpClimbSpare`). That answer holds for the climb.
+- A climb that falls behind is the last with 60 fps in that fight.
+- What began at speed starts recording only after one second there, since the share still holds the slower pictures before it.
+- Log with `SKIES_SOUND_TRACE=1`: `[interp] climb with 60 fps` or `without`, `(one fell behind)`. `SKIES_INTERP_SWITCH=0`: as before v0.95.1.
+- **[not run]:** no log shows the line yet. Test on a middle device: new, old, old, new.
+
+## Sparks of one object are told apart at 60 fps (v0.95.2, 2026-12-27)
+- One object of `eff_sparcAnim` draws several sparks (a scene's beams and splinters), each only while its middle is on the screen. When one went and
+  another came in the same picture, the in-between paired the two: a beam stood in front of the ship for one in-between (`me017h`).
+- Each spark has a size of its own. The game puts it in the object's work area before it draws the spark, and now it is part of the name
+  the draws are paired by (`SparkOf`, `PairName` in `interp60.cpp`).
+- **[run]:** the wrong in-between went from 6,332 changed pixels to 72. In eight other places, 0 of 5,104 in-betweens got better or worse.
+- `SKIES_INTERP_SPARKS=0` turns it off, to compare.
+- Probably an old fault: the pairing is unchanged since v0.95.1. It was not seen there itself.
+- Not covered: 62 emitters whose sparks all have the same size. The size can't tell those apart.
+
+## The window opens in the middle on Windows (v0.95.2, 2026-12-27)
+- The window was placed after the graphics had started, so it stood in a corner for the first seconds.
+- Aurora now calls the program with each new window while it is hidden, before the graphics take its size (`aurora_set_window_created`,
+  `recompcore-aurora-window-created.patch`).
+- Log: `[video] window WxH at X,Y (free area WxH)`. **[run]** on one PC: `window 1707x960 at 1066,581 (free area
+  3840x2088)`, the middle with its frame. At 150% and on a second screen: **[not run]**.
+
+## V-Sync by the screen's rate: a trial, off (v0.95.2, 2026-12-27)
+- At 60 fps on a 60 Hz screen without V-Sync, two pictures can fall into one refresh, and one of them is lost.
+- One laptop, one town, 60.02 Hz: 12.0% lost without V-Sync, 3 of 34,253 with it, at the same speed **[run]**. The delay to the screen went from 10 to
+  17 or 18 ms. That was the V-Sync setting players already have.
+- `SKIES_VSYNC_AUTO=1` chooses by itself while the player hasn't (no `VSync` in `GFX.ini`). **[run]** on one Windows PC: on, at 59.990 Hz.
+  - On when the screen is faster than the game's fields, but less than 1.5 times. On a Mac, or with Frame rate at Display, also above that.
+  - Off on an equal or slower screen: there the queue of pictures would hold the game back.
+  - Off while the window is hidden, and never in the Steam Deck's Gaming Mode or on Android.
+- It takes plain Fifo (`recompcore-aurora-vsync-fifo.patch`). The setting's own way shows a late picture at once, torn.
+- Log: `[video] V-Sync Auto: on (the screen N Hz, the game N)` at each change. `SKIES_DISPLAY_HZ=N` stands in for the screen's rate.
+- **`SKIES_VSYNC` only counts by being there:** `SKIES_VSYNC=0` turns V-Sync on.
+- Before it can be a default: full screen, a window moved between two screens, a minimised window with music, battle speed 4x, 40 minutes.
+
+## How busy the two threads are (v0.95.2, 2026-12-27)
+- Every 5 seconds, beside the speed: `[time] game 71%, waits for pictures 4%, spare 25%; pictures 38%, present 2%`. Linux and Windows, normal speed **[run]**.
+- `game` near 100% with a speed below 1x: the processor, with the game's own work. `pictures` near 100%, or long waits: the processor, with our drawing.
+- `present` up, and much slower at 4x than at 1x: the graphics card or its driver.
+
+## Small ones (v0.95.2, 2026-12-27)
+**[not run]**, but for the mouse camera.
+
+- **Mouse camera:** a turn that was still going on is dropped at a new map, in a fight or scene, and behind the menu. Before, the camera could turn by
+  itself in the next place (`menu.cpp`). **[run]**: 45 turns before a door and none behind it (v0.95.1: 55 left over); 22 before a state was loaded, none after.
+- **A state loaded inside a held cutscene shot:** the memory of the shot before starts anew, so no picture is held for a cut that wasn't there (`s_cuts_anew`, `video.cpp`).
+- **After a state load** the coordinate count and the marks of a changing model start at 0 (`hw_gpu.cpp`).
+- **A run without a window** no longer keeps a list of all vertex arrays (`VideoCommands`, `video.cpp`).
+- **60 fps, the camera's own motion:** only parts with three float coordinates are used for it. With two, the code read past them (`interp60.cpp`).

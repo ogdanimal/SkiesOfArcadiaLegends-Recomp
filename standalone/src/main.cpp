@@ -48,6 +48,7 @@ extern "C" bool RestoreAudioActive();
 #if defined(_WIN32)
 #include <process.h>
 #else
+#include <fcntl.h>
 #include <unistd.h>
 #endif
 
@@ -681,10 +682,33 @@ bool AndroidTestHooks()
 
 // Vulkan's crash safeguard (issue #34): a driver that crashes while Vulkan starts kills the process, so the
 // fallback to OpenGL ES (taken when Vulkan merely fails) never runs. A start with Vulkan leaves a marker in the
-// app's files that goes once the game has shown its first frames (GpuStartSurvived) or main returns; a marker
-// still there at the next start means that one died first, and the Renderer setting goes to OpenGL ES (the
-// launcher reads the settings again when the game returns), with a line in the log.
+// app's files that goes once the game has shown its first frames (GpuStartSurvived) or main returns. A crash
+// writes "crash" into it (crash.cpp, every Android version); only that sends the Renderer setting to OpenGL ES
+// at the next start (the launcher reads the settings again when the game returns), with a line in the log. An
+// empty marker is a start that was ended from outside: swiped away, Android short of memory, an empty battery.
 std::string s_vulkan_marker;
+int s_vulkan_marker_fd = -1;  // stays open to the end: a late write goes to the removed file, never to another one
+
+// In the background and while the app closes the screen's surface goes away under the renderer: a crash there says
+// nothing about the driver's start. SDL calls this inside its event pump, on the video thread.
+bool SDLCALL VulkanGuardWatch(void*, SDL_Event* event)
+{
+  switch (event->type)
+  {
+  case SDL_EVENT_WILL_ENTER_BACKGROUND:
+  case SDL_EVENT_QUIT:
+  case SDL_EVENT_TERMINATING:
+    host::CrashMarkInto(-1);
+    host::CrashTestAt("background");
+    break;
+  case SDL_EVENT_DID_ENTER_FOREGROUND:
+    host::CrashMarkInto(s_vulkan_marker_fd);
+    break;
+  default:
+    break;
+  }
+  return true;
+}
 
 void VulkanCrashGuard()
 {
@@ -694,19 +718,32 @@ void VulkanCrashGuard()
   if (!dir)
     return;
   const std::string marker = std::string(dir) + "/vulkan-start-pending";
-  if (std::remove(marker.c_str()) == 0)
+  bool crashed = false;
+  if (std::FILE* f = std::fopen(marker.c_str(), "rb"))
+  {
+    char text[5] = {};
+    crashed = std::fread(text, 1, sizeof(text), f) == sizeof(text) && std::memcmp(text, "crash", sizeof(text)) == 0;
+    std::fclose(f);
+  }
+  // One that can't be removed must not switch the setting at every start
+  const bool left = std::remove(marker.c_str()) == 0;
+  if (left && crashed)
   {
     host::SettingSetString(host::SettingFile::Main, "Core", "GFXBackend", "OGL");
     host::SettingsSave();
-    host::Log("[host] renderer: the last start with Vulkan ended before its first frames (a graphics driver crash?), so "
+    host::Log("[host] renderer: the last start with Vulkan crashed before its first frames (the graphics driver?), so "
         "the Renderer setting is now OpenGL ES (Settings > Graphics > Renderer to go back)\n");
     return;
   }
-  if (std::FILE* f = std::fopen(marker.c_str(), "w"))
-  {
-    std::fclose(f);
-    s_vulkan_marker = marker;
-  }
+  if (left)
+    host::Log("[host] renderer: the last start was ended before its first frames, without a crash: Vulkan stays\n");
+  s_vulkan_marker_fd = open(marker.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+  if (s_vulkan_marker_fd < 0)
+    return;
+  s_vulkan_marker = marker;
+  host::CrashMarkInto(s_vulkan_marker_fd);
+  SDL_AddEventWatch(VulkanGuardWatch, nullptr);
+  host::CrashTestAt("vulkan");
 }
 
 void AndroidSetup(int& argc, char**& argv)
@@ -851,6 +888,7 @@ void GpuStartSurvived()
 #if defined(__ANDROID__)
   if (!s_vulkan_marker.empty())
   {
+    CrashMarkInto(-1);
     std::remove(s_vulkan_marker.c_str());
     s_vulkan_marker.clear();
   }
