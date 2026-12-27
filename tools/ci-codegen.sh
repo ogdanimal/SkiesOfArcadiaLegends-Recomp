@@ -13,7 +13,7 @@
 #                  (no DOL in any; checked)
 # The profiles are trained on Linux from the same patched DOLs and serve every target. They are keyed by
 # the code: each game has its own, and a new DOL patch needs new ones. A missing one stops this script,
-# since that build would only be slower, without a word (NO_PGO=1: goes on without). DOLRECOMP defaults to lib/ModernGekko/build/dolrecomp;
+# since that build would only be slower, without a word (NO_PGO=1: builds without). DOLRECOMP defaults to lib/ModernGekko/build/dolrecomp;
 # TARGETS (default: all of codegen-targets.txt) and REGIONS (default: "us" and each of "eu" / "jp"
 # whose main-eu.dol / main-jp.dol the secrets have) limit the run. CI runs it once per target and region.
 # The repository files the output depends on (for a cache key), besides the secrets, the target's
@@ -55,6 +55,7 @@ region() {  # region ORIGINAL_DOL DOLPATCH SUFFIX
     [ "$cpu" = - ] || envs+=("DOLRECOMP_LLVM_CPU=$cpu")
     profile=${suffix#-}; profile=$SECRETS/pgo/$prof/${profile:-us}.profdata
     [ -s "$profile" ] || [ "${NO_PGO:-0}" = 1 ] || { echo "no profile ${profile#"$SECRETS"/} for $name$suffix"; exit 1; }
+    [ "${NO_PGO:-0}" != 1 ] || profile=
     # shellcheck disable=SC2086  # args: words
     gen "$dol" "$name$suffix" "$profile" "${envs[@]}" -- $args < /dev/null
   done < "$WORK/targets"

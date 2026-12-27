@@ -1,6 +1,6 @@
 # The codegen targets (tools/ci-codegen.sh), one per line: NAME PROFILE CPU TRIPLE [DOLRECOMP ARGS...]
 #   PROFILE  the folder with the PGO profiles in the secrets' pgo/ (PROFILE/us.profdata, eu.profdata and jp.profdata);
-#            one missing stops the codegen (NO_PGO=1: goes on without)
+#            one missing stops the codegen (NO_PGO=1: builds without)
 #   CPU      DOLRECOMP_LLVM_CPU, or - for LLVM's default
 #   TRIPLE   DOLRECOMP_LLVM_TARGET
 # CI generates and caches each target and region on its own (validate.yml's codegen matrix, which

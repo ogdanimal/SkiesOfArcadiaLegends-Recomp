@@ -38,7 +38,7 @@ if ! GIT_TERMINAL_PROMPT=0 GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://gith
     git clone -q --depth 1 --branch "$BRANCH" "https://github.com/${SECRETS_REPO}.git" "$TMP/s" 2>"$TMP/err"; then
     sed -E 's#//[^@]*@#//***@#g' "$TMP/err"
     echo "FAILED -- nothing was changed. 'Repository not found' means the token's repository"
-    echo "access doesn't include $SECRETS_REPO."
+    echo "access doesn't include $SECRETS_REPO, or it has no branch $BRANCH."
     exit 1
 fi
 echo "$DOL_SHA256  $TMP/s/main.dol" | sha256sum -c --quiet - 2>/dev/null ||

@@ -222,6 +222,7 @@ jobs:
             GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $AUTH" \
             git clone -q --depth 1 --branch "$INPUTS_BRANCH" "https://${REST#*@}" "$RUNNER_TEMP/s"
           # Only this job's DOL and profile
+          mkdir -p "$RUNNER_TEMP/secrets"
           case "$REGION" in
             eu) DOL=main-eu.dol SUM=$DOL_SHA256_EU ;;
             jp) DOL=main-jp.dol SUM=$DOL_SHA256_JP ;;
