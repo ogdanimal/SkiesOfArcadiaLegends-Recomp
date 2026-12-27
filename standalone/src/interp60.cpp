@@ -46,7 +46,7 @@
 // SKIES_INTERP_RIGID (an object that moved as one rigid body, the map with the camera: its draws without a partner of
 // their shape, or that jumped, follow that motion, and a draw that doesn't follow it finds its partner by it).
 // SKIES_INTERP_TURN (a fast camera turn along its arc, DecideTurn),
-// SKIES_INTERP_CUT_FAR (=1: a jump too far for any swing is a cut in battle, whatever came before),
+// SKIES_INTERP_CUT_FAR (a jump too far for any swing is a cut in battle, whatever came before; =0: not, as in v0.95.2),
 // SKIES_INTERP_FLAT (=1: no in-between that squashes somebody who turned round in one step, =2 only counted),
 // SKIES_INTERP_CUT_ANGLE (degrees, default 18, 0 off: a camera cut has no in-between) and _CUT_MOVE (percent, 30). SKIES_INTERP_GAME_CAMERA (cuts in the field by the
 // game's own camera; =0: guessed from the draws, as in battles). SKIES_INTERP_STRICT=1 (a test, with SKIES_INTERP_T=0): what had no partner isn't drawn, so the in-between
@@ -3225,7 +3225,7 @@ void BuildPlan(const Frame& cur_frame, const Frame& prev_frame, BlendPlan* plan)
       // looks): over 120 is a cut. No other fight picture in the logs lies above 82.
       static const bool far_cuts = [] {
         const char* env = std::getenv("SKIES_INTERP_CUT_FAR");
-        return env && env[0] == '1';
+        return !env || env[0] != '0';
       }();
       if (far_cuts && cur_frame.camera_mode == 7)
         plan->cut |= turn > 75.0 || move > 0.25;
