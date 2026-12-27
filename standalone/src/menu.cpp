@@ -1864,7 +1864,7 @@ int RuledSpeed(Place place, int wanted, bool choosing, int& allowed)
   const int gives = std::min(ruled, most);
   if (special)
     return std::max(gives, 5);  // (as in GiveWay)
-  if (place == Place::Battle)
+  if (place == Place::Battle && now - s_battle_since >= std::chrono::milliseconds(600))
   {
     const std::chrono::duration<double> step = std::min<Clock::duration>(now - s_give_poll, std::chrono::milliseconds(50));
     s_at_speed += step;
