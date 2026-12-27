@@ -1,0 +1,230 @@
+diff --git a/GXRuntime/graphics/aurora/lib/gx/gx.cpp b/GXRuntime/graphics/aurora/lib/gx/gx.cpp
+index 84ee79f..04669e9 100644
+--- a/GXRuntime/graphics/aurora/lib/gx/gx.cpp
++++ b/GXRuntime/graphics/aurora/lib/gx/gx.cpp
+@@ -27,6 +27,8 @@
+ #include <xxhash.h>
+ #include <tracy/Tracy.hpp>
+ 
++#include <algorithm>
++#include <array>
+ #include <atomic>
+ #include <bit>
+ #include <cfloat>
+@@ -34,6 +36,8 @@
+ #include <memory>
+ #include <mutex>
+ #include <optional>
++#include <system_error>
++#include <thread>
+ #include <utility>
+ #include <vector>
+ 
+@@ -929,6 +933,13 @@ struct PaddedCopy {
+   u32 height = 0;
+   u32 revision = UINT32_MAX;
+   u64 ramFingerprint = 0;
++  // What the base was made from (base_from_same): all of the memory's hash, not a sample's
++  u64 baseHash = 0;
++  const void* baseData = nullptr;
++  u32 baseFormat = 0;
++  u32 baseWidth = 0, baseHeight = 0;    // the texture's texels
++  u32 copyWidth = 0, copyHeight = 0;    // the copy's, in padded texels
++  u32 copyTexelsX = 0, copyTexelsY = 0;  // and in the texture's
+ };
+ static absl::flat_hash_map<const gfx::TextureRef*, PaddedCopy> s_paddedCopies;
+ 
+@@ -956,7 +967,17 @@ static void upload_padded_base(const gfx::TextureRef& dst, const GXTexObj_& obj,
+   }
+   const u32 w = dst.size.width;
+   const u32 h = dst.size.height;
+-  std::vector<u32> scaled(static_cast<size_t>(w) * h);
++  // Local (fork): only the two parts the copy doesn't cover, right of it and below it. The whole texture is 75 MB at 6x,
++  // 60% of it under the copy: a fight's first picture took 50 ms here, twice (the replay has a texture of its own).
++  const u32 sideWidth = copyWidth < w ? w - copyWidth : 0;
++  const u32 sideRows = sideWidth != 0 ? std::min(copyHeight, h) : 0;
++  const u32 belowRows = copyHeight < h ? h - copyHeight : 0;
++  const size_t sideTexels = static_cast<size_t>(sideWidth) * sideRows;
++  const size_t texels = sideTexels + static_cast<size_t>(w) * belowRows;
++  if (texels == 0) {
++    return;
++  }
++  const auto scaled = std::make_unique_for_overwrite<u32[]>(texels);
+   const auto* src = reinterpret_cast<const u8*>(converted.data.data());
+   // Texel-centre aligned: output texel x samples source x' = (x + 0.5) * width / w - 0.5, clamped
+   struct Tap {
+@@ -996,48 +1017,118 @@ static void upload_padded_base(const gfx::TextureRef& dst, const GXTexObj_& obj,
+   // Bilinear filtering is separable. Keep the first axis in 16 bits
+   // (255 * 256 fits), then do the second axis with the original full precision.
+   // Reuse the vertical result for every horizontal sample in the output row.
+-  std::vector<u16> vertical(static_cast<size_t>(width) * 4);
+-  for (u32 y = 0; y < h; ++y) {
+-    const u32 start = y < copyHeight ? copyWidth : 0;
+-    if (start >= w) continue;
+-    const u8* r0 = src + static_cast<size_t>(ys[y].i0) * width * 4;
+-    const u8* r1 = src + static_cast<size_t>(ys[y].i1) * width * 4;
+-    const u32 fy = ys[y].f;
+-    const auto& xmap = y < copyHeight ? xsBeside : xs;
+-    const u32 first = y < copyHeight ? sideMin : 0;
+-    for (u32 i = first * 4; i < width * 4; ++i)
+-      vertical[i] = static_cast<u16>(r0[i] * (256 - fy) + r1[i] * fy);
+-    auto* out = scaled.data() + static_cast<size_t>(y) * w;
+-    for (u32 x = start; x < w; ++x) {
+-      const auto& t = xmap[x];
+-      const u16* a = vertical.data() + t.i0 * 4;
+-      const u16* b = vertical.data() + t.i1 * 4;
++  const auto stretch = [&](u32 fromRow, u32 toRow) {
++    std::vector<u16> vertical(static_cast<size_t>(width) * 4);
++    for (u32 y = fromRow; y < toRow; ++y) {
++      const u32 start = y < copyHeight ? copyWidth : 0;
++      if (start >= w) continue;
++      const u8* r0 = src + static_cast<size_t>(ys[y].i0) * width * 4;
++      const u8* r1 = src + static_cast<size_t>(ys[y].i1) * width * 4;
++      const u32 fy = ys[y].f;
++      const auto& xmap = y < copyHeight ? xsBeside : xs;
++      const u32 first = y < copyHeight ? sideMin : 0;
++      for (u32 i = first * 4; i < width * 4; ++i)
++        vertical[i] = static_cast<u16>(r0[i] * (256 - fy) + r1[i] * fy);
++      auto* out = y < copyHeight ? scaled.get() + static_cast<size_t>(y) * sideWidth
++                                 : scaled.get() + sideTexels + static_cast<size_t>(y - copyHeight) * w;
++      for (u32 x = start; x < w; ++x) {
++        const auto& t = xmap[x];
++        const u16* a = vertical.data() + t.i0 * 4;
++        const u16* b = vertical.data() + t.i1 * 4;
+ #if defined(__SSE2__)
+-      const auto pair = _mm_unpacklo_epi16(_mm_loadl_epi64(reinterpret_cast<const __m128i*>(a)),
+-                                           _mm_loadl_epi64(reinterpret_cast<const __m128i*>(b)));
+-      // Center the unsigned samples for signed multiply-add. Add back
+-      // 32768 * 256 along with the original final rounding constant.
+-      const auto centered = _mm_xor_si128(pair, _mm_set1_epi16(-32768));
+-      const auto coeff = _mm_set1_epi32(static_cast<int>((t.f << 16) | (256 - t.f)));
+-      const auto sum = _mm_madd_epi16(centered, coeff);
+-      const auto result = _mm_srli_epi32(_mm_add_epi32(sum, _mm_set1_epi32(0x808000)), 16);
+-      const auto packed = _mm_packs_epi32(result, result);
+-      out[x] = static_cast<u32>(_mm_cvtsi128_si32(_mm_packus_epi16(packed, packed)));
++        const auto pair = _mm_unpacklo_epi16(_mm_loadl_epi64(reinterpret_cast<const __m128i*>(a)),
++                                             _mm_loadl_epi64(reinterpret_cast<const __m128i*>(b)));
++        // Center the unsigned samples for signed multiply-add. Add back
++        // 32768 * 256 along with the original final rounding constant.
++        const auto centered = _mm_xor_si128(pair, _mm_set1_epi16(-32768));
++        const auto coeff = _mm_set1_epi32(static_cast<int>((t.f << 16) | (256 - t.f)));
++        const auto sum = _mm_madd_epi16(centered, coeff);
++        const auto result = _mm_srli_epi32(_mm_add_epi32(sum, _mm_set1_epi32(0x808000)), 16);
++        const auto packed = _mm_packs_epi32(result, result);
++        out[x - start] = static_cast<u32>(_mm_cvtsi128_si32(_mm_packus_epi16(packed, packed)));
+ #else
+-      auto* dstPixel = reinterpret_cast<u8*>(&out[x]);
+-      for (u32 c = 0; c < 4; ++c)
+-        dstPixel[c] = static_cast<u8>((a[c] * (256 - t.f) + b[c] * t.f + 32768) >> 16);
++        auto* dstPixel = reinterpret_cast<u8*>(&out[x - start]);
++        for (u32 c = 0; c < 4; ++c)
++          dstPixel[c] = static_cast<u8>((a[c] * (256 - t.f) + b[c] * t.f + 32768) >> 16);
+ #endif
++      }
++    }
++  };
++  // Local (fork): each row stands alone. From 3x on (20 ms on one core at 6x) three helpers take a part each.
++  constexpr size_t PartTexels = 1u << 20;
++  if (texels <= PartTexels) {
++    stretch(0, h);
++  } else {
++    constexpr u32 Parts = 4;
++    // Rows with the same number of texels in each part: a row beside the copy is shorter than one below it
++    const auto row_at = [&](size_t texel) {
++      return texel < sideTexels ? static_cast<u32>(texel / sideWidth)
++                                : h - belowRows + static_cast<u32>((texel - sideTexels) / w);
++    };
++    std::array<std::thread, Parts - 1> helpers;
++    u32 from = 0;
++    for (u32 i = 0; i < Parts; ++i) {
++      const u32 to = i + 1 == Parts ? h : std::max(from, row_at(texels * (i + 1) / Parts));
++      if (i + 1 == Parts) {
++        stretch(from, to);
++      } else {
++        try {
++          helpers[i] = std::thread(stretch, from, to);
++        } catch (const std::system_error&) {
++          stretch(from, to);
++        }
++      }
++      from = to;
++    }
++    for (auto& helper : helpers) {
++      if (helper.joinable()) {
++        helper.join();
++      }
+     }
+   }
+   if (bgra) {
+-    for (u32& texel : scaled) {
+-      auto* c = reinterpret_cast<u8*>(&texel);
+-      std::swap(c[0], c[2]);
++    for (size_t i = 0; i < texels; ++i) {
++      const u32 t = scaled[i];
++      scaled[i] = (t & 0xFF00FF00u) | ((t >> 16) & 0xFFu) | ((t & 0xFFu) << 16);
+     }
+   }
+-  gfx::queue_texture_upload_data(reinterpret_cast<const uint8_t*>(scaled.data()), w * 4, h,
+-                                 wgpu::TexelCopyTextureInfo{.texture = dst.texture}, wgpu::Extent3D{w, h, 1});
++  if (sideTexels != 0) {
++    gfx::queue_texture_upload_data(reinterpret_cast<const uint8_t*>(scaled.get()), sideWidth * 4, sideRows,
++                                   wgpu::TexelCopyTextureInfo{.texture = dst.texture, .origin = {copyWidth, 0, 0}},
++                                   wgpu::Extent3D{sideWidth, sideRows, 1});
++  }
++  if (belowRows != 0) {
++    gfx::queue_texture_upload_data(reinterpret_cast<const uint8_t*>(scaled.get() + sideTexels), w * 4, belowRows,
++                                   wgpu::TexelCopyTextureInfo{.texture = dst.texture, .origin = {0, copyHeight, 0}},
++                                   wgpu::Extent3D{w, belowRows, 1});
++  }
++}
++
++// Local (fork): the replay has copies of its own, so the base of a picture the game had just made was decoded and
++// stretched again for it. Another padded texture's base from the same memory is copied on the graphics chip instead.
++// AURORA_PADDED_BASE_SHARE=0: made again, as before.
++static bool base_from_same(const PaddedCopy& to) noexcept {
++  static const bool on = [] {
++    const char* env = std::getenv("AURORA_PADDED_BASE_SHARE");
++    return env == nullptr || env[0] != '0';
++  }();
++  if (!on) {
++    return false;
++  }
++  for (const auto& [_, from] : s_paddedCopies) {
++    if (&from == &to || !from.texture || from.revision == UINT32_MAX || from.baseHash != to.baseHash ||
++        from.baseData != to.baseData || from.baseFormat != to.baseFormat || from.baseWidth != to.baseWidth ||
++        from.baseHeight != to.baseHeight || from.copyWidth != to.copyWidth || from.copyHeight != to.copyHeight ||
++        from.copyTexelsX != to.copyTexelsX || from.copyTexelsY != to.copyTexelsY || from.width != to.width ||
++        from.height != to.height || from.texture->format != to.texture->format) {
++      continue;
++    }
++    gfx::queue_texture_copy(wgpu::TexelCopyTextureInfo{.texture = from.texture->texture},
++                            wgpu::TexelCopyTextureInfo{.texture = to.texture->texture},
++                            wgpu::Extent3D{to.width, to.height, 1});
++    return true;
++  }
++  return false;
+ }
+ 
+ static gfx::TextureHandle padded_copy_texture(const GXState::CopyTextureRef& copy, const GXTexObj_& obj) noexcept {
+@@ -1072,8 +1163,19 @@ static gfx::TextureHandle padded_copy_texture(const GXState::CopyTextureRef& cop
+     // (Skies after Fina's flashback, issue #35) had the whole 1024x512 buffer decoded on the CPU and
+     // uploaded every frame (~8 ms of the video thread on an i7-12700K); the copy alone changes the corner.
+     if (bytes != 0 && (padded.revision == UINT32_MAX || padded.ramFingerprint != fingerprint)) {
+-      upload_padded_base(*padded.texture, obj, bytes, src->size.width, src->size.height, copy.logicalWidth,
+-                         copy.logicalHeight);
++      padded.baseHash = XXH3_64bits(obj.data, bytes);
++      padded.baseData = obj.data;
++      padded.baseFormat = obj.format();
++      padded.baseWidth = width;
++      padded.baseHeight = height;
++      padded.copyWidth = src->size.width;
++      padded.copyHeight = src->size.height;
++      padded.copyTexelsX = copy.logicalWidth;
++      padded.copyTexelsY = copy.logicalHeight;
++      if (!base_from_same(padded)) {
++        upload_padded_base(*padded.texture, obj, bytes, src->size.width, src->size.height, copy.logicalWidth,
++                           copy.logicalHeight);
++      }
+     }
+     gfx::queue_texture_copy(wgpu::TexelCopyTextureInfo{.texture = src->texture},
+                             wgpu::TexelCopyTextureInfo{.texture = padded.texture->texture}, src->size);

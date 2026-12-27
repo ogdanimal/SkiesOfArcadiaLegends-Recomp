@@ -5391,3 +5391,16 @@ with four fights, the same ones in every run:
 16:9 stored nothing, since a choice equal to the one shown was skipped. The row now follows the game's rule and every choice is stored.
 **A default that depends on the device must be worked out the same way everywhere it is shown.** The desktop launcher's row still says
 16:9 there, but it stores every choice.
+
+**The stop at a scene change (2026-12-26).** Reported on Windows at 6x: a hitch between scenes, everything else smooth. Two causes, both
+only at a scene's first picture, so averages and the share of 60 fps pictures hid them:
+
+- Windows checks a file when it is first opened (Defender): 6 ms for most of the game's files, up to 311 ms for some, 0.1 ms from then on.
+  The game's thread opened them as a scene asked for them: 185 and 188 ms at a fight's start. `disc.cpp` `OpenAhead` opens all 5557 once from
+  the start on, in Windows' background mode (34 to 38 s), and both stops are gone. `SKIES_OPEN_AHEAD=0`: as before.
+  **A second run on the same files shows nothing.** To see it, use game files that this PC hasn't opened since they were written.
+- The screen grab at a fight's start is drawn as a 1024x512 texture (`padded_copy_texture`). The memory around it was stretched to the whole
+  texture on one core, 75 MB at 6x, for the game's picture and again for the in-between: 50 ms each, and the replay's average then
+  switched 60 fps off for about a second. Now only the part beside and below the grab, on four threads, and the in-between copies the
+  game's (`recompcore-gxruntime-padded-base-strips.patch`): 5 ms for the in-between at 6x, about 18 for the game's. The same texels in 22
+  sizes, and 137 pictures of the break into a fight at 3x are equal. **Test at the resolution players use:** at 1x and 3x it hardly showed.

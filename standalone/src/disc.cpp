@@ -21,6 +21,15 @@
 #include <future>
 #include <unistd.h>
 #endif
+#if defined(_WIN32)
+#define WIN32_LEAN_AND_MEAN
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <chrono>
+#include <thread>
+#endif
 
 namespace host
 {
@@ -146,6 +155,55 @@ void DumpFiles(const std::string& files_dir)
 }
 }  // namespace
 
+#if defined(_WIN32)
+namespace
+{
+// Windows checks a file when it is first opened (a virus scanner such as Defender): 6 ms for most of the game's files, up to
+// 190 for some, 0.1 from then on. The game's thread opened them as a scene asked for them, so the picture stood still
+// at every new place. Each is opened once here, on a thread of its own, from the start on; the voices come last.
+// SKIES_OPEN_AHEAD=0: as before.
+void OpenAhead()
+{
+  const char* env = std::getenv("SKIES_OPEN_AHEAD");
+  if (env && env[0] == '0')
+    return;
+  std::vector<std::string> paths;
+  for (const Extent& e : s_extents)
+    if (!e.path.empty())
+      paths.push_back(e.path);
+  std::stable_partition(paths.begin(), paths.end(), [](const std::string& path) { return !path.ends_with(".dsp"); });
+  try
+  {
+    static std::jthread s_thread;  // its end asks it to stop and waits for the file it is at
+    s_thread = std::jthread([files = std::move(paths)](std::stop_token stop) {
+      using Clock = std::chrono::steady_clock;
+      // Its processor time and its disk reads come after everyone else's: on a hard disk the game's own reads go first
+      SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN);
+      const auto start = Clock::now();
+      double slowest = 0.0;
+      u32 slow = 0;
+      for (const std::string& path : files)
+      {
+        if (stop.stop_requested())
+          return;
+        const auto before = Clock::now();
+        std::ifstream(path, std::ios::binary).get();
+        const double ms = std::chrono::duration<double, std::milli>(Clock::now() - before).count();
+        slowest = std::max(slowest, ms);
+        slow += ms > 16.0;
+      }
+      Log("[disc] %zu files opened ahead in %.1f s: %u took over 16 ms, the slowest %.0f\n", files.size(),
+          std::chrono::duration<double>(Clock::now() - start).count(), slow, slowest);
+    });
+  }
+  catch (const std::system_error&)
+  {
+    // No thread: the files are opened as the game asks for them
+  }
+}
+}  // namespace
+#endif
+
 bool DiscOpen(const std::string& game_dir, const std::string& dol_path)
 {
   namespace fs = std::filesystem;
@@ -229,6 +287,9 @@ bool DiscOpen(const std::string& game_dir, const std::string& dol_path)
   Log("[disc] %.6s: %u files from %s\n", reinterpret_cast<const char*>(s_boot.data()), added,
       game_dir.c_str());
   DumpFiles(files.string());
+#if defined(_WIN32)
+  OpenAhead();
+#endif
   return true;
 }
 
