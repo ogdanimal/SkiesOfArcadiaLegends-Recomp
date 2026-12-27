@@ -30,8 +30,11 @@ case $TARGET in
     if [ ! -d "$SRC/.git" ]; then
       git clone --filter=blob:none https://github.com/encounter/dawn "$SRC"
       git -C "$SRC" checkout --detach "$REF"
-      git -C "$SRC" -c user.name=build -c user.email=build@localhost am "$ROOT"/patches/dawn/*.patch
+      # (as in build-dawn-package.sh: the same patches, the same id)
+      git -C "$SRC" -c user.name=build -c user.email=build@localhost am --committer-date-is-author-date \
+        "$ROOT"/patches/dawn/*.patch
     fi
+    echo "Dawn commit: $(git -C "$SRC" rev-parse HEAD)"
     # The .bat configures with DAWN_FETCH_DEPENDENCIES=OFF (a local tree has its third_party/ already); a fresh
     # clone gets it here, with the script that option would run
     PY=$(command -v python3 || command -v python)
