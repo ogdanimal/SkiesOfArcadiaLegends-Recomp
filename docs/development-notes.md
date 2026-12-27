@@ -5784,19 +5784,38 @@ imitated there: `MODERNGEKKO_NO_FMA3=1`, and FMA and AVX2 off in glibc. Medians.
 
 ## Anti-aliasing: the right shaders are prepared (v0.95.3, 2026-12-27)
 - The menu set the player's count after Aurora had read the list of shaders. So with anti-aliasing on, "Preparing shaders" made all of them for no
-  anti-aliasing, and the game made the right ones during play: pieces came a moment late. This was so in every version before.
+  anti-aliasing, and the game made the right ones during play: pieces came a moment late. This was so in every version that prepares shaders.
 - `AuroraBackendConfig::msaa` now gives the count at the start (`recompcore-aurora-msaa-at-start.patch`). Aurora limits it to what the device can do.
-- Every listed shader is made for that count only (`recompcore-aurora-one-sample-count.patch`). Before, rows for no anti-aliasing were kept beside it.
-  Only offscreen passes would need them, and nothing here opens one (`GXCreateFrameBuffer`).
-- At the end of the preparation, the driver's results that this start didn't use go. Before, those were the right ones, so it came back at every start.
-- **[run]**, Linux, 4x, empty store, one town, pieces left out while playing: 12,474 before, 0 now; second start 8,791 before, 0 now. Off: 0 both ways.
-- **[not run]:** 2x and 8x (the test computer draws in software, which has only 4x), a phone, the Deck.
-- To check: no line "MSAA 1x -> 4x" after "shaders prepared".
+- That alone wasn't enough: a row recorded without anti-aliasing was still made without it. Of the list's shaders 1,215 were made that way, for nothing,
+  and only 166 for the player's count (counted with the reading code alone, outside the game).
+- So now every row is made for the count in use (`recompcore-aurora-one-sample-count.patch`). Only offscreen passes would need the others, and nothing here
+  opens one (`GXCreateFrameBuffer`).
+- At the end of the preparation, the driver's results that this start didn't use are deleted. Before, those were the right ones, so it came back at every start.
+- **[run]**, Linux, 4x, one town, 40 s. Draws left out, added up over all pictures (a piece counts again in each picture that lacks it):
+
+| | Empty store | Second start |
+|---|---|---|
+| Before | 12,474 | 8,791 |
+| Count at the start only | 173 | 0 |
+| Both patches | 0 | 0 |
+
+- Without anti-aliasing: 0 with both patches **[run]**. By the code nothing changes there; the program before them wasn't run for it.
+- Another place can still miss a few: the list doesn't have every shader of the game.
+- Players with anti-aliasing wait for the whole preparation once more after the update. Their kept results are for no anti-aliasing. (By the code.)
+- **[not run]:** 2x and 8x (the test computer draws in software, which has only 4x), a phone, the Deck, Windows, a Mac.
+- To check: no line "MSAA 1x -> 4x" after "shaders prepared". With `AURORA_LOG_SKIPPED=1` no line "draws skipped".
 - A change of anti-aliasing during play still makes shaders as they are needed; the menu says so.
 
-## Display rate: what comes into the picture in a fast turn (v0.95.3, 2026-12-27)
-- For in-betweens the game draws a little beyond the picture's edge, so a thing that comes in already has a place one picture earlier. In display rate
-  mode this room was 0.85 of the turn. An in-between can lie earlier than that: a torch's flame then stood where the next picture has it.
-- Now it is the whole turn. At 60 fps it stays half of it, which is where that in-between lies.
-- **[run]**, one town, 10 degrees a picture, in-betweens at 0.02: the flame is right, 174 of 174 real pictures the same. About 0.1% more work for the game.
-- `SKIES_INTERP_EDGE=10` to `99` sets the room in hundredths for a test, `=2` the whole turn.
+## Display rate: the picture's edge in a fast turn (v0.95.3, 2026-12-27)
+- An in-between shows a little of what only the picture before had at its edge. So the game patch draws beyond the edge, towards where the camera looked
+  one picture earlier (`turn.c`). The program says how far: as far back as its earliest in-between lies.
+- In display rate mode that was 0.85 of the turn, but an in-between can lie at the very beginning. Now it is the whole turn. At 60 fps it stays half,
+  which is where that in-between lies.
+- What was seen: a torch's flame that the picture before had left out, as it lay between 0.85 and 1. So it had no partner there, and the in-between showed
+  it where the next picture has it, 12 degrees off.
+- **It doesn't cure everything that comes in.** On the side the camera turns to nothing is drawn beyond the edge. A piece that comes in there has no partner
+  in either mode, and stands too far on for one step of the game.
+- **[run]**, Linux, USA, one town, a turn of about 12 degrees a picture. This was the 60 fps mode with every in-between at 0.02 (`SKIES_INTERP_T`), as that can
+  be repeated: the flame is right, 174 of 174 real pictures the same. The game's work grows by 0.1%.
+- **[not run]:** the same turn on a fast screen.
+- `SKIES_INTERP_EDGE=10` to `99` sets the room in hundredths for a test, `=2` the whole turn, `=0` none.
