@@ -3195,13 +3195,18 @@ void BuildPlan(const Frame& cur_frame, const Frame& prev_frame, BlendPlan* plan)
       // Of 36,438 battle pictures (three discs) no swing turned by more than 64.3 degrees in one step or moved by more
       // than 0.196 of the distance. A jump that starts from a moving camera could pass the rule above. And a camera that
       // flies over somebody's head turns the whole picture round in one step (177 degrees by the draws, 44 by where it
-      // looks): over 120 is a cut. Nothing else in the logs lies above 74.
+      // looks): over 120 is a cut. No other fight picture in the logs lies above 82.
       static const bool far_cuts = [] {
         const char* env = std::getenv("SKIES_INTERP_CUT_FAR");
         return env && env[0] == '1';
       }();
       if (far_cuts && cur_frame.camera_mode == 7)
-        plan->cut |= turn > 75.0 || move > 0.25 || (have && cos_angle < -0.5f);
+        plan->cut |= turn > 75.0 || move > 0.25;
+      // In every mode, by the game's own two views only (a fit can be wrong). Where the look didn't turn at all the view
+      // read was another one (the last picture before a fight): not this. The camera goes on through it, so the step
+      // counts as movement for the next picture's rule, not as a cut (the field's would take the rest of a swing for cuts).
+      const bool flip = far_cuts && !plan->cut && turn > 0.1 && cur_frame.view_known && prev_frame.view_known && have && cos_angle < -0.5f;
+      plan->cut |= flip;
       static const bool off = [] {
         const char* env = std::getenv("SKIES_INTERP_GAME_CAMERA");
         return env && env[0] == '0';
@@ -3209,7 +3214,7 @@ void BuildPlan(const Frame& cur_frame, const Frame& prev_frame, BlendPlan* plan)
       if (off)
         plan->cut = guessed_cut;
       // A cut is no movement: the next picture may be a cut too (the first two after a world map fight)
-      s_known_serial = cur_frame.serial, s_turn = plan->cut ? 0.0 : turn, s_move = plan->cut ? 0.0 : move;
+      s_known_serial = cur_frame.serial, s_turn = plan->cut && !flip ? 0.0 : turn, s_move = plan->cut && !flip ? 0.0 : move;
     }
     static const bool cut_log = std::getenv("SKIES_INTERP_CUT_LOG") != nullptr;  // (a test)
     if (cut_log)
