@@ -1,0 +1,22 @@
+--- a/GXRuntime/include/gxruntime/aurora_backend.h
++++ b/GXRuntime/include/gxruntime/aurora_backend.h
+@@ -33,6 +33,9 @@
+     /* Where Aurora's log lines go ("[aurora:level:module] message\n"); NULL: stdout / stderr. The host's
+      * own log, so its handling (a redacted home folder) applies to them too. */
+     void (*log_sink)(const char* line);
++    /* Anti-aliasing samples at the start (0 = 1; the device's nearest count below). Here and not only
++     * through aurora_set_msaa: the pipeline cache is read right after the start, for this count. */
++    unsigned msaa;
+ } AuroraBackendConfig;
+ 
+ bool dol_aurora_initialize(int argc, char** argv,
+--- a/GXRuntime/backends/aurora/aurora_backend.cpp
++++ b/GXRuntime/backends/aurora/aurora_backend.cpp
+@@ -268,6 +268,7 @@
+             config.desiredBackend = BACKEND_METAL;
+     }
+     config.vsync = backend_config->vsync;
++    config.msaa = backend_config->msaa;
+     config.windowWidth = backend_config->window_width != 0
+                              ? backend_config->window_width
+                              : defaults.window_width;

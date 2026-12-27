@@ -1061,6 +1061,8 @@ bool VideoInit(bool headless)
       .user_path = s_aurora_user.empty() ? nullptr : s_aurora_user.c_str(),
       .cache_path = s_aurora_cache.empty() ? nullptr : s_aurora_cache.c_str(),
       .log_sink = [](const char* line) { Log("%s", line); },  // through the host's log (paths redacted)
+      // Before the shaders are prepared: set only later (menu.cpp), they were all prepared for no anti-aliasing
+      .msaa = static_cast<unsigned>(std::max(1, SettingGet(SettingFile::Gfx, "Settings", "MSAA", 1))),
   };
   char arg0[] = "skies-standalone";
   char* argv[] = {arg0, nullptr};
