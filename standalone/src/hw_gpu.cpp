@@ -563,6 +563,7 @@ void ProcessCommands()
       DffFrameEnd(s_frames);
       VideoFrameEnd();
       StateFrameEnd();
+      CardFrameEnd();
     }
     pos += len;
   }

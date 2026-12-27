@@ -1,0 +1,191 @@
+diff --git a/tools/launcher_controls.cpp b/tools/launcher_controls.cpp
+index 5562f1d..ede9bdc 100644
+--- a/tools/launcher_controls.cpp
++++ b/tools/launcher_controls.cpp
+@@ -201,7 +201,7 @@ bool Save(Common::IniFile& ini, const fs::path& user_directory, std::string* mes
+   if (!ini.Save(ProfilePath(user_directory).string()))
+   {
+     if (message)
+-      *message = "can't write " + ProfilePath(user_directory).string();
++      *message = "Can't save the buttons. Is the disk full?";
+     return false;
+   }
+   return true;
+@@ -452,10 +452,17 @@ bool UseControllerImpl(const fs::path& user_directory, const std::string& device
+     pad->Set("Rumble/Motor", std::string("`Motor L` | `Motor R`"));
+   }
+   // The game sees controller 1 without its device too (the keyboard plays while it's unplugged)
+-  ini.GetOrCreateSection(SkiesBindings::PAD_SECTION)->Set("Options/Always Connected", std::string("True"));
+-  Upgrade(ini);
++  std::string connected, old_device;
++  Common::IniFile::Section* const section = ini.GetOrCreateSection(SkiesBindings::PAD_SECTION);
++  section->Get("Options/Always Connected", &connected);
++  section->Get("Device", &old_device);  // no key: no device
++  const bool same_device = old_device == device;
++  section->Set("Options/Always Connected", std::string("True"));
++  const bool upgraded = Upgrade(ini);
+   Set(ini, SkiesBindings::PAD_SECTION, "Device", device);
+-  if (!Save(ini, user_directory, message))
++  // Every Start comes here: nothing changed, nothing that a full disk could refuse
++  const bool changed = !exists || connected != "True" || !same_device || upgraded;
++  if (changed && !Save(ini, user_directory, message))
+     return false;
+   if (message)
+     *message = device.empty() ? "Keyboard (a controller works as soon as it's connected)" :
+@@ -568,15 +575,15 @@ void DrawMapping(State& state, const fs::path& user_directory, float scale)
+   }
+   if (ImGui::Button("Reset controller buttons"))
+   {
+-    ResetDefaults(user_directory, true, false, &state.status);
+-    state.status = "Controller buttons reset";
++    if (ResetDefaults(user_directory, true, false, &state.status))
++      state.status = "Controller buttons reset";
+     state.loaded = false;
+   }
+   ImGui::SameLine();
+   if (ImGui::Button("Reset keyboard keys"))
+   {
+-    ResetDefaults(user_directory, false, true, &state.status);
+-    state.status = "Keyboard keys reset";
++    if (ResetDefaults(user_directory, false, true, &state.status))
++      state.status = "Keyboard keys reset";
+     state.loaded = false;
+   }
+   if (!state.status.empty())
+diff --git a/tools/moderngekko_launcher.cpp b/tools/moderngekko_launcher.cpp
+index b25e06d..f71a989 100644
+--- a/tools/moderngekko_launcher.cpp
++++ b/tools/moderngekko_launcher.cpp
+@@ -187,10 +187,13 @@ bool WriteDolphinOption(const fs::path& user_directory, const DolphinOption& opt
+     *error = "can't read " + path.string() + "; try again";
+     return false;
+   }
++  // Nothing to change: nothing that a full disk could refuse
++  if (value >= 0 && ReadDolphinOption(user_directory, option) == value)
++    return true;
+   ini.GetOrCreateSection(option.section)->Set(option.key, value);
+   if (!ini.Save(path.string()))
+   {
+-    *error = "can't write " + path.string();
++    *error = "Can't save the settings. Is the disk full?";
+     return false;
+   }
+   return true;
+@@ -221,7 +224,7 @@ bool WritePadOptions(const fs::path& user_directory, std::initializer_list<const
+     ini.GetOrCreateSection(PAD_SECTION)->Set(key, value);
+   if (!ini.Save(path.string()))
+   {
+-    *error = "can't write " + path.string();
++    *error = "Can't save the settings. Is the disk full?";
+     return false;
+   }
+   return true;
+@@ -513,6 +516,15 @@ bool WriteDefaultGame(const fs::path& user_directory, const fs::path& release_di
+   const fs::path destination = DefaultGameFile(user_directory, release_directory);
+   std::error_code ec;
+   fs::create_directories(destination.parent_path(), ec);
++  fs::path stored = game;
++#ifdef MODERNGEKKO_PORTABLE_DEFAULT_GAME
++  const fs::path relative = fs::relative(game, release_directory, ec);
++  if (!ec && !relative.empty())
++    stored = relative;
++#endif
++  // The same game as before (every Start): nothing that a full disk could refuse
++  if (std::string line; std::getline(std::ifstream(destination), line) && line == stored.string())
++    return true;
+   // Written beside it and renamed over it, so a kill mid-write leaves the old one whole
+   fs::path staged = destination;
+   staged += ".tmp";
+@@ -520,15 +532,9 @@ bool WriteDefaultGame(const fs::path& user_directory, const fs::path& release_di
+   if (!file)
+   {
+     if (error)
+-      *error = "can't save default-game.txt";
++      *error = "Can't save which game was chosen. Is the disk full?";
+     return false;
+   }
+-  fs::path stored = game;
+-#ifdef MODERNGEKKO_PORTABLE_DEFAULT_GAME
+-  const fs::path relative = fs::relative(game, release_directory, ec);
+-  if (!ec && !relative.empty())
+-    stored = relative;
+-#endif
+   file << stored.string() << '\n';
+   file.close();
+   if (file)
+@@ -538,7 +544,7 @@ bool WriteDefaultGame(const fs::path& user_directory, const fs::path& release_di
+     std::error_code cleanup;
+     fs::remove(staged, cleanup);
+     if (error)
+-      *error = "can't save default-game.txt" + (ec ? ": " + ec.message() : std::string());
++      *error = "Can't save which game was chosen. Is the disk full?";
+     return false;
+   }
+   return true;
+@@ -2528,11 +2534,8 @@ int RunLauncher(int argc, char** argv, LauncherRestart* restart)
+                 std::string error;
+                 if (WriteDolphinOption(user_directory, key, choice.value, &error))
+                   *value = choice.value;
+-                else
+-                {
+-                  std::lock_guard lock(dialog.mutex);
+-                  dialog.error = std::move(error);
+-                }
++                std::lock_guard lock(dialog.mutex);
++                dialog.error = std::move(error);  // empty when it worked: an old message goes
+               }
+               if (selected)
+                 ImGui::SetItemDefaultFocus();
+@@ -3153,11 +3156,8 @@ int RunLauncher(int argc, char** argv, LauncherRestart* restart)
+         std::string error;
+         if (WriteDolphinOption(user_directory, value.key, *picked, &error))
+           value.value = *picked;
+-        else
+-        {
+-          std::lock_guard lock(dialog.mutex);
+-          dialog.error = std::move(error);
+-        }
++        std::lock_guard lock(dialog.mutex);
++        dialog.error = std::move(error);
+       }
+     };
+     const auto pad_row = [&](const char* label, const char* id, int* value, const auto& choices,
+@@ -3169,11 +3169,8 @@ int RunLauncher(int argc, char** argv, LauncherRestart* restart)
+         std::string error;
+         if (WritePadOptions(user_directory, keys, *picked * scale_to_ini, &error))
+           *value = *picked;
+-        else
+-        {
+-          std::lock_guard lock(dialog.mutex);
+-          dialog.error = std::move(error);
+-        }
++        std::lock_guard lock(dialog.mutex);
++        dialog.error = std::move(error);
+       }
+     };
+ 
+@@ -3212,7 +3209,8 @@ int RunLauncher(int argc, char** argv, LauncherRestart* restart)
+                   hires_textures.value = 1;
+                 pack_import.running = false;
+                 pack_import.ok = error.empty();
+-                pack_import.message = error.empty() ? "Imported: " + summary : error;
++                pack_import.message = !error.empty() ? error :
++                                      "Imported: " + summary + (on ? "" : ". Not switched on: " + write_error);
+                 pack_import.described = described;
+               })
+               .detach();
+@@ -3772,11 +3770,9 @@ int RunLauncher(int argc, char** argv, LauncherRestart* restart)
+             return;
+           text_size = size;
+           std::string error;
+-          if (!WriteDolphinOption(user_directory, LAUNCHER_TEXT_SIZE, text_size, &error))
+-          {
+-            std::lock_guard lock(dialog.mutex);
+-            dialog.error = std::move(error);
+-          }
++          WriteDolphinOption(user_directory, LAUNCHER_TEXT_SIZE, text_size, &error);
++          std::lock_guard lock(dialog.mutex);
++          dialog.error = std::move(error);
+         };
+         ImGui::BeginDisabled(text_size <= 80);
+         if (ImGui::Button("A-##text_smaller", ImVec2(size_button, 0)))

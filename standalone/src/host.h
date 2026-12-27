@@ -136,6 +136,7 @@ bool VerifyModule();  // after Boot: the module's chunk hashes against the DOL i
 void CpuInit();
 void RunCpu();          // until quit
 void RequestQuit();
+void RequestRestart();  // main.cpp: ends the run and starts the program again (a test run only ends)
 bool QuitRequested();
 void SetIdlePc(u32 pc);
 // The game's frame-end wait (main.cpp per disc): a loop that calls the loader and reads the VI retrace
@@ -334,6 +335,12 @@ void SiPollDevices();
 void ExiSetUserDir(const std::string& user_dir);
 void ExiInit();
 void ExiShutdown();  // flushes the memory card
+void CardFrameEnd();     // hw_memcard.cpp: a save the disk didn't take is tried again
+void CardBeforeStateLoad();
+void CardStateLoaded();  // after a state load
+bool CardUnsaved();      // after ExiShutdown: the last save isn't on the disk
+bool CardTryAgain();
+bool CardOlderSaveKept();
 u32 ExiRead32(u32 offset);
 void ExiWrite32(u32 offset, u32 value);
 
@@ -523,6 +530,8 @@ void VideoPrepareShaders();
 // While the start's shader preparation waits: a tap, Back or touch-control press ends it (true: taken)
 bool VideoShaderPrepSkip();
 void MenuMessage(const std::string& text, int milliseconds);
+// A state's file was written or not: true for an auto-save. The oldest of them go only once a new one is there
+bool MenuAutoSaveWritten(const std::string& path, bool written);
 
 // ---- controllers through Aurora's PAD layer (input.cpp) ---------------------------------------------
 // At each controller read with a window: the "Controller: <name>" message when port 1 changes hands.
@@ -599,6 +608,7 @@ extern bool g_state_request;  // the run loop calls StateRun while set
 void StateRun();
 void StateFrameEnd();  // hw_gpu.cpp, after each display copy
 void StateFinishWrites();  // the saves still being packed and written, before the run ends
+bool StateExitFailed();    // after it: one of them couldn't be written
 void CpuRestoreBootDol();  // after a load: the DOL's code over a state's older code (cpu.cpp)
 // The parts' state (each file's own), in the order state.cpp runs them
 void SchedDoState(StateIO& p);

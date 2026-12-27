@@ -19,6 +19,7 @@
 #include <cstdlib>
 #include "music_wait.h"
 #include <string_view>
+#include <vector>
 
 namespace host
 {
@@ -920,9 +921,39 @@ bool DiReturning()
   return s_phase == BattleDrive::Returning;
 }
 
+namespace
+{
+// After a read error the game's drive library stops the motor and waits for the lid to be opened and closed: it never asks
+// again by itself. Here nobody has a lid. So the failed read (still in the command registers) is tried quietly once a second,
+// and when the file can be read again, the lid "closes": the library resets the drive, checks the disc and reads anew.
+// The state is all in the registers, so a save state made on the error screen goes on too.
+void CloseLidWhenReadable()
+{
+  // DVDLowWaitCoverClose: the cover interrupt let through, nothing running, the last command stopped the motor
+  if (!(s_dicvr & DICVR_CVRINTMASK) || (s_dicvr & DICVR_CVRINT) || (s_dicr & 1) || (s_cmd[0] >> 24) != 0xE3)
+    return;
+  static u64 s_next = 0;
+  const u64 now = Now();
+  if (now < s_next && s_next - now <= 3 * CPU_HZ)  // further off: a state from an earlier time was loaded
+    return;
+  s_next = now + CPU_HZ;
+  const u32 length = s_cmd[2];
+  if (length == 0 || length > 0x1800000)
+    return;
+  std::vector<u8> data(length);
+  if (!DiscRead(static_cast<u64>(s_cmd[1]) << 2, data.data(), length))
+    return;
+  Log("[di] the disc can be read again: the game reads anew\n");
+  s_next = now + 3 * CPU_HZ;  // the library waits 1.15 s after the lid, with the same registers
+  s_dicvr |= DICVR_CVRINT;
+  UpdateInterrupts();
+}
+}  // namespace
+
 // The game has finished a picture. One of the running field, or of neither field nor fight: the way back from a fight is over
 void DiPicture()
 {
+  CloseLidWhenReadable();
   if (!s_battle_return)
     return;
   const u32 mode = Read32(Tuning().mode);

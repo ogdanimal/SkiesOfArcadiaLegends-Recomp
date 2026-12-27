@@ -112,6 +112,7 @@ u64 s_stop_cycles = 0;
 double s_stop_relative = 0.0;
 // The menu asked for the game to start again (a new language): main runs itself again
 bool s_restart = false;
+bool s_test_run = false;  // --headless or --seconds: a restart only ends it
 std::chrono::steady_clock::time_point s_wall_start;
 u64 s_restore_end{};
 ReturnPacing s_return_pacing;
@@ -384,6 +385,12 @@ void FollowDisplay()
   const auto at = s_wall_start + GuestToWall(g_cycles);  // the wall time now's guest time keeps
   s_rate = rate;
   s_wall_start = at - GuestToWall(g_cycles);
+}
+
+void RequestRestart()
+{
+  s_restart = !s_test_run;
+  RequestQuit();
 }
 
 // Called by the VI at every field: pace guest time to the wall clock, stop at --seconds.
@@ -1260,8 +1267,15 @@ int main(int argc, char** argv)
     SettingSet(SettingFile::Main, "Skies", "FrameMode", 1);
   SchedInit();
   CpuInit();
+  s_test_run = headless || seconds > 0;
   if (!DiscOpen(game, dol))
-    return 1;
+  {
+    if (s_test_run)
+      return 1;
+    FrontendError("Game files not found", "The game's files can't be read. If they are on a memory card or another "
+                                          "drive, connect it and start the game again.");
+    return 20;  // frontend_config.hpp's RUNNER_EXIT_EXPLAINED: the launcher shows no second message
+  }
   const std::string disc_id(reinterpret_cast<const char*>(DiscHeader()), 6);
   DeckTuningApply(disc_id);  // before anything reads its switches
   if (module.empty())
@@ -1318,6 +1332,21 @@ int main(int argc, char** argv)
   ExiShutdown();
   VideoShutdown();
   GpuStartSurvived();  // quit before its first frames: not a crash
+#if !defined(__ANDROID__)
+  // A save the disk never took. The window is gone by now, so a full screen one can't hide the box; the
+  // card is still in memory, so there is a last try. Not on Android, where the closing app would hang.
+  // Nor in a Steam Deck's Gaming Mode, until a box was closed there with its controls.
+  if (StateExitFailed() && !headless && seconds <= 0 && !VideoGamescope())
+    FrontendError("Save state not written", "Your last save state could not be written. Is the disk full?");
+  if (CardUnsaved() && !headless && seconds <= 0 && !VideoGamescope())
+  {
+    FrontendError("Save not written", "Your last save is not on the disk. Is the disk full?\n\n"
+                                      "Free some space, then press OK. The game tries once more.");
+    if (!CardTryAgain())
+      FrontendError("Save not written", std::string("Your last save could not be written.") +
+                                            (CardOlderSaveKept() ? " Your older save is still there." : ""));
+  }
+#endif
   if (s_restart)
     Restart(argc, argv);
   return 0;

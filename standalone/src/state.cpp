@@ -187,20 +187,25 @@ bool WriteAtomic(const fs::path& path, std::span<const u8> bytes, std::string* e
   std::error_code ec;
   fs::create_directories(path.parent_path(), ec);
   const fs::path temp = path.string() + ".tmp";
+  bool wrote = false;
   {
     std::ofstream file(temp, std::ios::binary | std::ios::trunc);
     file.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
     file.close();  // writes the rest: a full disk shows here
-    if (!file)
-    {
-      *error = "couldn't write " + temp.string();
-      return false;
-    }
+    wrote = static_cast<bool>(file);
+  }
+  if (!wrote)
+  {
+    fs::remove(temp, ec);
+    Log("[state] couldn't write %s\n", temp.string().c_str());
+    error->clear();  // the disk: TakeWriteResults has the words
+    return false;
   }
   fs::rename(temp, path, ec);
   if (ec)
   {
-    *error = "couldn't replace " + path.string() + ": " + ec.message();
+    Log("[state] couldn't replace %s: %s\n", path.string().c_str(), ec.message().c_str());
+    error->clear();
     fs::remove(temp, ec);
     return false;
   }
@@ -223,8 +228,9 @@ struct WriteJob
 struct WriteResult
 {
   bool ok = false;
-  std::string error;
+  std::string error;  // empty with !ok: the disk
   std::string message;
+  std::string path;
 };
 std::mutex s_write_lock;
 std::condition_variable s_write_cv;
@@ -285,7 +291,7 @@ RecentState s_recent;
 void WriteJobNow(WriteJob& job)
 {
   const auto start = std::chrono::steady_clock::now();
-  WriteResult result{false, {}, job.message};
+  WriteResult result{false, {}, job.message, job.path};
   const size_t bound = ZSTD_compressBound(job.raw.size());
   // The bound is close to the uncompressed size. Zeroing all of it before
   // compression can evict the live guest and the recent save. Only publish
@@ -351,7 +357,7 @@ void WriterThread()
     catch (const std::exception& e)
     {
       std::lock_guard guard(s_write_lock);
-      s_write_results.push_back({false, e.what(), job.message});
+      s_write_results.push_back({false, e.what(), job.message, job.path});
     }
     lk.lock();
     s_write_busy = false;
@@ -409,9 +415,12 @@ bool Save(const std::string& path, const std::string& message)
   return true;
 }
 
-// The finished saves' messages, on the game thread (the menu's list is its own)
-void TakeWriteResults()
+bool s_exit_failed = false;  // a state of the player's that never reached the disk, its message shown to nobody
+
+// The finished saves' messages, on the game thread (the menu's list is its own); false when one of the player's failed
+bool TakeWriteResults()
 {
+  bool all = true;
   std::vector<WriteResult> results;
   {
     std::lock_guard lk(s_write_lock);
@@ -419,11 +428,17 @@ void TakeWriteResults()
   }
   for (const WriteResult& r : results)
   {
+    const bool automatic = MenuAutoSaveWritten(r.path, r.ok);
     if (!r.ok)
-      MenuMessage("Couldn't save the state: " + r.error, 5000);
+    {
+      all = all && automatic;
+      MenuMessage(std::string(automatic ? "Auto-save failed" : "Couldn't save the state") +
+                      (r.error.empty() ? ". Is the disk full?" : ": " + r.error), 5000);
+    }
     else if (!r.message.empty())
       MenuMessage(r.message, 2500);
   }
+  return all;
 }
 
 // After a load: Aurora gets the EFB copies and the GP registers, the Dreamcast music its song, the
@@ -436,6 +451,7 @@ void Loaded(const std::string& path, double guest_seconds, std::chrono::steady_c
   if (s_first)
     g_run_start_seconds = guest_seconds;
   s_first = false;
+  CardStateLoaded();
   AudioResetPacket();
   CpuRestoreBootDol();
   RestoreGraphicsAndDisc(recover);
@@ -565,6 +581,7 @@ bool Commit(const std::string& path, Prepared& state, std::string* error)
   if (!dolphin && (h.dol_hash != DolHash() || h.module_hash != ModuleFingerprint()))
     Log("[state] %s was saved with another game patch or module build\n", path.c_str());
   VideoSync([] {});
+  CardBeforeStateLoad();
   StateIO w(&state.backup, false, ROLLBACK_BYTES);
   if (!dolphin)
     w.memory_mode = StateIO::MemoryMode::Omit;
@@ -745,6 +762,11 @@ void StateFinishWrites()
     s_read = {};
   }
   s_recent = {};
-  TakeWriteResults();
+  s_exit_failed = !TakeWriteResults();
+}
+
+bool StateExitFailed()
+{
+  return s_exit_failed;
 }
 }  // namespace host

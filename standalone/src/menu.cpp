@@ -1368,6 +1368,7 @@ struct MouseYaw
   int settled = 0;
   s32 last_error = 0;
   int stalled = 0;  // polls without the error changing
+  u32 map = 0;
 };
 MouseYaw s_mouse_yaw;
 
@@ -1394,6 +1395,11 @@ int ApplyMouse(const Context& context, float dx, float dy, float wheel)
   const bool target = (Read32(FIELD_CAMERA_TYPE) >> 16) == 2;
   const s32 current = static_cast<s32>(Read32(target ? FIELD_YAW_TARGET : FIELD_CAMERA_PITCH + 4) & 0xFFFF);
   MouseYaw& yaw = s_mouse_yaw;
+  if (const u32 map = Read32(MAP_ID); map != yaw.map)
+  {
+    yaw = {};  // a turn begun on another map ends there
+    yaw.map = map;
+  }
   if (dx != 0.0f)
   {
     if (!yaw.active)
@@ -1906,6 +1912,8 @@ PadStatus FilterClosed(const PadStatus& raw)
     g_overclock = 1.0f;
   const camera::Context context = camera::ReadContext();
   const bool camera_on = context.movable && Get(CAMERA_CONTROL) != 0;
+  if (!camera_on)
+    camera::s_mouse_yaw = {};  // a fight, a scene, the title: what is left of a turn doesn't wait for the next place
 
   if (z && !s_z_held_back && !s_z_passed)
   {
@@ -2283,7 +2291,37 @@ PadStatus FilterOpen(const PadStatus& raw)
 namespace autosave
 {
 const RegionAddress GAME_MODE{0x803475CC, 0x8034ACEC, 0x80347048};  // 6 = field / world map
+const RegionAddress MAP{0x80311AC4, 0x80315154, 0x80311544};
+const RegionAddress TITLE{0x80311AE0, 0x80315170, 0x80311560};  // autoload's TITLE_STATE
+const RegionAddress FIELD_STATE{0x80311AEC, 0x8031517C, 0x8031156C};  // 8: a scene runs; others: between two scenes
+const RegionAddress DRIVE_FATAL{0x80347A18, 0x8034B0F0, 0x80347490};    // the drive has given up: "turn the power off"
+const RegionAddress DRIVE_COMMAND{0x80347A00, 0x8034B0D8, 0x80347478};  // the command block the drive works on, or 0
 constexpr double CARD_QUIET_SECONDS = 10.0;
+
+// The disc error screen is up, whichever of its messages, or the drive looks at the disc again after one. The game asks
+// DVDGetDriveStatus, which is this: a read that failed leaves the drive waiting in state 11, with the fatal flag at 0
+bool DriveError()
+{
+  if (Read32(DRIVE_FATAL) != 0)
+    return true;
+  const u32 block = Read32(DRIVE_COMMAND);
+  if (block < 0x80000000 || block >= 0x81800000)
+    return false;
+  const u32 state = Read32(block + 0xC);
+  return state == 0xFFFFFFFF ||        // an error has occurred
+         (state >= 3 && state <= 6) ||  // the lid was closed, no disc, the lid is open, another disc
+         state == 11;                   // the disc could not be read
+}
+
+// Moments that run in the field's mode but aren't play: the title's films (7, 8; New Game leaves 15
+// there, Continue 0x12), the game over scene, the disc error screen and the way from one scene to the
+// next. (The game over scene asks for a scene that doesn't exist, me002z, to get to the title: for its
+// last frames the map is 2, not 90.)
+bool NotPlay()
+{
+  const u32 title = Read32(TITLE);
+  return title == 7 || title == 8 || Read32(MAP) == 90 || Read32(FIELD_STATE) != 8 || DriveError();
+}
 
 Clock::time_point s_due{};
 int s_minutes = 0;
@@ -2316,16 +2354,9 @@ void Poll()
     return;
   }
   if (now < s_due || s_mode != Mode::Closed || g_state_request || Read32(GAME_MODE) != 6 ||
-      InShipBattle() || CardSecondsSinceLastAccess() < CARD_QUIET_SECONDS)
+      InShipBattle() || NotPlay() || CardSecondsSinceLastAccess() < CARD_QUIET_SECONDS)
     return;
   s_due = now + Interval(minutes);
-  auto autos = AutoSaves();
-  std::error_code ec;
-  while (autos.size() > AUTO_KEEP - 1)
-  {
-    std::filesystem::remove(autos.front(), ec);
-    autos.erase(autos.begin());
-  }
   char stamp[32];
   const std::time_t t = std::time(nullptr);
   const std::tm* local = std::localtime(&t);
@@ -2650,6 +2681,22 @@ void MenuVideoFrame()
   logos::Poll();
 }
 
+bool MenuAutoSaveWritten(const std::string& path, bool written)
+{
+  if (!std::filesystem::path(path).filename().string().starts_with(AUTO_PREFIX))
+    return false;
+  if (!written)
+    return true;
+  auto autos = AutoSaves();
+  std::error_code ec;
+  while (autos.size() > AUTO_KEEP)
+  {
+    std::filesystem::remove(autos.front(), ec);
+    autos.erase(autos.begin());
+  }
+  return true;
+}
+
 void MenuMessage(const std::string& text, int milliseconds)
 {
   Log("[menu] %s\n", text.c_str());
@@ -2844,6 +2891,9 @@ void MenuFilterPad(PadStatus& pad)
   ApplyDeadZone(pad.stick_x, pad.stick_y, s_dead_zone);
   ApplyDeadZone(pad.sub_x, pad.sub_y, s_dead_zone);
 
+  // Nor behind the menu, where a state of another place can be loaded
+  if (s_mode != Mode::Closed)
+    camera::s_mouse_yaw = {};
   switch (s_mode)
   {
   case Mode::Closed:
