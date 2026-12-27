@@ -256,6 +256,7 @@ struct InterpObject
 {
   u32 task = 0;
   u32 part = 0, model = 0;  // which of the object's models (the game patch's ws_part), 0 if not known
+  u32 piece = 0;            // which of the sparks one object draws (its size's bits), 0 if it has none
   bool operator==(const InterpObject&) const = default;
 };
 InterpObject InterpDrawTask();
