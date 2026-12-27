@@ -3364,7 +3364,8 @@ void Draw(float scale)
     }
     case Option::Antialiasing:
       return {"Anti-aliasing", v.msaa > 1 ? std::to_string(v.msaa) + "x MSAA" : "Off",
-              "Smooths jagged edges. Higher settings need a faster graphics chip."};
+              "Smooths jagged edges. Higher settings need a faster graphics chip. After a change, small "
+              "parts can be missing for a moment."};
     case Option::TextureFilter:
       return {"Texture filtering",
               v.texture_filter == 2 ? "Smooth" : v.texture_filter == 1 ? "Sharp" : "Original",
