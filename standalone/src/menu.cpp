@@ -1783,6 +1783,39 @@ bool ChoosingCommands()
   return false;
 }
 
+// The player picking from a list in the field whose held direction the game counts in pictures (0x80311A14 in the USA
+// game), so at 2x a held stick moves on after half the time and runs twice as fast: a talk's choice box (fn_8010D4F4,
+// step 6 = waits for the choice, moves on after 15 pictures) and the world map's menu (fn_800D8214, step 1, after 30).
+// Both play at normal speed while they wait, as a battle's commands do. The list is read from its beginning: the world
+// map's menu comes before TASK_ROOT in it. SKIES_LIST_SPEED=0: not.
+const RegionAddress FIRST_TASK{0x80311A84, 0x80315104, 0x80311504};  // (gTaskState + 0xC; the last one's next is 0)
+const RegionAddress CHOICE_BOX_TASK{0x8010D4F4, 0x8010DB58, 0x8010D4D4};
+const RegionAddress MAP_MENU_TASK{0x800D8214, 0x800D866C, 0x800D8200};
+
+bool PickingInField()
+{
+  static const bool enabled = [] {
+    const char* option = std::getenv("SKIES_LIST_SPEED");
+    return !option || std::string_view(option) != "0";
+  }();
+  if (!enabled || Read32(GAME_MODE) != 6)
+    return false;
+  const u32 choice = CHOICE_BOX_TASK, menu = MAP_MENU_TASK;
+  u32 task = Read32(FIRST_TASK);
+  for (int i = 0; i < 4096 && task >= 0x80000000u && task < 0x817FFFC0u; ++i)
+  {
+    const u32 run = Read32(task);
+    if (run == choice || run == menu)
+    {
+      const u32 flags = Read32(task + 0x18);  // flags, step
+      if (!(flags & 0x40000000) && (flags >> 16 & 0xFF) == (run == choice ? 6u : 1u))
+        return true;
+    }
+    task = Read32(task + 4);
+  }
+  return false;
+}
+
 // SKIES_SPEED_RULE=1: one rule for the field and the battles (speed_rule.h) instead of EffectiveQuarters and GiveWay.
 // ALLOWED: the most it plays at now, without the moments it gives way in.
 int RuledSpeed(Place place, int wanted, bool choosing, int& allowed)
@@ -1885,9 +1918,17 @@ void Write()
   const Place place = WhereNow();
   const int wanted = place == Place::Field ? (FieldSpeed() * 4 + 50) / 100 :
                                              std::clamp(Get(BATTLE_SPEED), 1, 4) * 4;
-  const bool choosing = place == Place::Battle && wanted > 4 && ChoosingCommands();
+  const bool picking = place == Place::Field && wanted > 4 && PickingInField();
+  const bool choosing = picking || (place == Place::Battle && wanted > 4 && ChoosingCommands());
   int allowed = choosing || one_rule ? 4 : EffectiveQuarters(place, wanted);
-  if (choosing)
+  static bool s_picking = false;
+  static const bool trace_picking = std::getenv("SKIES_SOUND_TRACE") != nullptr;
+  if (trace_picking && picking != s_picking)
+    Log("[speed] a list in the field: %s\n", picking ? "normal speed" : "over");
+  s_picking = picking;
+  if (picking)
+    s_slow_since = {};  // (how slow it was before the list says nothing about after it)
+  else if (choosing)
   {
     LogSpeed();
     s_ramp_since = Clock::now();
