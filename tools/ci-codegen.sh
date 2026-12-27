@@ -6,15 +6,14 @@
 # module_tables.inc so the build jobs never need the DOL (-DMODULE_TABLES_INC).
 #   tools/ci-codegen.sh SECRETS_DIR OUT_DIR
 #     SECRETS_DIR: main.dol (USA, GEAE8P), main-eu.dol (European, GEAP8P), main-jp.dol (Japanese,
-#                  GEAJ8P), and the targets' profiles pgo/PROFILE.profdata, pgo/PROFILE-eu.profdata,
-#                  pgo/PROFILE-jp.profdata (codegen-targets.txt names them)
+#                  GEAJ8P), and the targets' profiles pgo/PROFILE/us.profdata, eu.profdata and
+#                  jp.profdata (codegen-targets.txt names PROFILE)
 #     OUT_DIR:     USA: NAME/generated (windows/generated, ...); European: NAME-eu/generated;
 #                  Japanese: NAME-jp/generated
 #                  (no DOL in any; checked)
-# pgo/windows.profdata is the desktop profile (trained on Linux with tools/pgo-wsl.sh), used for both
-# x86_64 targets and macOS (on an M4 as fast as the Android profile, 11-16% over none). A build without
-# its profile has no PGO (the profiles are keyed by code addresses,
-# so the USA ones don't fit the European DOL). DOLRECOMP defaults to lib/ModernGekko/build/dolrecomp;
+# The profiles are trained on Linux from the same patched DOLs and serve every target. They are keyed by
+# the code: each game has its own, and a new DOL patch needs new ones. A missing one stops this script,
+# since that build would only be slower, without a word (NO_PGO=1: goes on without). DOLRECOMP defaults to lib/ModernGekko/build/dolrecomp;
 # TARGETS (default: all of codegen-targets.txt) and REGIONS (default: "us" and each of "eu" / "jp"
 # whose main-eu.dol / main-jp.dol the secrets have) limit the run. CI runs it once per target and region.
 # The repository files the output depends on (for a cache key), besides the secrets, the target's
@@ -47,15 +46,17 @@ gen() {  # gen DOL NAME PROFILE [env...] -- [dolrecomp args...]  (PROFILE "" or 
 }
 
 region() {  # region ORIGINAL_DOL DOLPATCH SUFFIX
-  local original=$1 patch=$2 suffix=$3
+  local original=$1 patch=$2 suffix=$3 profile
   local dol=$WORK/main$suffix.dol name prof cpu triple args envs
   python3 -I tools/applydolpatch.py "$original" "$patch" "$dol"
   while read -r name prof cpu triple args; do
     [[ $TARGETS == *" $name "* ]] || continue
     envs=("DOLRECOMP_LLVM_TARGET=$triple")
     [ "$cpu" = - ] || envs+=("DOLRECOMP_LLVM_CPU=$cpu")
+    profile=${suffix#-}; profile=$SECRETS/pgo/$prof/${profile:-us}.profdata
+    [ -s "$profile" ] || [ "${NO_PGO:-0}" = 1 ] || { echo "no profile ${profile#"$SECRETS"/} for $name$suffix"; exit 1; }
     # shellcheck disable=SC2086  # args: words
-    gen "$dol" "$name$suffix" "$SECRETS/pgo/$prof$suffix.profdata" "${envs[@]}" -- $args < /dev/null
+    gen "$dol" "$name$suffix" "$profile" "${envs[@]}" -- $args < /dev/null
   done < "$WORK/targets"
   return 0
 }

@@ -19,9 +19,9 @@
 # Required secrets:
 #   SOAL_SECRETS_REPO_WITH_PAT -> https://x-access-token:<PAT>@github.com/<owner>/<secrets repo>.git
 #       holding main.dol (the ORIGINAL USA DOL), main-eu.dol (the ORIGINAL European DOL), main-jp.dol
-#       (the ORIGINAL Japanese DOL; SHA-256s below) and pgo/windows.profdata, pgo/android.profdata
-#       (optionally pgo/windows-eu.profdata, pgo/android-eu.profdata and the -jp ones; macOS uses
-#       the windows ones) at its root
+#       (the ORIGINAL Japanese DOL; SHA-256s below) at its root and the PGO profiles
+#       pgo/PROFILE/{us,eu,jp}.profdata (PROFILE: tools/codegen-targets.txt), on its branch
+#       INPUTS_BRANCH (below)
 #   SOAL_ARTIFACT_KEY          -> any long random string (encrypts the codegen artifact)
 #   RELEASE_KEYSTORE_BASE64, RELEASE_STORE_PASSWORD, RELEASE_KEY_PASSWORD, RELEASE_KEY_ALIAS
 #       -> release signing (tools/make-release-key.sh); release mode only, and only in the
@@ -60,6 +60,8 @@ permissions:
   contents: read
 
 env:
+  # The secrets repo's branch with the profiles this code needs. It isn't its main, so older versions still build
+  INPUTS_BRANCH: profiles-096
   DOL_SHA256: 87c240acb746c5a09e95dd84021f78643eaa6721d8edc96ed87d3b6b3bcbae54
   # The European disc (GEAP8P): its original main.dol is main-eu.dol in the secrets repo
   DOL_SHA256_EU: d0e9fc91bd477d5cf1da24261de4c606893979ada0a7fef3c741c0c2470d96c3
@@ -131,8 +133,8 @@ jobs:
           AUTH=$(printf '%s' "${REST%%@*}" | base64 -w0)
           echo "::add-mask::$AUTH"
           INPUTS=$(GIT_TERMINAL_PROMPT=0 GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader \
-            GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $AUTH" git ls-remote "https://${REST#*@}" HEAD | cut -c1-40)
-          test ${#INPUTS} = 40 || { echo "::error::Can't read the secrets repo's commit"; exit 1; }
+            GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $AUTH" git ls-remote "https://${REST#*@}" "refs/heads/$INPUTS_BRANCH" | cut -c1-40)
+          test ${#INPUTS} = 40 || { echo "::error::Can't read the secrets repo's branch $INPUTS_BRANCH"; exit 1; }
           D=lib/ModernGekko/vendor/dolphin
           # The repository files the output depends on: tools/ci-codegen.sh lists them (CACHE_INPUTS)
           FILES=$(sed -n 's/^# CACHE_INPUTS: //p' tools/ci-codegen.sh)
@@ -218,23 +220,19 @@ jobs:
           echo "::add-mask::$AUTH"
           GIT_TERMINAL_PROMPT=0 GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader \
             GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $AUTH" \
-            git clone -q --depth 1 "https://${REST#*@}" "$RUNNER_TEMP/s"
+            git clone -q --depth 1 --branch "$INPUTS_BRANCH" "https://${REST#*@}" "$RUNNER_TEMP/s"
           # Only this job's DOL and profile
-          mkdir -p "$RUNNER_TEMP/secrets/pgo"
           case "$REGION" in
-            eu) DOL=main-eu.dol SUM=$DOL_SHA256_EU SUFFIX=-eu ;;
-            jp) DOL=main-jp.dol SUM=$DOL_SHA256_JP SUFFIX=-jp ;;
-            *) DOL=main.dol SUM=$DOL_SHA256 SUFFIX= ;;
+            eu) DOL=main-eu.dol SUM=$DOL_SHA256_EU ;;
+            jp) DOL=main-jp.dol SUM=$DOL_SHA256_JP ;;
+            *) DOL=main.dol SUM=$DOL_SHA256 ;;
           esac
           cp "$RUNNER_TEMP/s/$DOL" "$RUNNER_TEMP/secrets/"
-          PROFILE=pgo/$(grep -E "^$TARGET[[:space:]]" tools/codegen-targets.txt | awk '{print $2}')$SUFFIX.profdata
-          # The USA Windows and Android profiles must be there; the others are optional (without one
-          # that build has no PGO)
-          case "$PROFILE" in
-            pgo/windows.profdata|pgo/android.profdata)
-              test -f "$RUNNER_TEMP/s/$PROFILE" || { echo "::error::the secrets repo has no $PROFILE"; exit 1; } ;;
-          esac
-          if [ -f "$RUNNER_TEMP/s/$PROFILE" ]; then cp "$RUNNER_TEMP/s/$PROFILE" "$RUNNER_TEMP/secrets/pgo/"; fi
+          # The profile must be there: without it the build would only be slower, and nobody would see why
+          PROFILE=pgo/$(grep -E "^$TARGET[[:space:]]" tools/codegen-targets.txt | awk '{print $2}')/$REGION.profdata
+          test -s "$RUNNER_TEMP/s/$PROFILE" || { echo "::error::the secrets repo has no $PROFILE"; exit 1; }
+          mkdir -p "$RUNNER_TEMP/secrets/${PROFILE%/*}"
+          cp "$RUNNER_TEMP/s/$PROFILE" "$RUNNER_TEMP/secrets/$PROFILE"
           rm -rf "$RUNNER_TEMP/s"
           echo "$SUM  $RUNNER_TEMP/secrets/$DOL" | sha256sum -c --quiet -
 

@@ -16,6 +16,7 @@ ENVS=
 PORT_REPO=${1:?usage: tools/set-release-secrets.sh OWNER/PORT_REPO OWNER/SECRETS_REPO}
 SECRETS_REPO=${2:?usage: tools/set-release-secrets.sh OWNER/PORT_REPO OWNER/SECRETS_REPO}
 DOL_SHA256=87c240acb746c5a09e95dd84021f78643eaa6721d8edc96ed87d3b6b3bcbae54
+BRANCH=$(sed -n 's/^  INPUTS_BRANCH: //p' "$(dirname "$0")/../.github/workflows/validate.yml")  # as CI takes it
 KS="${SKIES_KEYDIR:-$HOME/skies-release-key}/release.jks"
 ALIAS=skiesrecomp-release
 
@@ -34,7 +35,7 @@ unset TOKEN
 echo "Testing: cloning the secrets repo with this token, as CI does..."
 if ! GIT_TERMINAL_PROMPT=0 GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader \
     GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $AUTH" \
-    git clone -q --depth 1 "https://github.com/${SECRETS_REPO}.git" "$TMP/s" 2>"$TMP/err"; then
+    git clone -q --depth 1 --branch "$BRANCH" "https://github.com/${SECRETS_REPO}.git" "$TMP/s" 2>"$TMP/err"; then
     sed -E 's#//[^@]*@#//***@#g' "$TMP/err"
     echo "FAILED -- nothing was changed. 'Repository not found' means the token's repository"
     echo "access doesn't include $SECRETS_REPO."
@@ -42,10 +43,10 @@ if ! GIT_TERMINAL_PROMPT=0 GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://gith
 fi
 echo "$DOL_SHA256  $TMP/s/main.dol" | sha256sum -c --quiet - 2>/dev/null ||
     { echo "The clone worked, but main.dol is missing or isn't the original USA DOL -- nothing changed."; exit 1; }
-for f in pgo/windows.profdata pgo/android.profdata; do
+for f in pgo/096/us.profdata pgo/096/eu.profdata pgo/096/jp.profdata; do
     [ -s "$TMP/s/$f" ] || { echo "The clone worked, but $f is missing -- nothing changed."; exit 1; }
 done
-echo "OK: the token reads the DOL (hash matches) and both profiles."
+echo "OK: the token reads the DOL (hash matches) and the profiles."
 
 # --- 2. Release key (optional) ------------------------------------------------
 STOREPASS=
