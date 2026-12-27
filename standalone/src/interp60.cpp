@@ -2494,7 +2494,7 @@ void BuildPlan(const Frame& cur_frame, const Frame& prev_frame, BlendPlan* plan)
       for (const auto& [unused, i] : task_run(cur_tasks, task))
       {
         const Prim& part = cur_frame.prims[i];
-        if (!partner[i] || !layout_matches(part, *partner[i]))
+        if (!partner[i] || !layout_matches(part, *partner[i]) || part.pos_count != 3 || part.pos_format != FORMAT_FLOAT)
           continue;
         const u8* c = cur_frame.stream.data() + part.data_offset + part.pos_offset;
         const u8* q = prev_frame.stream.data() + partner[i]->data_offset + part.pos_offset;
@@ -5026,6 +5026,8 @@ void WidenEdges(const Frame* frame)
   float edge = frame ? 1.0f : 0.0f;
   const TuningDisc* disc = FindTuningDisc(ModuleGameId());
   const bool itself = Read32(WS_TURN + 8) == 1;
+  if (frame)
+    ++(itself ? g_in_use.edge_patch : g_in_use.edge_own);
   if (itself)
   {
     // (SKIES_INTERP_EDGE=2, a test: for the whole turn. The in-betweens have to be the same)
@@ -5066,14 +5068,25 @@ void WidenEdges(const Frame* frame)
 // A battle at speed holds 60 fps off, and its commands, special attacks and end bring it back: without the picture before,
 // the first two in-betweens were missing and three pictures in a row stood about 33 ms. So the pictures at speed are
 // recorded too, where the game's thread has time for it: it slept 40% of the last half second (then until it is under 25%).
-// At normal speed 60%, since 2x takes twice the work.
+// At normal speed 60%, since 2x takes twice the work. In the first second at speed the share still has the slower pictures before
+// in it, so what began without starts only after that. On the way up (menu.cpp) the answer from normal speed stays.
 // SKIES_INTERP_SWITCH=0: not, and off at once when a battle speeds up (menu.cpp).
 static bool s_time_to_spare = false;  // the game's thread: as said above
+static double s_slept_share = 0.0;    // of the last half second
+
+static bool InterpSwitchSmooth()
+{
+  static const bool on = [] {
+    const char* env = std::getenv("SKIES_INTERP_SWITCH");
+    return !env || env[0] != '0';
+  }();
+  return on;
+}
 
 static bool KeepHistory()
 {
-  static double share = 0.0;
-  static Clock::time_point last{};
+  double& share = s_slept_share;
+  static Clock::time_point last{}, held_since{};
   static Clock::duration last_idle{};
   const auto now = Clock::now();
   const auto idle = ThrottleIdle();
@@ -5085,23 +5098,29 @@ static bool KeepHistory()
     share = 0.0;
   else
     share += (std::min(slept / passed, 1.0) - share) * std::min(passed / 0.5, 1.0);
-  s_time_to_spare = share > (!MenuInterpHeld() ? 0.6 : s_time_to_spare ? 0.25 : 0.4);
+  if (!MenuInterpHeld())
+    held_since = now;
+  if (MenuClimbs())
+    ;  // as it was at normal speed
+  else if (!MenuInterpHeld())
+    s_time_to_spare = share > 0.6;
+  else if (s_time_to_spare)
+    s_time_to_spare = share > 0.25;
+  else
+    s_time_to_spare = share > 0.4 && now - held_since > std::chrono::seconds(1);
   static const bool trace = std::getenv("SKIES_SOUND_TRACE") != nullptr;
   static bool was_held = false;
   if (trace && MenuInterpHeld() != was_held)
     Log("[interp] battle or field at speed %s, the game's thread slept %.0f%%\n", was_held ? "ends" : "starts", share * 100);
   was_held = MenuInterpHeld();
-  return InterpSwitchSmooth() && Mode() == 1 && MenuBattleHeld() && Throttled() && VideoThreaded();
+  return InterpSwitchSmooth() && s_time_to_spare && Mode() == 1 && MenuBattleHeld() && Throttled() && VideoThreaded();
 }
 
-// Whether 60 fps may bridge the switches: only with time to spare (a phone or a Steam Deck needs its processor there)
-bool InterpSwitchSmooth()
+// Whether 60 fps may stay on the way up to 2x: only with time to spare (a phone or a Steam Deck needs its processor there).
+// 55% at normal speed leaves about a fifth at the climb's last step.
+bool InterpClimbSpare()
 {
-  static const bool on = [] {
-    const char* env = std::getenv("SKIES_INTERP_SWITCH");
-    return !env || env[0] != '0';
-  }();
-  return on && s_time_to_spare;
+  return InterpSwitchSmooth() && s_slept_share > 0.55;
 }
 
 InterpHandoff InterpFrameEndGame()

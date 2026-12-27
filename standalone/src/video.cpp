@@ -1140,7 +1140,10 @@ void VideoNoteDisplayList(u32 bytes)
 void VideoCommands(const u8* data, u32 size, bool reads_ram)
 {
   if (!s_active)
+  {
+    s_noted_arrays.clear();  // (a run without a window would keep them all)
     return;
+  }
   if (!s_threaded)
     ParseCommands(data, size);
   else
@@ -1557,6 +1560,7 @@ struct FrameEnd
   bool held;        // HeldCut
 };
 bool HeldBattleCut();
+bool s_cuts_anew = false;  // a state was loaded: its shot is no cut from the one before
 // Some camera cuts of the cutscenes change more than the camera in the frame of its command. The camera's place shows a
 // picture after its command; a file given back takes its models along at once, and an effect shows at once. So one picture of
 // the old shot has no room (black), no people, or the next shot's sky, on the console too. That picture isn't shown, the one
@@ -1749,6 +1753,8 @@ bool HeldCut()
   static u32 s_last = 0;
   static u32 s_pictures = 0;  // still to hold
   const u32 key = Read32(WS_CONFIG) == 0x57534346 ? Read32(SHOT_KEY) : 0;
+  if (s_cuts_anew)
+    s_last = key, s_pictures = 0;
   s_pictures >>= 1;
   if (key != s_last)
   {
@@ -1758,7 +1764,13 @@ bool HeldCut()
   }
   s_last = key;
   const bool battle = HeldBattleCut();
-  return on && ((s_pictures & 1) != 0 || battle);
+  const bool scene = (s_pictures & 1) != 0;
+  if (on)
+  {
+    g_in_use.held_scene += scene;
+    g_in_use.held_battle += battle && !scene;
+  }
+  return on && (scene || battle);
 }
 // The battles have it too, where an attack or spell puts its fighters on their marks or back home: they stand there in the
 // next picture, the camera follows one picture later. So one picture has the fighters gone from the old shot. That is so when
@@ -1776,6 +1788,9 @@ bool HeldBattleCut()
     const u32 v = Read32(address);
     return v >= 0x80003000u && v < 0x817FFF00u && v % 4 == 0 ? v : 0u;
   };
+  if (s_cuts_anew)
+    s_battle = s_leapt = false;
+  s_cuts_anew = false;
   if (Read32(disc.mode) != 7)
   {
     s_battle = false;
@@ -3012,6 +3027,7 @@ void WavClose()
 
 void VideoStateLoaded()
 {
+  s_cuts_anew = true;
   RestoreFrame(false);
 }
 

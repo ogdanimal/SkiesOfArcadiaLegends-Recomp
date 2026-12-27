@@ -503,7 +503,15 @@ void MenuFilterPad(PadStatus& pad);
 bool MenuRumbleAllowed();
 bool MenuInterpHeld();  // 60 fps held off: the game runs fast (field / battle speed)
 bool MenuBattleHeld();  // the same, in a battle
-bool InterpSwitchSmooth();  // interp60.cpp: time to spare for 60 fps while a battle's speed changes
+// How often what hangs on places in the game acted, for a test's log (LogPlaces, cpu.cpp): the picture's edge widened by the
+// game patch or by us (interp60.cpp WidenEdges); camera cuts held in cutscenes and in battles (video.cpp HeldCut)
+struct InUse
+{
+  u64 edge_patch, edge_own, held_scene, held_battle;
+};
+extern InUse g_in_use;  // the game's thread
+bool MenuClimbs();      // a battle is on its way up to 2x with 60 fps
+bool InterpClimbSpare();   // interp60.cpp: at normal speed, time to spare for 60 fps on the way up to 2x
 // True (once) when the menu asked for the game to start again (a new language on the European disc,
 // saved already): the run ends and main starts the same game without a state or Continue.
 bool MenuTakeRestartRequest();

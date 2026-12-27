@@ -169,7 +169,7 @@ void OpenAhead()
     return;
   std::vector<std::string> paths;
   for (const Extent& e : s_extents)
-    if (!e.path.empty())
+    if (!e.path.empty() && e.data.empty())  // not the five system parts: they are in memory already
       paths.push_back(e.path);
   std::stable_partition(paths.begin(), paths.end(), [](const std::string& path) { return !path.ends_with(".dsp"); });
   try

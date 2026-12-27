@@ -462,6 +462,7 @@ int s_dead_zone = 0;
 bool s_rumble = true;
 // 60 fps is held off while the game runs fast (qol::Write)
 bool s_interp_held = false;
+bool s_climbs = false;  // a battle on its way up to 2x that keeps 60 fps
 bool s_battle_held = false;  // the same, in a battle
 // Whether a texture pack is imported: at the first frame, then whenever the menu opens
 bool s_texture_pack = false;
@@ -1830,8 +1831,23 @@ void Write()
   // On the way up to 2x (GiveWay's climb, a battle's black start) the game's pictures still come slower than the
   // screen's: 60 fps stays until it is there, unless the battle gives way because it is behind.
   // Once held, held: one late moment must not switch it on and off.
-  const bool climbs = !s_interp_held && InterpMode() == 1 && InterpSwitchSmooth() && place == Place::Battle &&
+  // Whether there is time for it is asked at normal speed only: the climb itself takes the time that is asked for. One that
+  // fell behind with 60 fps was the last in this fight.
+  static bool s_climb_spare = false, s_climb_failed = false, s_climbing = false;
+  if (place != Place::Battle)
+    s_climb_failed = false;
+  else if (s_climbs && ThrottleLate() > GIVE_FROM_MS)
+    s_climb_failed = true;
+  if (quarters <= 4 || Read32(NORMAL_SPEED) == 1)
+    s_climb_spare = InterpClimbSpare();
+  const bool climbing = place == Place::Battle && allowed >= 8 && quarters > 4 && quarters < 8 && InterpMode() == 1;
+  const bool climbs = !s_interp_held && InterpMode() == 1 && s_climb_spare && !s_climb_failed && place == Place::Battle &&
                       allowed >= 8 && quarters < 8 && ThrottleLate() <= GIVE_FROM_MS;
+  static const bool trace = std::getenv("SKIES_SOUND_TRACE") != nullptr;
+  if (trace && climbing && !s_climbing && Clock::now() - s_ramp_since < std::chrono::seconds(1))  // not a battle that gives way for a moment
+    Log("[interp] climb %s 60 fps%s\n", climbs ? "with" : "without", s_climb_failed ? " (one fell behind)" : "");
+  s_climbing = climbing;
+  s_climbs = climbs && climbing;
   s_interp_held = place != Place::Other && allowed > 4 && !climbs &&
                   !(place == Place::Battle && Read32(NORMAL_SPEED) == 1);
   s_battle_held = s_interp_held && place == Place::Battle;
@@ -2657,6 +2673,11 @@ bool MenuTakeRestartRequest()
 bool MenuInterpHeld()
 {
   return s_interp_held;
+}
+
+bool MenuClimbs()
+{
+  return s_climbs;
 }
 
 bool MenuBattleHeld()
