@@ -5126,6 +5126,11 @@ Sound gaps in the boss fight are no better: 6 and 8 before, 0 and 11 now (51 and
   Off and on again: the first 15 s, and 45 s with a fight on the world map, three discs: the same.
   Snapdragon 865: sound gaps at the card load 5 to 6 (20 to 24 ms) without the skip, 0 to 3 (up to 12 ms) with it; before
   the third second 90 (248 ms) and none. Snapdragon 8 Gen 2, three discs: one gap of 1 ms.
+- **It went stale and nobody saw it (found 2026-12-26).** `unpack_wait`'s address stood in `tuning_disc.h` as a number. The game
+  patch grew in ws56, the loop moved, and the skip there did nothing any more. Pictures and cycles are the same either way, so no
+  test failed; only weak devices' sound gaps at the card load came back (Pocket 5: 7). `LoadWaits::PatchedWait` now follows
+  the game's own call into the patch at the start, and the log says so if the loop isn't there. **A speed-up needs a count in the log
+  that a test looks at** (`[loadwait] N trips`).
 - Not taken: the memory card's eleven loops. They read the clock for the reset button, so no two trips are the same.
 
 **The controller at a raised field speed (issue 56, 2026-12-25).** "Raise the field speed, move your ship: the camera changes."

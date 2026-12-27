@@ -1084,9 +1084,28 @@ struct LoadWaits
   u64 filter = 0;
   u32 asks[2] = {}, queue = 0;
 
+  // The game patch's unpack_wait (unpack.c): it moves with the patch, so from the game's call to it (USA 0x801C6DF0) to the
+  // return from its first question. 0: not there. (A number here went stale once, and nothing said so.)
+  static u32 PatchedWait(const TuningDisc& disc)
+  {
+    const auto target = [](u32 pc) {
+      const u32 word = Read32(pc);
+      return word >> 26 == 18 && (word & 3) == 1 ? pc + static_cast<u32>(static_cast<s32>(word << 6) >> 6 & ~3) : 0;
+    };
+    const u32 start = target(0x801c6df0 + disc.decoder_shift);
+    for (u32 pc = start; pc >= 0x80003100 && pc < 0x81000000 && pc < start + 0x200; pc += 4)
+    {
+      if (target(pc) == disc.read_state)
+        return pc + 4;
+    }
+    Log("[loadwait] the game patch's wait isn't where it is looked for: not skipped\n");
+    return 0;
+  }
+
   void Setup(const TuningDisc& disc)
   {
     u32 n = 0;
+    places[n++] = PatchedWait(disc);
     for (const u32 pc : disc.load_wait)
       places[n++] = pc;
     for (const u32 pc : disc.music_wait)
@@ -1094,7 +1113,7 @@ struct LoadWaits
     for (const u32 pc : disc.waits)
       places[n++] = pc;
     // By type: to clang the size of a reference parameter's member is no constant
-    static_assert(std::extent_v<decltype(TuningDisc::load_wait)> + std::extent_v<decltype(TuningDisc::music_wait)> +
+    static_assert(1 + std::extent_v<decltype(TuningDisc::load_wait)> + std::extent_v<decltype(TuningDisc::music_wait)> +
                       std::extent_v<decltype(TuningDisc::waits)> ==
                   std::extent_v<decltype(LoadWaits::places)>);
     asks[0] = disc.drive_state;
