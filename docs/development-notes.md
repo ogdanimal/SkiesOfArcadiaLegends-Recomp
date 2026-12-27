@@ -5369,6 +5369,9 @@ with four fights, the same ones in every run:
 ## A full disk, the shader list and the launcher's window (2026-12-26)
 - Settings, states and card saves are written to a `.tmp` file that then takes the old one's place. The check came before the last
   buffer was written, so on a full disk an empty settings file replaced the good one (39 bytes became 0). They close the file first now.
+  The launcher writes its settings with Dolphin's `IniFile::Save`, which had no check after the writing at all: with one 4 KB block left
+  a settings file of 5,040 bytes became 0 and the game started. It returns false now and deletes its unfinished file; the launcher shows
+  the error it already had. (A disk that is full when the launcher opens is reported before that: `CheckUserDirectoryWritable`.)
 - `release/initial_pipeline_cache.db` was older than the characters' alpha shadow: none of its clear rows had the version the program
   loads, and the shadow's own shaders were missing, so the first pictures with it were drawn without. 22 rows more, 4 old ones less
   (`tools/merge-pipeline-cache.py`). **When a patch raises a `...PipelineConfigVersion` or adds a new kind of draw, make the list again.**

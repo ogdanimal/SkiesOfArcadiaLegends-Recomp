@@ -1,0 +1,18 @@
+diff --git a/Source/Core/Common/IniFile.cpp b/Source/Core/Common/IniFile.cpp
+index 6e6749c..1517044 100644
+--- a/Source/Core/Common/IniFile.cpp
++++ b/Source/Core/Common/IniFile.cpp
+@@ -349,6 +349,13 @@ bool IniFile::Save(const std::string& filename)
+ 
+   out.close();
+ 
++  // A full disk: the old file stays, an unfinished one must not take its place
++  if (out.fail())
++  {
++    File::Delete(temp);
++    return false;
++  }
++
+   return File::RenameSync(temp, filename);
+ }
+ 
