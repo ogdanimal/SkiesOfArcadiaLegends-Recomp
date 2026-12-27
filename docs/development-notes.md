@@ -4692,6 +4692,9 @@ files without the drive's jumps, by kind of file. The log's `[tuning] acted` lin
   its first pass. The rule ends with the scene's first picture (`DiPicture`: field state 8), so later music keeps the drive's
   time. After the first story battle 332 + 79 + 80 / 335 + 78 + 87 / 329 + 90 + 80 ms before, one stop of 182 / 202 / 182 with
   it. A random fight in me111b: one stop of 180 / 203 / 180, then 69 for the music, which took 291 / 294 / 275 before.
+- It also ends as soon as the game is in neither field nor fight. The game's own reset (B + X + Start) in a fight left the rule on
+  until a new game's first scene: that came 0.4 s sooner than with the drive's own time. The USA disc went on, but that intro is known to
+  depend on the drive's time. **Every state the host keeps beside the game's memory needs an end for the game's own reset.**
 - **Checked:** all module chunks match on the three discs, and a new game (260 s) goes through the first battle and on. All other
   stops stay the same to the millisecond. In 75 s of play with a fight the entry rule touched 9 of 228 reads.
 
@@ -5262,6 +5265,8 @@ with four fights, the same ones in every run:
   same on the three discs. On an AYN Thor, 120 s with four fights, at 64 KB: replays later than 16 ms fell from 48 a run to
   20, the latest from 36 to 22 ms, and one long picture after a fight is gone. Two more came behind reads of 20 KB.
 - No picture is lost after it's made. `AURORA_LATE_PRESENT_MS=0` changes nothing.
+- Only on Adreno (`/dev/kgsl-3d0` exists; `LoadCustomGpuDriver`): it was tested on three Snapdragon handhelds and nowhere else, so other
+  chips keep the plain present they had in 0.95.0. The log says so there.
 - Tried and taken out again: a faster copy into sound memory while the screen shatters (`SKIES_ARAM_UP`, 773a21a). It acted
   in every fight, and the picture before the fight stayed as it was in 8 of 8.
 

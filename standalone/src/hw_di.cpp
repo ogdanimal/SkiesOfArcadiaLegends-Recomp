@@ -407,6 +407,8 @@ bool BattleReturnRead(u64 offset)
   const u32 mode = Read32(Tuning().mode);
   if (mode == 7)
     s_battle_return = 1;
+  else if (mode != 6)
+    s_battle_return = 0;  // the game's own reset in the fight: the title, then a new game's first scene
   if (!s_battle_return || mode != 6)
     return false;
   const std::string name = DiscPathAt(offset);
@@ -774,10 +776,13 @@ bool DiReturning()
   return s_phase == BattleDrive::Returning;
 }
 
-// The game has finished a picture. One of the running field: the way back from a fight is over
+// The game has finished a picture. One of the running field, or of neither field nor fight: the way back from a fight is over
 void DiPicture()
 {
-  if (s_battle_return && Read32(Tuning().mode) == 6 && Read32(Tuning().map + FIELD_STATE) == FIELD_RUNS)
+  if (!s_battle_return)
+    return;
+  const u32 mode = Read32(Tuning().mode);
+  if (mode == 6 ? Read32(Tuning().map + FIELD_STATE) == FIELD_RUNS : mode != 7)
     s_battle_return = 0;
 }
 

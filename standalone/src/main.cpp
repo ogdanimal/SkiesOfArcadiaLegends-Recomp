@@ -512,8 +512,12 @@ namespace
 // SKIES_GPU_DRIVER_DIR). Anything that fails leaves the device's own driver.
 void LoadCustomGpuDriver()
 {
-  // Aurora's held present (present_hold.hpp) goes between Dawn and the driver, the device's own too
-  const bool hold = aurora_present_hold_wanted() != 0;
+  // Aurora's held present (present_hold.hpp) goes between Dawn and the driver, the device's own too. Only on Adreno (its
+  // kernel driver's device file): it was measured and tested nowhere else, and other chips keep the driver's plain present
+  const bool adreno = access("/dev/kgsl-3d0", F_OK) == 0;
+  const bool hold = adreno && aurora_present_hold_wanted() != 0;
+  if (!adreno)
+    host::Log("[video] no Adreno graphics: late pictures go to the driver at once\n");
   std::string name = host::SettingGetString(host::SettingFile::Gfx, "Settings", "DriverLibName");
   if (name.empty() && !hold)
     return;
