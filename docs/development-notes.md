@@ -4431,7 +4431,7 @@ what attacks wait for (*Attacks without a freeze on every platform*, at the end)
 - The log says `[host] Steam Deck tuning: on` or `off`; without that line it doesn't apply.
 - `SKIES_AFFINE` is read by the module, not the host: `tools/module-linux.sh` links `standalone/module/affine.*` around
   the matrix routine (USA `0x80238b60`; the script has the others). `tools/sa-affine-test.sh` compares the two. Since
-  2026-12-25 on every x86-64 Linux with FMA and on Android (*The matrix routine everywhere*, at the end).
+  2026-12-25 on every x86-64 Linux with FMA and on Android (*The matrix routine everywhere*, at the end), since v0.95.3 without FMA too.
 - `SKIES_COPY` is the module's too: `standalone/module/copy.cpp` around the game's `memcpy` (`0x80005520`), which
   copies byte by byte and was 15% of the work just after a special attack at 4x, 2.5% later. It does up to 62 bytes of a
   time slice at once with the same registers, flags and cycles, and the slices end where they did (the same test: 200,000
@@ -4552,7 +4552,7 @@ uses the disc's own table, so none of the six ever matched. The tests began with
 - `SKIES_DISC_TABLE=1` puts the disc's own offsets into the file table of a Dolphin build's state as it loads, so its scene
   reads files where a player's start does. Use it, or a memory card (`--continue N`), for every measurement.
 - The unpacking of the three files (`mapdecode.h`) compared with the game's own code, `SKIES_MAP_DECODE=verify`, with the
-  disc's table: 280,358 steps, no difference.
+  disc's table: 280,358 steps, no difference. (`mapdecode.h` and its switch went out in v0.95.3: the game patch has its own unpacker.)
 
 ## The Deck tuning on the European and Japanese discs (2026-12-24)
 
@@ -4780,7 +4780,7 @@ Seen over the burning port (Ramirez, the reporter's slot 5): at 60 fps puffs of 
   before, two now.
 
 - The Deck tuning's `mapdecode` rule looks for the old unpacker, so its counter stays 0 with this build. It isn't
-  needed any more.
+  needed any more. (Gone since v0.95.3.)
 - A save state made in the middle of a load doesn't go on right in an older build.
 
 ## A battle's start: no wait for copies out of sound memory (2026-12-24)
@@ -4986,7 +4986,7 @@ it is drawn directly.
 - The linkers of Windows and macOS have no `--wrap`. There the function gets the name `__real_...` in the one object that holds
   it (`tools/module-win.bat` with llvm-objcopy, `tools/module-macos.sh` with a few lines of Python), and `affine.S` takes the
   old name. The object's own calls follow the new name, as with `--wrap`. If the function isn't there, the build stops.
-- Not on processors without FMA: there it runs the old one. On Windows the check is `cpuid` and `xgetbv`:
+- Not on processors without FMA: there it runs the old one (until v0.95.3, *Less work for processors without FMA*). On Windows the check is `cpuid` and `xgetbv`:
   `__builtin_cpu_supports` needs a library that the module doesn't link.
 - Windows and macOS, `tools/sa-affine-test.cpp` on the three discs: 100,000 of 100,000 the same. In the game: the same
   dispatches and cycles with it and without.
@@ -5648,3 +5648,74 @@ Before, the game said "Saving completed." although the file never reached the di
 - **After a state load** the coordinate count and the marks of a changing model start at 0 (`hw_gpu.cpp`).
 - **A run without a window** no longer keeps a list of all vertex arrays (`VideoCommands`, `video.cpp`).
 - **60 fps, the camera's own motion:** only parts with three float coordinates are used for it. With two, the code read past them (`interp60.cpp`).
+
+## Less work for processors without FMA: matrices, sine and cosine (v0.95.3, 2026-12-27)
+Marks: **[run]** = seen in a run. **[not run]** = only read or built, nothing has shown it yet; take the mark out when a run has.
+
+FMA is an instruction that multiplies and adds in one step. Intel has it since Haswell (2013). Without it each such step of the game is worked out in
+several. Two cuts, in the module only. No new game patch, and the game's results, cycles and dispatches are the same.
+
+**1. The matrix routines without FMA** (`affine_routines.h`, `affine.cpp`)
+- The faster ways of `PSMTXConcat`, `PSMTXMultVec` and `PSMTXCopy` ran only with FMA. Now every x86-64 processor has them; they need SSE2.
+- Without FMA a step is a product and a sum in doubles, then rounded to a single. The product is exact. The result can only be wrong when the sum lies
+  exactly halfway between two singles and lost something. Then the loss is worked out, and if there is one, the recompiled routine does the matrix.
+- The three routines are in `affine_routines.h` once. `affine.cpp` includes it twice on x86-64, once on ARM.
+- `MODERNGEKKO_NO_FMA3=1` forces this way on any processor. `SKIES_AFFINE=0` and `=product` as before.
+
+**2. Sine and cosine from a table** (`sine.cpp`; for every processor)
+- The game asks for the same angles again and again. An angle seen before now comes from a table of 2,048 places.
+- **Nothing in it is our own:** a new angle runs in the recompiled routine, and what that left is kept (registers, flags, stack, cycles).
+- The time slice ends where it did: a kept angle is only taken when its cycles still fit.
+- `SKIES_SINE=0` turns it off. `SKIES_SINE=verify` runs the routine at each hit too and compares everything.
+- Log at the end: `[sine] mode 1: N calls, N from the table, N kept, N late in a slice, N left; N differ`. The last number must be 0.
+
+**The same as before [run], Linux, three discs:**
+
+| Check | Result |
+|---|---|
+| `tools/sa-affine-test.sh`, with FMA and without | all the same: 100,000 matrices, about 203,000 sines and cosines a disc |
+| Opening (N) and world map with a fight (M), `SKIES_SINE=verify` | 80.6 million calls, 70.6 million from the table, 0 differ |
+
+Share from the table: opening 88% on each disc; world map 89% USA, 79% Europe, 88% Japan.
+
+**Measured [run]:** processor time of the whole program (user time), run M, no pictures drawn, no speed limit, Linux, one PC with a processor of 2021. "Without FMA" is
+imitated there: `MODERNGEKKO_NO_FMA3=1`, and FMA and AVX2 off in glibc. Medians.
+
+| | USA, 110 s of the game | Europe, 90 s |
+|---|---|---|
+| Without FMA, as before | 24.48 s | 18.61 s |
+| + matrices | 21.77 s (-11.1%) | 17.02 s (-8.6%) |
+| + sine and cosine | 20.91 s (-14.6%) | 16.31 s (-12.4%) |
+| With FMA, as before | 20.35 s | 15.94 s |
+| + sine and cosine | 19.99 s (-1.8%) | 15.76 s (-1.1%) |
+
+- With FMA the gain is close to the spread of the rounds: don't build on it.
+- Four rounds each. Europe without its first: the PC was busy, and all five kinds took 1.7 times as long. With it, the median says -11.6% in place of -12.4%.
+- It is processor time, not a picture rate. Nobody has measured one.
+- **[not run]:** a real processor without FMA; the times on Windows, on a Mac, on a phone; Japan's times.
+
+**The false alarm on the European disc**
+- `verify` said 1,281,562 differences in the opening, and `sa-affine-test.sh` had passed. No sine was wrong.
+- **Cause:** a return in the generated code first looks whether the place it goes back to lies in its own part (512 bytes). If so it jumps there and goes
+  on. In Europe the sine's return and one of its callers (`0x8026515C`) lie in the same part. So the routine came back only at its caller's end, and `verify`
+  compared two different moments. New angles from there weren't kept either.
+- **Now** the routine gets an address without code to come back to when it learns or checks an angle for that caller, and the real one is put back
+  afterwards (`GoesOnInCaller`, `Real` in `sine.cpp`). Europe's opening went from 53% from the table to 88%.
+- **Why the test passed:** it used one made-up return address, the same on every disc. `sa-sine-test.cpp` now takes all 22 places a disc that call the two. It finds
+  the old fault at case 193.
+- **Lesson:** test a routine that stands beside the generated code from every place that calls it, and in the game on three discs, before it counts as done.
+
+## The old unpacker's native version is gone (v0.95.3, 2026-12-27)
+- `mapdecode.h` did the game's old unpacker for three files. The game patch has had its own unpacker for a while, so it was never asked: `attempts=0` in every log.
+- Out with it: `SKIES_MAP_DECODE`, `SKIES_MAP_DECODE_TRACE`, `SKIES_MODEL_TRIAL`, `SKIES_MODEL_FOLD`, the `[mapdecode]` lines, and `unpacked:` in the `[tuning]` line.
+- No gain anybody can see. A rule that can't act any more can't act wrongly either.
+- **[run]**, Linux, three discs, opening and world map, against v0.95.2:
+  - Without the Deck tuning: the same dispatches, cycles and load waits.
+  - With `SKIES_DECK_TUNING=1`: the opening is the same. On the world map the cycles are the same, with 18 to 24 dispatches more.
+  - Why: about 66,000 repeats of a wait are now skipped by `LoadWait` and no longer by the disc wait's rule. `[loadwait]` goes up by as many as `[mapfold]` goes
+    down, but for 3 or 4. `LoadWait` lets those run, because it wants to see one more first, and each takes 6 dispatches.
+- On a real Steam Deck: **[not run]**.
+
+## V-Sync Auto: no answer before the game has a picture rate (v0.95.3, 2026-12-27)
+- Before the game sets up its picture, the picture registers' start values say 119.88 fields a second. `ViFrameCycles` now says 0 there, which means "not known yet" (`hw_vi.cpp`).
+- It could only show on a screen of about 120 to 179 Hz: V-Sync on for a second, then off. The trial is still off by default (`SKIES_VSYNC_AUTO=1`). **[not run]**
