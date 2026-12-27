@@ -7,6 +7,7 @@
 // European languages, HD textures, button mapping.
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "host.h"
+#include "speed_rule.h"
 
 #include <algorithm>
 #include <array>
@@ -1782,13 +1783,108 @@ bool ChoosingCommands()
   return false;
 }
 
+// SKIES_SPEED_RULE=1: one rule for the field and the battles (speed_rule.h) instead of EffectiveQuarters and GiveWay.
+// ALLOWED: the most it plays at now, without the moments it gives way in.
+int RuledSpeed(Place place, int wanted, bool choosing, int& allowed)
+{
+  static SpeedRule rule;
+  static Place last_place = Place::Other;
+  static u32 last_map = 0;
+  static Clock::time_point last_poll{};
+  static Clock::duration last_idle{};
+  static double slept = 0;
+  const Clock::time_point now = Clock::now();
+  const Clock::duration idle = ThrottleIdle();
+  const std::chrono::duration<double> passed = now - last_poll, idled = idle - last_idle;
+  last_poll = now;
+  last_idle = idle;
+  const bool paused = passed.count() > 0.25;  // a load, or our menu was open
+  if (paused || passed.count() <= 0 || idled.count() < 0)
+    slept = 0;
+  else
+    slept += (std::min(idled / passed, 1.0) - slept) * std::min(passed.count() / 0.5, 1.0);
+  const u32 map = place == Place::Field ? Read32(MAP_ID) : 0;
+  const bool arrived = place != last_place || map != last_map || paused;
+  last_place = place;
+  last_map = map;
+  if (place != Place::Battle)
+  {
+    LogSpeed();
+    s_battle_since = now;
+    s_commanded = false;
+  }
+  allowed = wanted;
+  if (place == Place::Other || wanted <= 4)
+    return wanted;
+  const SpeedRule::Kind kind = place == Place::Battle     ? SpeedRule::Battle :
+                               map == camera::WORLD_MAP ? SpeedRule::WorldMap :
+                                                          SpeedRule::Field;
+  if (choosing)
+  {
+    allowed = 4;
+    return 4;
+  }
+  SpeedRule::Input in{kind, wanted, ThrottleLate(), slept, passed.count(), arrived, false};
+  int most = 16;
+  bool special = false;
+  if (place == Place::Battle)
+  {
+    // Its shell is GiveWay's: it starts by loading behind a black screen, about half a second of it; a device that fell
+    // behind lately works up to its speed; a special attack plays at the game's normal speed
+    special = Read32(NORMAL_SPEED) == 1;
+    if (special || now - s_battle_since < std::chrono::milliseconds(600))
+      s_ramp_since = now;
+    if (in.late > GIVE_FROM_MS)
+    {
+      s_kept_up = {};
+      s_struggles = true;
+    }
+    else if (!special && (s_kept_up += std::min<std::chrono::duration<double>>(passed, std::chrono::milliseconds(50))) >
+                             std::chrono::seconds(10))
+      s_struggles = false;
+    if (now - s_battle_since < std::chrono::milliseconds(600))
+      most = 4;
+    else if (s_struggles)
+      most = s_commanded ? 4 + static_cast<int>(std::min<long long>((now - s_ramp_since) / std::chrono::milliseconds(75), 12)) : 8;
+    in.settle |= !s_commanded;
+    in.normal = special || most < rule.Allowed(kind, wanted);
+  }
+  const int before = rule.Allowed(kind, wanted);
+  const int ruled = rule.Step(in);
+  allowed = rule.Allowed(kind, wanted);
+  static const bool trace = std::getenv("SKIES_SOUND_TRACE") != nullptr;
+  if (trace && allowed != before)
+    Log("[speed] %s: at most %.2fx from here (was %.2fx), %.0f ms behind, %.0f%% to spare\n",
+        place == Place::Battle ? "battle" : map == camera::WORLD_MAP ? "world map" : "field", allowed / 4.0, before / 4.0,
+        in.late, slept * 100);
+  if (rule.stepped_down)
+    MenuMessage(std::string(place == Place::Battle ? "Battle" : "Field") + " speed: " + QuartersText(allowed) +
+                    " (the most this device keeps up with)",
+                2500);
+  const int gives = std::min(ruled, most);
+  if (special)
+    return std::max(gives, 5);  // (as in GiveWay)
+  if (place == Place::Battle)
+  {
+    const std::chrono::duration<double> step = std::min<Clock::duration>(now - s_give_poll, std::chrono::milliseconds(50));
+    s_at_speed += step;
+    s_speeds += step * (gives / 4.0);
+  }
+  s_give_poll = now;
+  return gives;
+}
+
 void Write()
 {
+  static const bool one_rule = [] {
+    const char* option = std::getenv("SKIES_SPEED_RULE");
+    return option && std::string_view(option) == "1";
+  }();
   const Place place = WhereNow();
   const int wanted = place == Place::Field ? (FieldSpeed() * 4 + 50) / 100 :
                                              std::clamp(Get(BATTLE_SPEED), 1, 4) * 4;
   const bool choosing = place == Place::Battle && wanted > 4 && ChoosingCommands();
-  const int allowed = choosing ? 4 : EffectiveQuarters(place, wanted);
+  int allowed = choosing || one_rule ? 4 : EffectiveQuarters(place, wanted);
   if (choosing)
   {
     LogSpeed();
@@ -1796,7 +1892,7 @@ void Write()
     s_tried = 4;
     s_commanded = true;
   }
-  const int quarters = choosing ? 4 : GiveWay(place, allowed);
+  const int quarters = one_rule ? RuledSpeed(place, wanted, choosing, allowed) : choosing ? 4 : GiveWay(place, allowed);
   Write32(INPUT, INPUT_MAGIC);
   // Percentages, held to the menus' range: a hand-edited Dolphin.ini can say anything.
   const auto percent = [](const Key& key, int most) {
