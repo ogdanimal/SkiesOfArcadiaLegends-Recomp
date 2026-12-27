@@ -46,6 +46,8 @@
 // SKIES_INTERP_RIGID (an object that moved as one rigid body, the map with the camera: its draws without a partner of
 // their shape, or that jumped, follow that motion, and a draw that doesn't follow it finds its partner by it).
 // SKIES_INTERP_TURN (a fast camera turn along its arc, DecideTurn),
+// SKIES_INTERP_CUT_FAR (=1: a jump too far for any swing is a cut in battle, whatever came before),
+// SKIES_INTERP_FLAT (=1: no in-between that squashes somebody who turned round in one step, =2 only counted),
 // SKIES_INTERP_CUT_ANGLE (degrees, default 18, 0 off: a camera cut has no in-between) and _CUT_MOVE (percent, 30). SKIES_INTERP_GAME_CAMERA (cuts in the field by the
 // game's own camera; =0: guessed from the draws, as in battles). SKIES_INTERP_STRICT=1 (a test, with SKIES_INTERP_T=0): what had no partner isn't drawn, so the in-between
 // should equal the previous frame (development notes, "60 fps after v0.93").
@@ -1383,6 +1385,7 @@ const FrameLists& ListsFor(const Frame& frame)
 }
 
 void DecideTurn(const Frame& cur_frame, const Frame& prev_frame, BlendPlan* plan);
+void FindFlat(const Frame& cur_frame, const Frame& prev_frame, BlendPlan* plan);
 
 void BuildPlan(const Frame& cur_frame, const Frame& prev_frame, BlendPlan* plan)
 {
@@ -3189,6 +3192,14 @@ void BuildPlan(const Frame& cur_frame, const Frame& prev_frame, BlendPlan* plan)
         plan->cut = turn > 5.0 || move > 0.15;
       else
         plan->cut = (turn > 18.0 && (!before || turn > 4.0 * s_turn)) || (move > 0.3 && (!before || move > 4.0 * s_move));
+      // Of 36,438 battle pictures (three discs) no swing turned by more than 64.3 degrees in one step or moved by more
+      // than 0.196 of the distance. A jump that starts from a moving camera could pass the rule above.
+      static const bool far_cuts = [] {
+        const char* env = std::getenv("SKIES_INTERP_CUT_FAR");
+        return env && env[0] == '1';
+      }();
+      if (far_cuts && cur_frame.camera_mode == 7)
+        plan->cut |= turn > 75.0 || move > 0.25;
       static const bool off = [] {
         const char* env = std::getenv("SKIES_INTERP_GAME_CAMERA");
         return env && env[0] == '0';
@@ -3278,6 +3289,7 @@ void BuildPlan(const Frame& cur_frame, const Frame& prev_frame, BlendPlan* plan)
   s_stat_prims += cur_frame.prims.size();
   s_stat_draws += cur_frame.draws.size();
   DecideTurn(cur_frame, prev_frame, plan);
+  FindFlat(cur_frame, prev_frame, plan);
 }
 
 // [Skies] What a fast camera turn takes along. Between two pictures every point went a straight way, in the camera's view:
@@ -3433,6 +3445,81 @@ void DecideTurn(const Frame& cur_frame, const Frame& prev_frame, BlendPlan* plan
   if (cut_log)
     Log("[cutlog] %llu turn %.1f degrees: %u draws and matrices with it, %u not%s\n", static_cast<unsigned long long>(cur_frame.serial),
         turn.angle * 57.29578, with, without, through ? ", through somebody" : "");
+}
+
+// [Skies] Somebody who turns round in one step: every point goes a straight way, so in the middle all of them meet on the
+// axis and the body is a few lines (a fighter who begins the next action). Found by the area of the triangles: a turn of
+// 60 degrees leaves 87% of it, 120 half, 180 nothing. Such an in-between isn't shown, as at a cut; never two in a row, so
+// what spins on and on keeps every second one. SKIES_INTERP_FLAT=1; =2 only says it in the log.
+void FindFlat(const Frame& cur_frame, const Frame& prev_frame, BlendPlan* plan)
+{
+  static const int mode = [] {
+    const char* env = std::getenv("SKIES_INTERP_FLAT");
+    return env ? std::atoi(env) : 0;
+  }();
+  static u64 s_held = 0;  // the last picture without one
+  if (mode == 0 || plan->cut || cur_frame.camera_mode != 7 || prev_frame.camera_mode != 7)
+    return;
+  constexpr double FLAT = 0.4;   // of the smaller of the two areas
+  constexpr u32 DRAWS = 6;       // of one object: a body, not a leaf
+  constexpr u32 TRIANGLES = 8;   // looked at in a draw
+  struct Body
+  {
+    double old = 0.0, middle = 0.0, now = 0.0;
+    u32 draws = 0, func = 0;
+  };
+  static std::unordered_map<u32, Body> bodies;
+  bodies.clear();
+  using Point = std::array<double, 3>;
+  const auto point = [](const Frame& frame, const Prim& prim, u32 v) -> Point {
+    const u8* q = frame.stream.data() + prim.data_offset + v * prim.vertex_size + prim.pos_offset;
+    return {ReadFloat(q), ReadFloat(q + 4), ReadFloat(q + 8)};
+  };
+  const auto area = [](const Point& a, const Point& b, const Point& c) {
+    const double u[3] = {b[0] - a[0], b[1] - a[1], b[2] - a[2]}, w[3] = {c[0] - a[0], c[1] - a[1], c[2] - a[2]};
+    return std::hypot(u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]);
+  };
+  const bool turns = plan->turn.on && plan->turn_prims.size() == plan->prims.size();
+  for (size_t i = 0; i < plan->prims.size(); ++i)
+  {
+    const BlendPlan::PrimPair& pair = plan->prims[i];
+    const Prim& prim = cur_frame.prims[pair.index];
+    if (prim.task == 0 || prim.pos_format != FORMAT_FLOAT || prim.pos_count != 3 || prim.num_vertices < 3)
+      continue;
+    Body& body = bodies[prim.task];
+    body.func = prim.func;
+    ++body.draws;
+    const u32 step = std::max<u32>(1, (prim.num_vertices - 2) / TRIANGLES);
+    for (u32 v = 0; v + 2 < prim.num_vertices; v += step)
+    {
+      Point c[3], p[3], m[3];
+      for (u32 k = 0; k < 3; ++k)
+      {
+        c[k] = point(cur_frame, prim, v + k), p[k] = point(prev_frame, *pair.old, v + k);
+        // (with the camera's own turn taken out, as ApplyPlan does; what is left of the middle's place doesn't change its area)
+        const Point f = turns && plan->turn_prims[i] != 0 ? TurnForward(plan->turn, p[k]) : p[k];
+        m[k] = {0.5 * (c[k][0] + f[0]), 0.5 * (c[k][1] + f[1]), 0.5 * (c[k][2] + f[2])};
+      }
+      const double old = area(p[0], p[1], p[2]), now = area(c[0], c[1], c[2]), middle = area(m[0], m[1], m[2]);
+      if (std::isfinite(old) && std::isfinite(now) && std::isfinite(middle))
+        body.old += old, body.now += now, body.middle += middle;
+    }
+  }
+  for (const auto& [task, body] : bodies)
+  {
+    const double least = std::min(body.old, body.now);
+    if (body.draws < DRAWS || least <= 0.0 || body.middle >= FLAT * least)
+      continue;
+    const bool holds = mode == 1 && s_held + 1 != cur_frame.serial;
+    Log("[interp] %llu: %08x of %08x squashed to %.0f%% in between, %u draws%s\n", static_cast<unsigned long long>(cur_frame.serial),
+        task, body.func, 100.0 * body.middle / least, body.draws, holds ? ": not shown" : "");
+    if (holds)
+    {
+      plan->cut = true;
+      s_held = cur_frame.serial;
+      return;
+    }
+  }
 }
 
 // The blend at t: the plan's matrices and positions written into a copy of the current stream. False
