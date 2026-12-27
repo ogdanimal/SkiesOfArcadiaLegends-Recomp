@@ -367,8 +367,35 @@ u32 SparkOf(u32 task)
   }();
   if (!on || !task || Read32(task) != Tasks().sparks)
     return 0;
+  const auto in_ram = [](u32 at, u32 bytes) { return at >= 0x80000000u && at < 0x81800000u && bytes <= 0x81800000u - at; };
   const u32 work = Read32(task + 0x24);
-  return work >= 0x80000000u && work < 0x81800000u - 0x25Cu ? Read32(work + 0x258) : 0;
+  if (!in_ram(work, 0x26Cu))
+    return 0;
+  const u32 size = Read32(work + 0x258);
+  // Sparks of one size (62 of the scenes' 205 emitters with several): their number tells them apart instead. The game
+  // writes the places of the spark it is about to draw, moved to the object's place, into a row of their own (+0x268):
+  // the first of them is that of one spark's newest record (+0x264, one record per trail copy).
+  const u32 count = Read32(work + 0x204) & 0xFFFFu, copies = Read32(work + 0x234) >> 16;
+  const u32 sparks = Read32(work + 0x260), records = Read32(work + 0x264), drawn = Read32(work + 0x268);
+  if (count < 2 || count > 256 || copies == 0 || copies > 256 || !in_ram(sparks, count * 0x4Cu) ||
+      !in_ram(records, count * copies * 0x34u) || !in_ram(drawn, 0x34u))
+    return size;
+  u32 alike = 0;
+  for (u32 i = 0; i < count; ++i)
+    alike += Read32(sparks + i * 0x4Cu + 0x1Cu) == size;
+  if (alike < 2)
+    return size;
+  const auto real = [](u32 at) { return std::bit_cast<float>(Read32(at)); };
+  for (u32 i = 0; i < count; ++i)
+  {
+    const u32 record = records + i * copies * 0x34u;
+    bool same = Read32(sparks + i * 0x4Cu + 4) == 0 && Read32(sparks + i * 0x4Cu + 0x1Cu) == size;  // 0: it lives
+    for (u32 axis = 0; same && axis < 12; axis += 4)
+      same = real(record + axis) + real(work + 0x24Cu + axis) == real(drawn + axis);
+    if (same)
+      return size + 1 + i;
+  }
+  return size;
 }
 
 // The name an object's draws are paired by: its address, a spark's with its size (spread over the word)
