@@ -11,8 +11,10 @@ namespace host
 // - The fast part gives way as the game falls behind the clock, before the sound in hand (40 ms, 60 on Android) runs
 //   out, and in proportion to the speed: 2x starts to give way as early as 4x.
 // - The slow part (the cap) follows what was really given over about a second, so the speed settles instead of hunting.
-// - Up again as far as the time the game's thread has to spare allows. A device saving power shows no such time (its
-//   clock follows the work), so now and then a quarter more is tried; the fast part makes a failed try cheap.
+// - Up again as far as the time the game's thread has to spare allows. That can be wrong: a slow graphics chip may keep
+//   up at normal speed and not at all above it. So a try that fails goes straight back to where it came from, and from
+//   then on it is a quarter at a time, with longer and longer waits.
+// - A device saving power shows no time to spare (its clock follows the work): a quarter more is tried now and then.
 // The world map, the other maps and the battles each keep a cap of their own, through doors and fights: they cost
 // very different amounts.
 struct SpeedRule
@@ -37,9 +39,9 @@ struct SpeedRule
   };
 
   static constexpr double GIVE_FROM_MS = 8, GIVE_ALL_MS = 24;
-  static constexpr double CALM_MS = 4;           // later than this isn't keeping up easily
   static constexpr double SETTLE = 3;            // seconds
   static constexpr double ROOM_WAIT = 2;         // seconds of time to spare before it goes up
+  static constexpr double HELD = 10;             // seconds a try has to hold
   static constexpr double MOST_BUSY = 0.85;      // of the time, at the speed it goes up to
   static constexpr double TRY_FIRST = 30, TRY_MOST = 600;  // seconds without time to spare before a try
 
@@ -51,7 +53,10 @@ struct SpeedRule
     double calm = 0;         // seconds it has kept up at the cap
     double room = 0;         // seconds it had time for more
     double wait = TRY_FIRST;
-    double since_try = 1e9;  // seconds since the last try
+    int from = 0;            // a try: the cap before it (0: none is on)
+    bool careful = false;    // a try has failed: a quarter at a time
+    double held = 0;         // seconds of play since the try
+    double since_down = 1e9;
   };
   Cap caps[Kinds];
   double settling = SETTLE;
@@ -87,25 +92,39 @@ struct SpeedRule
     if (in.normal)
       return gives;
     settling = std::max(0.0, settling - dt);
-    c.since_try += dt;
+    c.since_down += dt;
     if (settling > 0)
       return gives;
     c.given += (gives - c.given) * dt;
     const int least = in.kind == Battle ? 5 : 4;  // a battle doesn't switch 60 fps on and off
     if (c.cap > least && c.given < c.cap - 0.4)
     {
-      const bool failed = c.since_try < 10;
-      c.cap = std::max(least, std::min(c.cap - 1, static_cast<int>(std::floor(c.given + 0.1))));
+      if (c.from)
+      {
+        c.cap = std::max(least, c.from);
+        c.careful = true;
+        c.wait = std::min(c.wait * 2, TRY_MOST);
+      }
+      else
+      {
+        // Far too fast: bigger steps
+        const int step = c.since_down < 2 && in.late > GIVE_ALL_MS ? 3 : 1;
+        c.cap = std::max(least, std::min(c.cap - step, static_cast<int>(std::floor(c.given + 0.1))));
+        stepped_down = true;
+      }
       c.given = c.cap;
-      c.calm = c.room = 0;
-      c.wait = failed ? std::min(c.wait * 2, TRY_MOST) : TRY_FIRST;
-      c.since_try = 1e9;
-      stepped_down = !failed;
+      c.calm = c.room = c.since_down = 0;
+      c.from = 0;
       return std::min(gives, c.cap);
+    }
+    if (c.from && (c.held += dt) > HELD)
+    {
+      c.from = 0;
+      c.wait = TRY_FIRST;
     }
     if (c.cap >= c.wanted)
       return gives;
-    if (in.late > CALM_MS)
+    if (in.late > GIVE_FROM_MS)
     {
       c.calm = c.room = 0;
       return gives;
@@ -115,14 +134,13 @@ struct SpeedRule
     const double busy = std::clamp(1.0 - in.slept, 0.05, 1.0);
     const int holds = static_cast<int>(c.cap * MOST_BUSY / busy);
     c.room = holds > c.cap ? c.room + dt : 0;
-    // From normal speed 60 fps goes off and on again with a try: seldom, whatever there is to spare after a failed one
-    const bool room = c.room > ROOM_WAIT && (c.wait == TRY_FIRST || c.calm > c.wait);
-    if (room || c.calm > c.wait)
+    const bool room = c.room > ROOM_WAIT && !c.careful;
+    if (room || (c.calm > c.wait && !c.from))
     {
+      c.from = c.cap;
       c.cap = std::min(c.wanted, room ? holds : c.cap + 1);
       c.given = c.cap;
-      c.calm = c.room = 0;
-      c.since_try = 0;
+      c.calm = c.room = c.held = 0;
     }
     return gives;
   }

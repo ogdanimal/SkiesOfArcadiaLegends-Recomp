@@ -28,7 +28,9 @@ struct Scene
   std::function<bool(double)> settle = [](double) { return false; };
   bool saves_power = false;  // the clock follows the work: nothing to spare to be seen
   double noise = 0;
+  int wall = 99;  // from this speed on (quarters) the graphics chip needs WALL_WORK times as long
 };
+constexpr double WALL_WORK = 2.5;
 Result Run(SpeedRule& rule, const Scene& s)
 {
   Result r;
@@ -62,7 +64,7 @@ Result Run(SpeedRule& rule, const Scene& s)
     phase += q;
     const int pictures = static_cast<int>(phase / 8);
     phase -= pictures * 8;
-    double work = FIXED + pictures * (s.work(t) - FIXED + s.noise * d(rng));
+    double work = FIXED + pictures * (s.work(t) - FIXED + s.noise * d(rng)) * (q >= s.wall ? WALL_WORK : 1);
     work = std::max(0.5, work);
     wall += work;
     const double deadline = start + (f + 1) * FIELD;
@@ -166,6 +168,12 @@ int main()
     SpeedRule rule;  // single late moments of 30 ms every 5 s, otherwise easy
     const Result r = Run(rule, {.work = [](double t) { return std::fmod(t, 5) < 0.016 ? 47.0 : 12.0; }});
     Check("a late moment every 5 s doesn't lower the cap", rule.caps[SpeedRule::Field].cap == 8 && r.downs == 0, r);
+  }
+  for (const int wanted : {8, 16})
+  {
+    SpeedRule rule;  // easy at normal speed, the graphics chip far too slow above it
+    const Result r = Run(rule, {.wanted = wanted, .work = [](double) { return 14.0; }, .wall = 5});
+    Check("a graphics chip that only holds normal speed", r.missing < 500 && r.tail_changes < 80 && r.tail < 1.1 && r.downs <= 6, r);
   }
   {
     SpeedRule rule;
