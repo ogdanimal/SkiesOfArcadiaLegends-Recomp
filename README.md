@@ -51,8 +51,8 @@ Versions ending in `-beta` (or `-rc1`, `-rc2`, ...) are published as prereleases
      Properties) and run it; it has the libraries it needs inside. Or extract the `.tar.gz` and run
      `./SkiesOfArcadiaLegends` from inside the folder.
    - **macOS:** unzip, and move **Skies of Arcadia Legends** to Applications if you like. The app isn't
-     notarized by Apple, so the first time macOS says it can't check it: open **System Settings →
-     Privacy & Security** and choose **Open Anyway** (or Control-click the app and choose **Open**).
+     notarized by Apple, so the first time macOS says it can't check it. Close that message, open **System
+     Settings → Privacy & Security**, scroll down to **Security** and choose **Open Anyway**.
    - **Android:** install the APK and open **Skies of Arcadia Legends**.
 2. Choose **Select Disc** and pick your disc image. The launcher checks it, imports it (a few seconds)
    and patches it for this port. You do this once, and again when an update asks for it.

@@ -37,16 +37,16 @@ launcher imports it (a few seconds), patches it and starts the game. After that,
 
 **macOS:** unzip, and open **Skies of Arcadia Legends** (move it to Applications if you like); the
 rest is as on Windows. The app isn't notarized by Apple, so the first time macOS says it can't check
-it: open **System Settings → Privacy & Security** and choose **Open Anyway** (or Control-click the app
-and choose **Open**). If the keyboard does nothing in the game, allow it in **Privacy & Security →
+it. Close that message, open **System Settings → Privacy & Security**, scroll down to **Security** and
+choose **Open Anyway**. If the keyboard does nothing in the game, allow it in **Privacy & Security →
 Input Monitoring**.
 
 **Android:** install the APK, open **Skies of Arcadia Legends** and pick your disc image when asked.
 
 **Updating from an earlier version:** your saves, save states and settings stay.
 
-- **Windows, Linux and macOS:** open the new version, choose **Select Disc** and pick the same disc image once
-  more. It takes a few seconds, then the game starts. After that, use **Continue** as before.
+- **Windows, Linux and macOS:** open the new version and choose **Start Game** or **Continue**. If it shows
+  **Select Disc** instead, pick the same disc image once more: some updates need it. It takes a few seconds.
 - **Android:** install the new APK over the old one. The rest happens by itself.
 
 Your saves and settings are kept in `%LOCALAPPDATA%\Skies of Arcadia Legends` (Windows),
