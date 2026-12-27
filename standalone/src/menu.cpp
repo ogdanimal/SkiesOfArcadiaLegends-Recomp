@@ -462,6 +462,7 @@ int s_dead_zone = 0;
 bool s_rumble = true;
 // 60 fps is held off while the game runs fast (qol::Write)
 bool s_interp_held = false;
+bool s_battle_held = false;  // the same, in a battle
 // Whether a texture pack is imported: at the first frame, then whenever the menu opens
 bool s_texture_pack = false;
 
@@ -1826,7 +1827,14 @@ void Write()
   // than in-between ones could add to. A spell or special attack in a battle at speed plays at normal
   // speed (the game patch's qol_normal_speed, ws28), so interpolation comes back for it.
   // Nor for the moments a battle gives way in, which have no time for more pictures.
-  s_interp_held = place != Place::Other && allowed > 4 && !(place == Place::Battle && Read32(NORMAL_SPEED) == 1);
+  // On the way up to 2x (GiveWay's climb, a battle's black start) the game's pictures still come slower than the
+  // screen's: 60 fps stays until it is there, unless the battle gives way because it is behind.
+  // Once held, held: one late moment must not switch it on and off.
+  const bool climbs = !s_interp_held && InterpMode() == 1 && InterpSwitchSmooth() && place == Place::Battle &&
+                      allowed >= 8 && quarters < 8 && ThrottleLate() <= GIVE_FROM_MS;
+  s_interp_held = place != Place::Other && allowed > 4 && !climbs &&
+                  !(place == Place::Battle && Read32(NORMAL_SPEED) == 1);
+  s_battle_held = s_interp_held && place == Place::Battle;
 }
 
 // Z tapped in battle: next battle speed; Z+X in the field: next field speed.
@@ -2649,6 +2657,11 @@ bool MenuTakeRestartRequest()
 bool MenuInterpHeld()
 {
   return s_interp_held;
+}
+
+bool MenuBattleHeld()
+{
+  return s_battle_held;
 }
 
 bool MenuRumbleAllowed()

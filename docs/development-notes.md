@@ -5404,3 +5404,16 @@ only at a scene's first picture, so averages and the share of 60 fps pictures hi
   switched 60 fps off for about a second. Now only the part beside and below the grab, on four threads, and the in-between copies the
   game's (`recompcore-gxruntime-padded-base-strips.patch`): 5 ms for the in-between at 6x, about 18 for the game's. The same texels in 22
   sizes, and 137 pictures of the break into a fight at 3x are equal. **Test at the resolution players use:** at 1x and 3x it hardly showed.
+
+**Battle speed and 60 fps (2026-12-26).** A battle at speed holds 60 fps off (its own pictures come as fast) and brings it back for the
+commands, special attacks and its end. Both switches showed, about 0.1 s each, several times a minute:
+
+- Back on: the picture before wasn't recorded, so the first in-betweens were missing (29, 33 and 33 ms between pictures, 17 is even). The
+  pictures at speed are now recorded too (`KeepHistory` in `interp60.cpp`), and the first one after the switch has its in-between.
+- Off: it went off when the speed was asked for, but `GiveWay` climbs to 2x over 300 ms, and until then the pictures come slower than the
+  screen's. 60 fps now stays until 2x is reached (`menu.cpp` `climbs`).
+- Both only while the game's thread sleeps at least 40% of its time (60% at normal speed, before the climb), so a phone or a Steam Deck at its limit does nothing more than before.
+  `SKIES_INTERP_SWITCH=0`: as before. The same 18 s of a battle at 2x: 24 pictures over 25 ms without, 4 with it.
+
+**Test at the settings players use:** every pacing test ran at battle speed 1x. (`showngaps.py` in our test tools follows the pictures
+really shown, on and off; the older one looked at the refreshes only and saw nothing at 2x.)

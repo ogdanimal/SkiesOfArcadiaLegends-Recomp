@@ -5063,16 +5063,58 @@ void WidenEdges(const Frame* frame)
 }
 }  // namespace
 
+// A battle at speed holds 60 fps off, and its commands, special attacks and end bring it back: without the picture before,
+// the first two in-betweens were missing and three pictures in a row stood about 33 ms. So the pictures at speed are
+// recorded too, where the game's thread has time for it: it slept 40% of the last half second (then until it is under 25%).
+// At normal speed 60%, since 2x takes twice the work.
+// SKIES_INTERP_SWITCH=0: not, and off at once when a battle speeds up (menu.cpp).
+static bool s_time_to_spare = false;  // the game's thread: as said above
+
+static bool KeepHistory()
+{
+  static double share = 0.0;
+  static Clock::time_point last{};
+  static Clock::duration last_idle{};
+  const auto now = Clock::now();
+  const auto idle = ThrottleIdle();
+  const double passed = std::chrono::duration<double>(now - last).count();
+  const double slept = std::chrono::duration<double>(idle - last_idle).count();
+  last = now;
+  last_idle = idle;
+  if (passed <= 0.0 || passed > 0.25 || slept < 0.0)  // the first time, a load or a pause
+    share = 0.0;
+  else
+    share += (std::min(slept / passed, 1.0) - share) * std::min(passed / 0.5, 1.0);
+  s_time_to_spare = share > (!MenuInterpHeld() ? 0.6 : s_time_to_spare ? 0.25 : 0.4);
+  static const bool trace = std::getenv("SKIES_SOUND_TRACE") != nullptr;
+  static bool was_held = false;
+  if (trace && MenuInterpHeld() != was_held)
+    Log("[interp] battle or field at speed %s, the game's thread slept %.0f%%\n", was_held ? "ends" : "starts", share * 100);
+  was_held = MenuInterpHeld();
+  return InterpSwitchSmooth() && Mode() == 1 && MenuBattleHeld() && Throttled() && VideoThreaded();
+}
+
+// Whether 60 fps may bridge the switches: only with time to spare (a phone or a Steam Deck needs its processor there)
+bool InterpSwitchSmooth()
+{
+  static const bool on = [] {
+    const char* env = std::getenv("SKIES_INTERP_SWITCH");
+    return !env || env[0] != '0';
+  }();
+  return on && s_time_to_spare;
+}
+
 InterpHandoff InterpFrameEndGame()
 {
   InterpHandoff handoff;
   handoff.wanted = Wanted();
+  const bool records = KeepHistory() || handoff.wanted;
   handoff.display = handoff.wanted && Mode() == 2 && VideoThreaded();  // the timeline is the video thread's
   handoff.cycles = g_cycles;
   handoff.copy_clears = GpuXfbCopyClears();
-  if (handoff.wanted != s_on_game)
+  if (records != s_on_game)
   {
-    s_on_game = handoff.wanted;
+    s_on_game = records;
     InterpReset();
   }
   if (!s_on_game)
@@ -5085,7 +5127,7 @@ InterpHandoff InterpFrameEndGame()
   // The render worker still owns presentation and frame rotation. Do not
   // change the user's frame mode or drop a real frame to relieve pressure.
   bool limited = false;
-  if (AudioAdaptive() && !handoff.display && Throttled() && VideoThreaded())
+  if (AudioAdaptive() && handoff.wanted && !handoff.display && Throttled() && VideoThreaded())
   {
     const auto now = std::chrono::duration_cast<std::chrono::microseconds>(
         Clock::now().time_since_epoch()).count();
@@ -5227,13 +5269,17 @@ int InterpFrameEndVideo(const InterpHandoff& handoff, int real_slot, u64 id, dou
   if (handoff.wanted != s_on || (handoff.wanted && handoff.display != s_display_mode))
   {
     s_on = handoff.wanted;
+    // The picture before, recorded at speed (KeepHistory), stays: this one's in-between needs it
+    Frame* const before = s_on && !handoff.display && s_previous && frame && s_previous->serial + 1 == frame->serial ?
+                              std::exchange(s_previous, nullptr) : nullptr;
     InterpResetVideo();
+    s_previous = before;
     s_display_mode = handoff.wanted && handoff.display;
     Log("[interp] frame interpolation %s\n", !s_on ? "off" : s_display_mode ? "on (display rate)" : "on");
   }
   if (!s_on)
   {
-    GiveBack(frame);
+    Rotate(frame, handoff.complete);  // (no frame: nothing recorded, and the last one goes)
     return -1;
   }
   ++s_frames;

@@ -502,6 +502,8 @@ void MenuFilterPad(PadStatus& pad);
 // The game's rumble reaches the controllers: Rumble is on and the menu isn't open.
 bool MenuRumbleAllowed();
 bool MenuInterpHeld();  // 60 fps held off: the game runs fast (field / battle speed)
+bool MenuBattleHeld();  // the same, in a battle
+bool InterpSwitchSmooth();  // interp60.cpp: time to spare for 60 fps while a battle's speed changes
 // True (once) when the menu asked for the game to start again (a new language on the European disc,
 // saved already): the run ends and main starts the same game without a state or Continue.
 bool MenuTakeRestartRequest();
