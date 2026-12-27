@@ -5380,3 +5380,9 @@ with four fights, the same ones in every run:
   screen. The scale is now at most what fits. SDL centers only the picture area, so a window that just fits still had its title
   bar 21 of 46 lines above the screen: the launcher now centers the window with its frame. **Check a window's place on a real desktop:**
   a hidden X server has no title bars.
+
+**A choice nobody made (2026-12-26).** `Widescreen` isn't stored until the player chooses it, and the game then takes 4:3 on a 4:3 screen
+(`PictureChoice`). The Android settings panel took it as 16:9: on a 4:3 device it said Widescreen 16:9 while the game ran 4:3, and choosing
+16:9 stored nothing, since a choice equal to the one shown was skipped. The row now follows the game's rule and every choice is stored.
+**A default that depends on the device must be worked out the same way everywhere it is shown.** The desktop launcher's row still says
+16:9 there, but it stores every choice.

@@ -1,0 +1,60 @@
+diff --git a/Source/Android/app/src/main/java/org/dolphinemu/dolphinemu/skies/SkiesSettingsPanel.kt b/Source/Android/app/src/main/java/org/dolphinemu/dolphinemu/skies/SkiesSettingsPanel.kt
+index 1da3087..00de8c4 100644
+--- a/Source/Android/app/src/main/java/org/dolphinemu/dolphinemu/skies/SkiesSettingsPanel.kt
++++ b/Source/Android/app/src/main/java/org/dolphinemu/dolphinemu/skies/SkiesSettingsPanel.kt
+@@ -4,10 +4,12 @@ package org.dolphinemu.dolphinemu.skies
+ 
+ import android.content.res.ColorStateList
+ import android.graphics.Color
++import android.graphics.Point
+ import android.graphics.Typeface
+ import android.graphics.drawable.Drawable
+ import android.graphics.drawable.GradientDrawable
+ import android.graphics.drawable.StateListDrawable
++import android.os.Build
+ import android.view.Gravity
+ import android.view.KeyEvent
+ import android.view.View
+@@ -276,7 +278,7 @@ class SkiesSettingsPanel(
+         val gfx = Settings.FILE_GFX
+         when (TABS[tab]) {
+             "Graphics" -> {
+-                configRow(rows, "Picture", PICTURE, dolphin, "Skies", "Widescreen", 1,
++                configRow(rows, "Picture", PICTURE, dolphin, "Skies", "Widescreen", unsetPicture(),
+                     "Widescreen fills a 16:9 screen; Match screen fills any shape, phones too; " +
+                         "Original keeps the GameCube's 4:3 picture.")
+                 configRow(rows, "HUD", HUD, dolphin, "Skies", "Hud", 2,
+@@ -628,6 +630,22 @@ class SkiesSettingsPanel(
+ 
+     // Rows
+ 
++    /** The picture the game takes while none was chosen (menu.cpp PictureChoice): 4:3 on a 4:3 screen, else 16:9. */
++    private fun unsetPicture(): Int {
++        if (!SkiesGame.standalone) return 1
++        val (width, height) = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
++            activity.windowManager.maximumWindowMetrics.bounds.let { it.width() to it.height() }
++        } else {
++            val size = Point()
++            @Suppress("DEPRECATION")
++            activity.windowManager.defaultDisplay.getRealSize(size)
++            size.x to size.y
++        }
++        if (width <= 0 || height <= 0) return 1
++        val aspect = maxOf(width, height).toFloat() / minOf(width, height)
++        return if (aspect > 1.28f && aspect < 1.38f) 0 else 1
++    }
++
+     private fun configRow(rows: LinearLayout, label: String, choices: List<Choice>, file: String,
+                           section: String, key: String, fallback: Int, description: String) {
+         val current = readInt(file, section, key, fallback).let { if (it < 0) fallback else it }
+@@ -673,7 +691,9 @@ class SkiesSettingsPanel(
+             setPadding(labelWidth, dp(4f), 0, dp(4f))
+         }
+         val pick = { choice: Choice ->
+-            if (choice.value == current || write(choice.value)) {
++            // Also the value shown: it may only be what the game takes while nothing is stored
++            val shown = choice.value == current
++            if (write(choice.value) || shown) {
+                 current = choice.value
+                 value.text = "${choice.text}  ▾"
+             } else {
