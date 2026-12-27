@@ -5719,3 +5719,84 @@ imitated there: `MODERNGEKKO_NO_FMA3=1`, and FMA and AVX2 off in glibc. Medians.
 ## V-Sync Auto: no answer before the game has a picture rate (v0.95.3, 2026-12-27)
 - Before the game sets up its picture, the picture registers' start values say 119.88 fields a second. `ViFrameCycles` now says 0 there, which means "not known yet" (`hw_vi.cpp`).
 - It could only show on a screen of about 120 to 179 Hz: V-Sync on for a second, then off. The trial is still off by default (`SKIES_VSYNC_AUTO=1`). **[not run]**
+
+## Fewer vertices left to the module (v0.95.3, 2026-12-27)
+- `vertexloop.h` left a call to the module whenever a sum lay halfway between two singles, or a number was small.
+- Now it works out whether the halfway sum lost anything. If not, it rounds as the fused step does. Small numbers are judged by what they are multiplied by.
+- One picture of the red alarm's dungeon: 96 of 454 calls went back to the module before, none now. About 0.6% less work there, 0.2% in a town, nothing in
+  a fight **[run]** (a saved moment of each, timed by itself).
+- `SKIES_VERTEX_LOOP=verify`, three discs, opening, world map and fight, Linux and Windows: 24 million checked, 0 differ **[run]**.
+  On a Mac or a phone: **[not run]**.
+
+## 60 fps: cuts in fights that no rule saw (v0.95.3, 2026-12-27)
+- Between two pictures of the game, 60 fps draws one more. At a camera cut there must be none, or both views are mixed. Two kinds of cut got through:
+  - **A jump while the camera was turning.** A turn counted as a cut only at more than 4 times the step before it. Now a turn over 75 degrees or a move
+    over a quarter of the distance is always one in a fight. The largest real swing in 36,438 logged pictures: 64 degrees, 0.196.
+  - **The camera flies over a fighter's head.** The game's "up" is fixed, so the picture turns round in one step: 177 degrees, though the camera
+    looks only 44 degrees further. Now a whole view turned by more than 120 degrees is a cut, wherever it happens.
+- A cut means what it always did: the real picture stays 1/60 s longer. The game itself doesn't change.
+- A picture that turned round still counts as movement. Else the field's rule would take the rest of a quick turn for cuts too.
+- How rare: 7 different ones in 43,624 logged pairs of fight pictures, and one jump. In 27,654 pairs outside fights: none.
+- **[run]**, Linux, against the same build without it:
+  - Ordinary fight (P), three discs, and world map with a fight (M), USA: only the pictures that turned round differ. The end numbers are the same.
+  - Opening (N), three discs, without a fight: 0 lines differ. With the fights after it, one more cut in Europe: the camera goes over Aika's head
+    (looked at). USA and Japan the same as before.
+  - P in Europe and M were run before the last of the three commits, which concerns the picture after a flip only.
+- `SKIES_INTERP_CUT_FAR=0` turns it off. `SKIES_INTERP_CUT_LOG=1` shows each picture's turn and move.
+- `SKIES_INTERP_FLAT=1` is a test switch, off: no in-between that squashes somebody who turns round in one step. `=2` only counts them. **[not run]**
+
+## 60 fps: sparks of one size (v0.95.3, 2026-12-27)
+- *Sparks of one object are told apart* (v0.95.2) goes by a spark's size. 62 emitters give all their sparks the same size.
+- Those now also carry the spark's number. The game leaves it in the object's work area with the spark's places (`SparkOf`, `interp60.cpp`).
+- By calculation, 47 of the 62 move at all, and two scenes can show the fault now and then: `me116c` (about 1 run in 5) and `me240a` (1 in 7), for one
+  in-between each.
+- **[not run]:** those two scenes, with and without. A clean picture there proves little by itself, as the fault comes only by chance.
+- `SKIES_INTERP_SPARKS=0` turns off both.
+
+## Lists wait at normal speed (v0.95.3, 2026-12-27)
+- The game counts in pictures how long a direction is held. After 15 pictures the choice box of a talk moves on by itself, after 30 the world map's
+  menu, and then by a line in each picture. With **Field speed** at 2x that came after half the time and ran twice as fast.
+- While one of the two waits for the player, the field now plays at normal speed, as a battle does while you pick commands (`PickingInField`, `menu.cpp`).
+- It looks for the two tasks in the game's list of tasks, from its very beginning: the map's menu hangs before the place where the battles start to look.
+- **[run]**, USA, at 2x, down held for 0.45 s and 0.8 s: 13 lines in the choice box and 18 in the map's menu without it, 1 with it, as at normal speed.
+  Europe and Japan: **[not run]**.
+- `SKIES_LIST_SPEED=0` turns it off. Log with `SKIES_SOUND_TRACE=1`: `[speed] a list in the field: normal speed`, then `over`.
+
+## One rule for a sped-up field and battle (v0.95.3, 2026-12-27)
+- What it is for: a device that can't hold the chosen speed. Until now battles gave way late, the field didn't at all but stepped down after a while,
+  and at every door it began again.
+- `speed_rule.h` is one rule for both. It is asked 60 times a second:
+  - **Giving way:** from 8 ms behind the clock on, all the way at 24 ms. The sound in hand is 40 ms (60 on Android).
+  - **Settling:** after 0.2 s behind, the most it plays at falls to what the device really gave. One short stop alone doesn't lower it.
+  - **Up again:** as far as the game's thread has time to spare. If it shows none, a quarter more is tried after 30 s, then after longer and longer waits.
+    A try that fails goes straight back.
+  - The world map, other maps, battles and ship battles each keep their own.
+  - A new place starts fresh, once a minute at most.
+- The message "(the most this device keeps up with)" comes once it has settled, and again only when it is lower or 5 minutes have passed.
+- **It can't prevent the first gap in the sound.** It sees the delay only when it is there. It keeps it at one or two.
+- `tools/sa-speed-rule-test.cpp` drives it on a small model of a device: heat, a slow graphics chip, single stops, doors, a long heavy fight. **[run]**
+- **On a PC that is never late it changes nothing [run]**, Linux, three discs: field at 2x, the same end numbers with and without; fights at 4x, compared in
+  real time. Walking through a town at 2x: **[not run]**.
+- **On devices that are late, for which it was made: [not run].** Laptop at 2x with 4x fights, Pocket 5, Steam Deck, a screen of 40 Hz.
+- Known price: on a device whose clock follows the work, the last quarter of the speed can take 30 s to come back. The old rule jumped up at every door, and
+  often had to come down again.
+- `SKIES_SPEED_RULE=0` is the old way. Log with `SKIES_SOUND_TRACE=1`: `[speed] field: at most 1.75x from here (was 2.00x), 25 ms behind, 3% to spare`.
+
+## Anti-aliasing: the right shaders are prepared (v0.95.3, 2026-12-27)
+- The menu set the player's count after Aurora had read the list of shaders. So with anti-aliasing on, "Preparing shaders" made all of them for no
+  anti-aliasing, and the game made the right ones during play: pieces came a moment late. This was so in every version before.
+- `AuroraBackendConfig::msaa` now gives the count at the start (`recompcore-aurora-msaa-at-start.patch`). Aurora limits it to what the device can do.
+- Every listed shader is made for that count only (`recompcore-aurora-one-sample-count.patch`). Before, rows for no anti-aliasing were kept beside it.
+  Only offscreen passes would need them, and nothing here opens one (`GXCreateFrameBuffer`).
+- At the end of the preparation, the driver's results that this start didn't use go. Before, those were the right ones, so it came back at every start.
+- **[run]**, Linux, 4x, empty store, one town, pieces left out while playing: 12,474 before, 0 now; second start 8,791 before, 0 now. Off: 0 both ways.
+- **[not run]:** 2x and 8x (the test computer draws in software, which has only 4x), a phone, the Deck.
+- To check: no line "MSAA 1x -> 4x" after "shaders prepared".
+- A change of anti-aliasing during play still makes shaders as they are needed; the menu says so.
+
+## Display rate: what comes into the picture in a fast turn (v0.95.3, 2026-12-27)
+- For in-betweens the game draws a little beyond the picture's edge, so a thing that comes in already has a place one picture earlier. In display rate
+  mode this room was 0.85 of the turn. An in-between can lie earlier than that: a torch's flame then stood where the next picture has it.
+- Now it is the whole turn. At 60 fps it stays half of it, which is where that in-between lies.
+- **[run]**, one town, 10 degrees a picture, in-betweens at 0.02: the flame is right, 174 of 174 real pictures the same. About 0.1% more work for the game.
+- `SKIES_INTERP_EDGE=10` to `99` sets the room in hundredths for a test, `=2` the whole turn.
