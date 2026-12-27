@@ -101,3 +101,4 @@ string-file-full-disk
 aurora-vsync-fifo
 module-sine-counters
 aurora-msaa-at-start
+aurora-one-sample-count
