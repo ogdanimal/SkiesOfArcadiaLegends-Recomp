@@ -33,7 +33,7 @@ Shorter waits around battles, smoother 60 fps, and less work for your device.
 
 - **Cutscenes:** 16 more shots no longer show the edge of the set, such as the shops on Sailors' Island and Vyse's house ([#10](https://github.com/ogdanimal/SkiesOfArcadiaLegends-Recomp/issues/10)).
 - **Effects:** more of them reach the sides of the picture, such as Galcian's flames and Grendel's glow.
-- **4:3 screens:** if you never chose a picture shape, a 4:3 screen now starts with the original 4:3 in full screen. You can change it with **Graphics → Widescreen**.
+- **4:3 screens:** if you never chose a picture shape, a 4:3 screen now starts with the original 4:3 in full screen. This can also happen on Android if you had picked 16:9. You can change it with **Graphics → Widescreen**.
 
 ## Fixed
 
