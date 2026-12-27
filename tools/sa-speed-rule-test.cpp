@@ -36,13 +36,16 @@ Result Run(SpeedRule& rule, const Scene& s)
   Result r;
   std::mt19937 rng(1);
   std::uniform_real_distribution<double> d(-1, 1);
-  double wall = 0, start = 0, sound = 40, last_wall = 0, late0 = 0, late1 = 0, slept = 0.5, phase = 0, sum = 0, tail = 0;
+  double wall = 0, start = 0, sound = 40, last_wall = 0, polled = 0, late0 = 0, late1 = 0, slept = 0.5, phase = 0, sum = 0, tail = 0;
   const int fields = static_cast<int>(s.seconds * 1000 / FIELD);
   int before = 0;
   for (int f = 0; f < fields; ++f)
   {
     const double t = f * FIELD / 1000;
-    const int q = rule.Step({s.kind(t), s.wanted, std::min(late0, late1), slept, 1 / 59.94, s.settle(t), false});
+    // (as in the game: the time that really passed, so catching up counts for little)
+    const double passed = (wall - polled) / 1000;
+    polled = wall;
+    const int q = rule.Step({s.kind(t), s.wanted, std::min(late0, late1), slept, passed, s.settle(t) || passed > 0.25, false});
     if (rule.stepped_down)
       ++r.downs;
     if (f && q != before)
@@ -168,6 +171,21 @@ int main()
     SpeedRule rule;  // single late moments of 30 ms every 5 s, otherwise easy
     const Result r = Run(rule, {.work = [](double t) { return std::fmod(t, 5) < 0.016 ? 47.0 : 12.0; }});
     Check("a late moment every 5 s doesn't lower the cap", rule.caps[SpeedRule::Field].cap == 8 && r.downs == 0, r);
+  }
+  for (const int wanted : {8, 12, 16})
+  {
+    SpeedRule rule;  // one stop of 200 ms, of an effect's first time or the disc, on a device with a fifth to spare
+    const auto easy = Steady(80, wanted);
+    const Result r = Run(rule, {.wanted = wanted, .seconds = 60, .work = [easy](double t) { return easy(t) + (t >= 20 && t < 20.016 ? 200.0 : 0.0); },
+                                .kind = [](double) { return SpeedRule::Battle; }});
+    Check("one stop of 200 ms doesn't lower the cap", rule.caps[SpeedRule::Battle].cap == wanted && r.downs == 0 && r.settled < 21, r);
+  }
+  {
+    SpeedRule rule;  // a ship battle far too heavy for 4x, then an easy fight
+    const auto heavy = Steady(150, 16), easy = Steady(60, 16);
+    const Result r = Run(rule, {.wanted = 16, .seconds = 120, .work = [heavy, easy](double t) { return t < 60 ? heavy(t) : easy(t); },
+                                .kind = [](double t) { return t < 60 ? SpeedRule::ShipBattle : SpeedRule::Battle; }});
+    Check("a ship battle doesn't slow the fight after it", r.last == 16 && r.settled < 61, r);
   }
   for (const int wanted : {8, 16})
   {

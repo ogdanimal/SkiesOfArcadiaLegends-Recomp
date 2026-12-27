@@ -1816,9 +1816,10 @@ int RuledSpeed(Place place, int wanted, bool choosing, int& allowed)
   allowed = wanted;
   if (place == Place::Other || wanted <= 4)
     return wanted;
-  const SpeedRule::Kind kind = place == Place::Battle     ? SpeedRule::Battle :
-                               map == camera::WORLD_MAP ? SpeedRule::WorldMap :
-                                                          SpeedRule::Field;
+  const SpeedRule::Kind kind = place == Place::Battle && InShipBattle() ? SpeedRule::ShipBattle :
+                               place == Place::Battle                   ? SpeedRule::Battle :
+                               map == camera::WORLD_MAP                 ? SpeedRule::WorldMap :
+                                                                          SpeedRule::Field;
   if (choosing)
   {
     allowed = 4;
@@ -1839,8 +1840,9 @@ int RuledSpeed(Place place, int wanted, bool choosing, int& allowed)
       s_kept_up = {};
       s_struggles = true;
     }
-    else if (!special && (s_kept_up += std::min<std::chrono::duration<double>>(passed, std::chrono::milliseconds(50))) >
-                             std::chrono::seconds(10))
+    else if (!special && now - s_battle_since >= std::chrono::milliseconds(600) &&  // (GiveWay counts from there too)
+             (s_kept_up += std::min<std::chrono::duration<double>>(passed, std::chrono::milliseconds(50))) >
+                 std::chrono::seconds(10))
       s_struggles = false;
     if (now - s_battle_since < std::chrono::milliseconds(600))
       most = 4;

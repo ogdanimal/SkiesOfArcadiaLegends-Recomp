@@ -12,11 +12,11 @@ namespace host
 //   out, and in proportion to the speed: 2x starts to give way as early as 4x.
 // - The slow part (the cap) follows what was really given over about a second, so the speed settles instead of hunting.
 // - Up again as far as the time the game's thread has to spare allows. That can be wrong: a slow graphics chip may keep
-//   up at normal speed and not at all above it. So a try that fails goes straight back to where it came from, and from
-//   then on it is a quarter at a time, with longer and longer waits.
+//   up at normal speed and not at all above it. So a try that fails goes straight back to where it came from, and the
+//   speed it failed at is only reached a quarter at a time then, with longer and longer waits.
 // - A device saving power shows no time to spare (its clock follows the work): a quarter more is tried now and then.
-// The world map, the other maps and the battles each keep a cap of their own, through doors and fights: they cost
-// very different amounts.
+// The world map, the other maps, the battles and the ship battles each keep a cap of their own, through doors and
+// fights: they cost very different amounts.
 struct SpeedRule
 {
   enum Kind
@@ -24,6 +24,7 @@ struct SpeedRule
     Field,
     WorldMap,
     Battle,
+    ShipBattle,
     Kinds,
   };
 
@@ -43,6 +44,8 @@ struct SpeedRule
   static constexpr double ROOM_WAIT = 2;         // seconds of time to spare before it goes up
   static constexpr double HELD = 10;             // seconds a try has to hold
   static constexpr double MOST_BUSY = 0.85;      // of the time, at the speed it goes up to
+  static constexpr double LATE = 0.2;            // seconds behind before the cap falls: a single stop isn't the device
+  static constexpr double FORGET = 300;          // seconds until a failed speed may be tried in one step again
   static constexpr double TRY_FIRST = 30, TRY_MOST = 600;  // seconds without time to spare before a try
 
   struct Cap
@@ -54,14 +57,17 @@ struct SpeedRule
     double room = 0;         // seconds it had time for more
     double wait = TRY_FIRST;
     int from = 0;            // a try: the cap before it (0: none is on)
-    bool careful = false;    // a try has failed: a quarter at a time
+    int failed = 99;         // the speed a try failed at: only below it are there big steps
+    double failed_for = 0;   // seconds of play since then
+    double late_for = 0;     // seconds it has been behind, the time it kept up taken off again
     double held = 0;         // seconds of play since the try
     double since_down = 1e9;
+    bool tell = false;       // stepped down, not said yet
   };
   Cap caps[Kinds];
   double settling = SETTLE;
   int kind = -1;
-  bool stepped_down = false;  // in this call, and not a try that failed: worth a message
+  bool stepped_down = false;  // it has settled lower, and not after a try that failed: worth a message, once
 
   // The most this kind of place plays at now
   int Allowed(Kind k, int wanted) const { return std::min(wanted, caps[k].wanted == wanted ? caps[k].cap : 16); }
@@ -93,16 +99,25 @@ struct SpeedRule
       return gives;
     settling = std::max(0.0, settling - dt);
     c.since_down += dt;
+    if (c.tell && c.since_down > 2)
+    {
+      c.tell = false;
+      stepped_down = true;
+    }
     if (settling > 0)
       return gives;
     c.given += (gives - c.given) * dt;
-    const int least = in.kind == Battle ? 5 : 4;  // a battle doesn't switch 60 fps on and off
-    if (c.cap > least && c.given < c.cap - 0.4)
+    c.late_for = in.late > GIVE_FROM_MS ? c.late_for + dt : std::max(0.0, c.late_for - dt);
+    if (c.failed != 99 && (c.failed_for += dt) > FORGET)
+      c.failed = 99;
+    const int least = in.kind >= Battle ? 5 : 4;  // a battle doesn't switch 60 fps on and off
+    if (c.cap > least && c.given < c.cap - 0.4 && c.late_for > LATE)
     {
       if (c.from)
       {
+        c.failed = c.cap;
+        c.failed_for = 0;
         c.cap = std::max(least, c.from);
-        c.careful = true;
         c.wait = std::min(c.wait * 2, TRY_MOST);
       }
       else
@@ -110,7 +125,7 @@ struct SpeedRule
         // Far too fast: bigger steps
         const int step = c.since_down < 2 && in.late > GIVE_ALL_MS ? 3 : 1;
         c.cap = std::max(least, std::min(c.cap - step, static_cast<int>(std::floor(c.given + 0.1))));
-        stepped_down = true;
+        c.tell = true;
       }
       c.given = c.cap;
       c.calm = c.room = c.since_down = 0;
@@ -121,6 +136,8 @@ struct SpeedRule
     {
       c.from = 0;
       c.wait = TRY_FIRST;
+      if (c.cap >= c.failed)
+        c.failed = 99;
     }
     if (c.cap >= c.wanted)
       return gives;
@@ -132,9 +149,9 @@ struct SpeedRule
     c.calm += dt;
     // Work grows with the speed at most in proportion
     const double busy = std::clamp(1.0 - in.slept, 0.05, 1.0);
-    const int holds = static_cast<int>(c.cap * MOST_BUSY / busy);
+    const int holds = std::min(static_cast<int>(c.cap * MOST_BUSY / busy), c.failed - 1);
     c.room = holds > c.cap ? c.room + dt : 0;
-    const bool room = c.room > ROOM_WAIT && !c.careful;
+    const bool room = c.room > ROOM_WAIT;
     if (room || (c.calm > c.wait && !c.from))
     {
       c.from = c.cap;
