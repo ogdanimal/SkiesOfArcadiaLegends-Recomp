@@ -3193,13 +3193,15 @@ void BuildPlan(const Frame& cur_frame, const Frame& prev_frame, BlendPlan* plan)
       else
         plan->cut = (turn > 18.0 && (!before || turn > 4.0 * s_turn)) || (move > 0.3 && (!before || move > 4.0 * s_move));
       // Of 36,438 battle pictures (three discs) no swing turned by more than 64.3 degrees in one step or moved by more
-      // than 0.196 of the distance. A jump that starts from a moving camera could pass the rule above.
+      // than 0.196 of the distance. A jump that starts from a moving camera could pass the rule above. And a camera that
+      // flies over somebody's head turns the whole picture round in one step (177 degrees by the draws, 44 by where it
+      // looks): over 120 is a cut. Nothing else in the logs lies above 74.
       static const bool far_cuts = [] {
         const char* env = std::getenv("SKIES_INTERP_CUT_FAR");
         return env && env[0] == '1';
       }();
       if (far_cuts && cur_frame.camera_mode == 7)
-        plan->cut |= turn > 75.0 || move > 0.25;
+        plan->cut |= turn > 75.0 || move > 0.25 || (have && cos_angle < -0.5f);
       static const bool off = [] {
         const char* env = std::getenv("SKIES_INTERP_GAME_CAMERA");
         return env && env[0] == '0';
