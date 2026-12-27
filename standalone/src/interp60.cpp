@@ -5180,12 +5180,13 @@ void WidenEdges(const Frame* frame)
     ++(itself ? g_in_use.edge_patch : g_in_use.edge_own);
   if (itself)
   {
-    // (SKIES_INTERP_EDGE=2, a test: for the whole turn. The in-betweens have to be the same)
-    static const bool whole = [] {
+    // (SKIES_INTERP_EDGE=2, a test: for the whole turn. The in-betweens have to be the same. 10 to 99: for so many hundredths)
+    static const float test = [] {
       const char* env = std::getenv("SKIES_INTERP_EDGE");
-      return env && env[0] == '2';
+      const int value = env ? std::atoi(env) : 0;
+      return value == 2 ? 1.0f : value >= 10 && value <= 99 ? value / 100.0f : 0.0f;
     }();
-    const float share = on && frame ? (whole ? 1.0f : Mode() == 2 ? 0.85f : 0.5f) : 0.0f;
+    const float share = on && frame ? (test > 0.0f ? test : Mode() == 2 ? 0.85f : 0.5f) : 0.0f;
     if (Read32(WS_TURN) != std::bit_cast<u32>(share))
       Write32(WS_TURN, std::bit_cast<u32>(share));
     if (frame)
