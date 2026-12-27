@@ -203,6 +203,9 @@ bool ViIsPal()
 
 u64 ViFrameCycles()
 {
+  // Before the game sets its picture up (no active lines yet) the start values say 119.88 fields a second
+  if (Acv() == 0)
+    return 0;
   return static_cast<u64>(HalfLinesOdd() + HalfLinesEven()) * TicksPerHalfLine();
 }
 
