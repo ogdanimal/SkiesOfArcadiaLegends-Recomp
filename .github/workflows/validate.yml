@@ -1,10 +1,13 @@
 # Build validation for Skies of Arcadia Legends: Recompiled -- Windows, Linux, macOS and Android.
 #
-# On a push this is validation only: nothing is signed or published; each job uploads a short-lived
-# artifact so a build can be inspected. release.yml CALLS this workflow (workflow_call,
-# `release: true`) so a tagged release is built by exactly these steps: Windows packages the zip
-# under the tag's version, Linux the tar.gz, macOS the app zip, and Android builds a SIGNED,
-# minified release APK.
+# On a push this is validation only: each job uploads a short-lived artifact so a build can be
+# inspected. Nothing is ever signed or published here.
+#
+# RELEASE MODE, by hand on dev (tools/release.sh says how): `release: true` and `vname`, the version.
+# It builds the packages players get: under that version, with the patched Dawn or not at all, and
+# Android's APK minified and unsigned. They are kept for 30 days with a list of their SHA-256s
+# (package-list). These are the files to test; release.yml takes them by run and builds nothing
+# again. Its switch `packages: build` CALLS this workflow instead (workflow_call), the old way.
 #
 # NO GAME FILES LEAVE THE CODEGEN JOBS. The game's main.dol (and the PGO profiles, which are
 # game-derived) live in a private secrets repo, cloned with a read-only token in the codegen jobs
@@ -23,9 +26,7 @@
 #       pgo/PROFILE/{us,eu,jp}.profdata (PROFILE: tools/codegen-targets.txt), on its branch
 #       INPUTS_BRANCH (below)
 #   SOAL_ARTIFACT_KEY          -> any long random string (encrypts the codegen artifact)
-#   RELEASE_KEYSTORE_BASE64, RELEASE_STORE_PASSWORD, RELEASE_KEY_PASSWORD, RELEASE_KEY_ALIAS
-#       -> release signing (tools/make-release-key.sh); release mode only, and only in the
-#          android-sign job (the android job builds the APK unsigned)
+# (The release key's four are release.yml's, in its android-sign job only.)
 #
 # Fork PRs cannot run this: push + workflow_dispatch only, so the secrets are never in scope for
 # unmerged code.
@@ -43,11 +44,19 @@ on:
         default: ''
   workflow_dispatch:
     inputs:
+      release:
+        description: Release mode - the packages players get (needs vname)
+        type: boolean
+        default: false
+      vname:
+        description: Release mode - the version without its v (0.9.0-beta)
+        type: string
+        default: ''
       unsigned_release:   # try the release APK build (unsigned, no signing secrets) without a tag
         type: boolean
         default: false
-  # main is only ever fast-forwarded to a dev commit this already passed (tools/release.sh), and the
-  # tag's release run builds it again, so a push to main isn't validated a second time
+  # main is only ever fast-forwarded to a dev commit this already passed (tools/release.sh), so a push
+  # to main isn't validated a second time
   push:
     branches: [dev]
     paths-ignore:
@@ -100,6 +109,19 @@ jobs:
       TARGET: ${{ matrix.target }}
       REGION: ${{ matrix.region }}
     steps:
+      # Every package waits for these jobs, so a wrong version stops here. Letters, digits and dots
+      # only after the dash: the value flows into scripts and file names
+      - name: Check the version
+        env:
+          RELEASE: ${{ inputs.release == true }}
+          VNAME: ${{ inputs.vname }}
+        run: |
+          if [ "$RELEASE" != true ]; then
+            [ -z "$VNAME" ] || { echo "::error::vname is for release mode only (release: true)."; exit 1; }
+          elif ! [[ $VNAME =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
+            echo "::error::Release mode needs vname as MAJOR.MINOR.PATCH[-suffix], without a v."; exit 1
+          fi
+
       - name: Checkout
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -414,7 +436,7 @@ jobs:
           name: windows-${{ github.sha }}
           path: build/SkiesOfArcadiaLegends-*-windows.zip*
           if-no-files-found: error
-          retention-days: 7
+          retention-days: ${{ inputs.release && 30 || 7 }}
 
   # ---------------------------------------------------------------------------
   # Built in a container of the oldest Ubuntu LTS still in standard support (22.04, glibc 2.35), so
@@ -528,7 +550,7 @@ jobs:
             build/SkiesOfArcadiaLegends-*-linux.tar.gz*
             build/SkiesOfArcadiaLegends-*-x86_64.AppImage*
           if-no-files-found: error
-          retention-days: 7
+          retention-days: ${{ inputs.release && 30 || 7 }}
 
   # ---------------------------------------------------------------------------
   # macOS (Apple Silicon): the modules from the arm64 Mach-O codegen, then the app bundle
@@ -620,7 +642,7 @@ jobs:
           name: macos-${{ github.sha }}
           path: build/SkiesOfArcadiaLegends-*-macos.zip*
           if-no-files-found: error
-          retention-days: 7
+          retention-days: ${{ inputs.release && 30 || 7 }}
 
   # ---------------------------------------------------------------------------
   # The native game module, from the generated code. Gradle doesn't run here: this job holds the
@@ -738,7 +760,7 @@ jobs:
           path: build/dawn-package
 
       # Release mode builds the APK unsigned: Gradle, its plugins and the build's dependencies run
-      # here, so the signing secrets don't. The android-sign job signs it.
+      # here, so the signing secrets don't. release.yml's android-sign job signs it.
       - name: Build the APK
         env:
           RELEASE: ${{ (inputs.release || inputs.unsigned_release) && '1' || '0' }}
@@ -762,64 +784,62 @@ jobs:
           name: android-${{ (inputs.release || inputs.unsigned_release) && 'unsigned' || 'debug' }}-${{ github.sha }}
           path: build/android/apk/*.apk
           if-no-files-found: error
-          retention-days: ${{ inputs.release && 1 || 7 }}
+          retention-days: ${{ inputs.release && 30 || 7 }}
 
   # ---------------------------------------------------------------------------
-  # Release mode only: sign the APK with the release key. Nothing runs here but the runner image's
-  # Android SDK (zipalign, apksigner) and JDK (keytool), through tools/sign-apk.sh, which refuses an
-  # APK not signed by exactly the release key (and the pinned one, release/android-signer.sha256).
-  android-sign:
-    name: android-sign
-    environment: release
+  # Release mode only, and only when every package is there: what this run built, with each file's
+  # SHA-256. It is also the mark of a release-mode run: release.yml takes no packages without it
+  # (tools/release.sh, check_run). No secrets.
+  package-list:
+    name: package-list
     if: ${{ inputs.release }}
-    needs: android
+    needs: [windows, linux, macos, android]
     runs-on: ubuntu-24.04
     steps:
-      - name: Checkout the signing script
-        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - name: Download Windows build
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
-          sparse-checkout: |
-            tools/sign-apk.sh
-            release/android-signer.sha256
-          sparse-checkout-cone-mode: false
-          persist-credentials: false
+          name: windows-${{ github.sha }}
+          path: in
 
-      - name: Download the unsigned APK
+      - name: Download Linux build
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: linux-${{ github.sha }}
+          path: in
+
+      - name: Download macOS build
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: macos-${{ github.sha }}
+          path: in
+
+      - name: Download Android build (unsigned)
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
           name: android-unsigned-${{ github.sha }}
-          path: unsigned
+          path: in
 
-      - name: Decode keystore
+      - name: Write the list
         env:
-          KEYSTORE_B64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          VNAME: ${{ inputs.vname }}
         run: |
-          test -n "$KEYSTORE_B64" || { echo "::error::RELEASE_KEYSTORE_BASE64 is not set -- cannot sign a release."; exit 1; }
-          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
+          set -euo pipefail
+          P=SkiesOfArcadiaLegends-v$VNAME
+          (
+            echo "commit $GITHUB_SHA"
+            echo "version $VNAME"
+            echo "run $GITHUB_RUN_ID"
+            cd in
+            sha256sum "$P-windows.zip" "$P-linux.tar.gz" "$P-x86_64.AppImage" "$P-macos.zip" \
+              "$P-android-unsigned.apk" | sed 's/^/sha256 /'
+          ) > packages.txt
+          cat packages.txt
 
-      - name: Sign
-        env:
-          SKIES_KEYSTORE: ${{ runner.temp }}/release.jks
-          SKIES_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
-          SKIES_STORE_PASS: ${{ secrets.RELEASE_STORE_PASSWORD }}
-          SKIES_KEY_PASS: ${{ secrets.RELEASE_KEY_PASSWORD }}
-        run: |
-          shopt -s nullglob
-          IN=(unsigned/*-android-unsigned.apk)
-          [ ${#IN[@]} = 1 ] || { echo "::error::expected one unsigned APK, found ${#IN[@]}"; exit 1; }
-          mkdir signed
-          OUT="signed/$(basename "${IN[0]}" -unsigned.apk).apk"
-          tools/sign-apk.sh "${IN[0]}" "$OUT"
-          ls -la signed
-
-      - name: Clean up signing material
-        if: always()
-        run: rm -f "$RUNNER_TEMP/release.jks"
-
-      - name: Upload APK
+      - name: Upload the list
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
-          name: android-release-${{ github.sha }}
-          path: signed/*.apk
+          name: packages-${{ github.sha }}
+          path: packages.txt
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 30
