@@ -115,6 +115,7 @@ std::chrono::steady_clock::time_point WallForGuest(u64 cycles);  // {} unthrottl
 std::chrono::steady_clock::duration ThrottleIdle();  // main.cpp: the throttle's sleeps so far
 std::chrono::steady_clock::duration VideoPresentTime();  // video.cpp: time in Aurora's present calls so far
 std::chrono::steady_clock::duration VideoBusy();  // video.cpp: the video thread's work so far, less those
+std::chrono::steady_clock::duration VideoWaited();  // video.cpp: the game's thread waiting for the video thread so far
 bool VideoThreaded();  // video.cpp: Aurora on the video thread (not SKIES_VIDEO_THREAD=0, not headless)
 bool Throttled();
 void PinVideoThread();  // main.cpp: the video thread's cores (SKIES_PIN_VIDEO)
@@ -382,6 +383,8 @@ void VideoFrameEnd();                         // the game's display copy (EFB to
 void VideoRetrace();                          // a VI field
 // The display's refresh period in ns, 0 when not known (Android: Choreographer's; video.cpp)
 s64 VideoRefreshPeriodNs();
+// V-Sync by the screen's rate (SKIES_VSYNC_AUTO=1, a trial; menu.cpp asks once a second). The video thread
+void VideoVsyncAuto(double field_hz, bool display_mode);
 bool VideoQuitRequested();
 void VideoPadRead(u16 buttons[4], s8 sticks[4][4], u8 triggers[4][2], bool connected[4]);
 const char* VideoRendererName();  // the graphics API in use ("Direct3D 12", ...), "" before the window

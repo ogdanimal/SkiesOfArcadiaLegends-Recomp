@@ -1254,6 +1254,11 @@ std::chrono::steady_clock::duration VideoBusy()
   return std::chrono::nanoseconds(s_busy_ns.load(std::memory_order_relaxed));
 }
 
+std::chrono::steady_clock::duration VideoWaited()
+{
+  return s_waited[0] + s_waited[1] + s_waited[2];
+}
+
 // The start's shader preparation: waiting, and a skip from Android's touch view or Back (main.cpp's JNI calls,
 // on the UI thread), which SDL never sees: the touch-control view takes every touch
 std::atomic<bool> s_shader_prep_active{false}, s_shader_prep_tapped{false};
@@ -2687,6 +2692,51 @@ void RetraceVideo(std::chrono::steady_clock::time_point wall)
 }
 }  // namespace
 #endif
+
+// On when the screen is a little faster than the game's fields: then the slow drift between the two costs whole
+// pictures, and a queue of pictures (Fifo) never fills. Not on an equal or slower screen, where the queue would hold
+// the game back, nor from 1.5 times on, where nothing is lost (except pictures at the screen's own rate; the Mac
+// tears without V-Sync). Off while nobody sees the window: some systems let a present wait then.
+void VideoVsyncAuto(double field_hz, bool display_mode)
+{
+#if defined(SKIES_STANDALONE_AURORA) && !defined(__ANDROID__)
+  SDL_Window* const window = MainWindow();
+  if (!window)
+    return;
+  static const double s_env_hz = [] {  // tests: the display's rate as given
+    const char* v = std::getenv("SKIES_DISPLAY_HZ");
+    return v ? std::atof(v) : 0.0;
+  }();
+  double hz = s_env_hz;
+  if (hz <= 0.0)
+  {
+    const SDL_DisplayID display = SDL_GetDisplayForWindow(window);
+    const SDL_DisplayMode* const mode = display ? SDL_GetCurrentDisplayMode(display) : nullptr;
+    hz = mode ? mode->refresh_rate : 0.0;  // 0: not known
+  }
+  const bool hidden =
+      (SDL_GetWindowFlags(window) & (SDL_WINDOW_MINIMIZED | SDL_WINDOW_HIDDEN | SDL_WINDOW_OCCLUDED)) != 0;
+#if defined(__APPLE__)
+  const bool below = true;
+#else
+  const bool below = display_mode || hz < field_hz * 1.5;
+#endif
+  const bool on = !hidden && hz >= field_hz * 1.0005 && below;
+  static int s_on = -1;
+  if (on == (s_on == 1) && s_on >= 0)
+    return;
+  Log("[video] V-Sync Auto: %s (the screen %.3f Hz, the game %.3f%s)\n", on ? "on" : "off", hz, field_hz,
+      hidden ? ", the window is hidden" : "");
+  if (on)
+    aurora_enable_vsync_fifo();
+  else if (s_on == 1)
+    aurora_enable_vsync(false);
+  s_on = on ? 1 : 0;
+#else
+  (void)field_hz;
+  (void)display_mode;
+#endif
+}
 
 void VideoRetrace()
 {

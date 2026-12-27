@@ -146,6 +146,24 @@ void Report()
 }
 }  // namespace
 
+// Where the last 5 seconds went, for players' reports of a slow computer: the part of each thread's time it was busy.
+// The game's thread near 100% = the processor is too slow for the game's work; the picture thread near 100%, or
+// long present calls = the pictures (compare two resolutions: slower at the higher one = the graphics card)
+void ReportTime(double wall)
+{
+  using Seconds = std::chrono::duration<double>;
+  static Seconds s_last[4]{};
+  const Seconds now[4]{ThrottleIdle(), VideoWaited(), VideoBusy(), VideoPresentTime()};
+  double part[4];
+  for (int i = 0; i < 4; ++i)
+  {
+    part[i] = wall > 0 ? 100.0 * (now[i] - s_last[i]).count() / wall : 0.0;
+    s_last[i] = now[i];
+  }
+  Log("[time] game %.0f%%, waits for pictures %.0f%%, spare %.0f%%; pictures %.0f%%, present %.0f%%\n",
+      std::max(0.0, 100.0 - part[0] - part[1]), part[1], part[0], part[2], part[3]);
+}
+
 // Guest time over wall time for the last half second, from the fields' times (the speed options
 // step down when the host can't keep up).
 namespace
@@ -416,6 +434,7 @@ void Throttle()
     const double guest = static_cast<double>(g_cycles - s_last_report_cycles) / CPU_HZ;
     Report();
     Log("[host] speed %.2fx\n", wall > 0 ? guest / wall : 0.0);
+    ReportTime(wall);
     s_last_report_cycles = g_cycles;
     s_last_report_wall = now;
   }

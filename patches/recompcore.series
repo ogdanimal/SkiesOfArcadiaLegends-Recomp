@@ -98,3 +98,4 @@ android-picture-unset
 gxruntime-padded-base-strips
 aurora-window-created
 string-file-full-disk
+aurora-vsync-fifo

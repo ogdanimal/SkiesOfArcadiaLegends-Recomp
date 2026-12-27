@@ -2814,6 +2814,7 @@ void MenuApplyGame()
   if (scale != s_applied_efb_scale)
   {
     s_applied_efb_scale = scale;
+    Log("[menu] resolution %s\n", scale > 0 ? (std::to_string(scale) + "x").c_str() : "the window's");
     VideoPost([scale] { VISetFrameBufferScale(static_cast<float>(scale)); });
   }
   // Anti-aliasing, texture filtering, anisotropy and scaling: live in Aurora (fork 0038)
@@ -2856,6 +2857,27 @@ void MenuApplyGame()
   (void)s_pack_read;
   VideoHdTextures(s_texture_pack && Get(HD_TEXTURES) != 0);
   static const bool s_env_vsync = std::getenv("SKIES_VSYNC") != nullptr;
+  // SKIES_VSYNC_AUTO=1 (a trial): while the player hasn't chosen (no VSync in GFX.ini), by the screen's rate
+  static const bool s_vsync_auto = [] {
+    const char* v = std::getenv("SKIES_VSYNC_AUTO");
+    if (!v || v[0] != '1')
+      return false;
+    const bool chosen = SettingGet(SettingFile::Gfx, "Hardware", "VSync", -1) >= 0;
+    const bool usable = !s_env_vsync && !chosen && Throttled() && !VideoGamescope();
+    if (!usable)
+      Log("[menu] V-Sync Auto isn't used: %s\n", chosen ? "GFX.ini has a VSync" : "a test's setting, or the Deck");
+    return usable;
+  }();
+  if (s_vsync_auto && ViFrameCycles() != 0 && SettingGet(SettingFile::Gfx, "Hardware", "VSync", -1) < 0)
+  {
+    static Clock::time_point s_next{};
+    if (const Clock::time_point now = Clock::now(); now >= s_next)
+    {
+      s_next = now + std::chrono::seconds(1);
+      const double field_hz = 2.0 * CPU_HZ / static_cast<double>(ViFrameCycles());
+      VideoPost([field_hz, display = Get(FRAME_MODE) == 2] { VideoVsyncAuto(field_hz, display); });
+    }
+  }
   const int vsync = s_env_vsync || Get(VSYNC) != 0 ? 1 : 0;
   if (vsync != s_applied_vsync)
   {

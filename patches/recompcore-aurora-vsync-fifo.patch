@@ -1,0 +1,27 @@
+diff --git a/GXRuntime/graphics/aurora/include/aurora/gfx.h b/GXRuntime/graphics/aurora/include/aurora/gfx.h
+index 70fa2c1..46f734d 100644
+--- a/GXRuntime/graphics/aurora/include/aurora/gfx.h
++++ b/GXRuntime/graphics/aurora/include/aurora/gfx.h
+@@ -32,6 +32,8 @@ const AuroraStats* aurora_get_stats();
+ float aurora_get_fps();
+ 
+ void aurora_enable_vsync(bool enabled);
++/* V-Sync with plain Fifo: a late picture waits for the next refresh too (aurora_enable_vsync's FifoRelaxed shows it at once, torn). */
++void aurora_enable_vsync_fifo(void);
+ 
+ /*
+  * EFB readback (GXRuntime recomp patch): arm a one-shot copy of the next
+diff --git a/GXRuntime/graphics/aurora/lib/webgpu/gpu.cpp b/GXRuntime/graphics/aurora/lib/webgpu/gpu.cpp
+index 035f040..3bb3210 100644
+--- a/GXRuntime/graphics/aurora/lib/webgpu/gpu.cpp
++++ b/GXRuntime/graphics/aurora/lib/webgpu/gpu.cpp
+@@ -1330,3 +1330,9 @@ void aurora_enable_vsync(const bool enabled) {
+   aurora::webgpu::g_graphicsConfig.surfaceConfiguration.presentMode = aurora::webgpu::best_present_mode(enabled);
+   aurora::window::push_custom_event(aurora::window::CustomEvent::RefreshSurface);
+ }
++
++void aurora_enable_vsync_fifo() {
++  // Every surface has Fifo
++  aurora::webgpu::g_graphicsConfig.surfaceConfiguration.presentMode = wgpu::PresentMode::Fifo;
++  aurora::window::push_custom_event(aurora::window::CustomEvent::RefreshSurface);
++}
