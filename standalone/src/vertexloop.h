@@ -5,16 +5,18 @@
 // past the next event. So is a call's last one: the vertices left, the saved registers and the return, where the module's
 // dispatch ends too. The start of a call stays the module's, with the vertices that fit in its slice.
 //
-// The same single operations in the same order; the fused step in doubles, whose product is exact, so only a sum that
-// lies half-way between two singles could round differently: the module does those. So it does any number that is
-// neither a zero nor of ordinary size (2^-40 to 2^40), which keeps every step away from denormals, infinities and NaNs.
-// (No wider: a sum of products of 2^-40 can be as small as 2^-126, the smallest number that is not a denormal.)
+// The same single operations in the same order; the fused step in doubles, whose product is exact, so only an inexact sum
+// that lies half-way between two singles could round differently: the module does those. So it does any number above 2^40,
+// and any so small that a step could come near the denormals. What counts there is a vertex's number times its column of
+// the matrix (the rest of a quarter turn, 2^-44 or so, is common): each such product that isn't zero must be 2^-80 or
+// more. Then every product, and every sum of them, is a multiple of 2^-126, the smallest number that is not a denormal.
 // SKIES_VERTEX_LOOP=0 turns it off, =verify compares each dispatch with the module's own.
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
 #include "host.h"
 
+#include <algorithm>
 #include <array>
 #include <bit>
 #include <cstdlib>
@@ -62,11 +64,13 @@ template <int LANE> Four Lane(Four v) { return vdupq_laneq_f32(v, LANE); }
 inline Four Times(Four a, Four b) { return vmulq_f32(a, b); }
 inline Four Plus(Four a, Four b) { return vaddq_f32(a, b); }
 inline Four Fused(Four a, Four b, Four c, bool&) { return vfmaq_f32(c, a, b); }
-// Some lane is neither a zero nor of magnitude 2^-40 to 2^40
-inline bool Unusual(Four v)
+using Sizes = uint32x4_t;
+inline Sizes SetSizes(u32 a, u32 b, u32 c, u32 d) { const u32 v[4] = {a, b, c, d}; return vld1q_u32(v); }
+// Some lane is neither a zero nor of a magnitude from `least` (as bits) to 2^40
+inline bool Unusual(Four v, Sizes least)
 {
   const uint32x4_t size = vandq_u32(vreinterpretq_u32_f32(v), vdupq_n_u32(0x7fffffff));
-  const uint32x4_t small = vbicq_u32(vcltq_u32(size, vdupq_n_u32(0x2b800000)), vceqzq_u32(size));
+  const uint32x4_t small = vbicq_u32(vcltq_u32(size, least), vceqzq_u32(size));
   return vmaxvq_u32(vorrq_u32(vcgtq_u32(size, vdupq_n_u32(0x53800000)), small)) != 0;
 }
 inline bool PlainRounding() { u64 v; __asm__("mrs %0, fpcr" : "=r"(v)); return (v & 0x00c00000u) == 0; }
@@ -87,22 +91,36 @@ inline Four Plus(Four a, Four b) { return _mm_add_ps(a, b); }
 inline Four Fused(Four a, Four b, Four c, bool& tie)
 {
   const auto half = [&tie](__m128 x, __m128 y, __m128 z) {
-    const __m128d sum = _mm_add_pd(_mm_mul_pd(_mm_cvtps_pd(x), _mm_cvtps_pd(y)), _mm_cvtps_pd(z));
+    const __m128d product = _mm_mul_pd(_mm_cvtps_pd(x), _mm_cvtps_pd(y)), added = _mm_cvtps_pd(z);
+    const __m128d sum = _mm_add_pd(product, added);
     const __m128i low = _mm_and_si128(_mm_castpd_si128(sum), _mm_set_epi32(-1, 0x1fffffff, -1, 0x1fffffff));
     // (the words with the 29 bits that a single drops; the other two stay out of it)
-    tie |= (_mm_movemask_epi8(_mm_cmpeq_epi32(low, _mm_set1_epi32(0x10000000))) & 0x0f0f) != 0;
+    const __m128i halfway = _mm_cmpeq_epi32(low, _mm_set1_epi32(0x10000000));
+    if (_mm_movemask_epi8(halfway) & 0x0f0f) [[unlikely]]
+    {
+      // What the sum lost, exactly (Knuth's two-sum); nothing lost: the single rounds as the fused step does
+      const __m128d part = _mm_sub_pd(sum, product);
+      const __m128d lost = _mm_add_pd(_mm_sub_pd(product, _mm_sub_pd(sum, part)), _mm_sub_pd(added, part));
+      const __m128i inexact = _mm_castpd_si128(_mm_cmpneq_pd(lost, _mm_setzero_pd()));
+      tie |= (_mm_movemask_epi8(_mm_and_si128(halfway, inexact)) & 0x0f0f) != 0;
+    }
     return _mm_cvtpd_ps(sum);
   };
   const __m128 low = half(a, b, c);
   const __m128 high = half(_mm_movehl_ps(a, a), _mm_movehl_ps(b, b), _mm_movehl_ps(c, c));
   return _mm_movelh_ps(low, high);
 }
-inline bool Unusual(Four v)
+using Sizes = __m128i;
+inline Sizes SetSizes(u32 a, u32 b, u32 c, u32 d)
+{
+  return _mm_setr_epi32(static_cast<int>(a), static_cast<int>(b), static_cast<int>(c), static_cast<int>(d));
+}
+inline bool Unusual(Four v, Sizes least)
 {
   const __m128i size = _mm_and_si128(_mm_castps_si128(v), _mm_set1_epi32(0x7fffffff));
   const __m128i large = _mm_cmpgt_epi32(size, _mm_set1_epi32(0x53800000));
   const __m128i small = _mm_andnot_si128(_mm_cmpeq_epi32(size, _mm_setzero_si128()),
-                                         _mm_cmpgt_epi32(_mm_set1_epi32(0x2b800000), size));
+                                         _mm_cmpgt_epi32(least, size));
   return _mm_movemask_epi8(_mm_or_si128(large, small)) != 0;
 }
 inline bool PlainRounding() { return (_mm_getcsr() & 0x6000) == 0; }
@@ -111,7 +129,20 @@ inline bool PlainRounding() { return (_mm_getcsr() & 0x6000) == 0; }
 struct Matrix
 {
   std::array<Four, 4> columns;  // of three rows; the fourth lane is 0
+  Sizes point, direction;       // the least magnitudes for a vertex's x y z nx and z nx ny nz, as bits
 };
+constexpr u32 SMALLEST = 0x00800000, LEAST_PLACE = (127 - 103) << 23;  // the smallest normal number; 2^-103
+
+// The least magnitude, as bits, of what may be multiplied with these three: 2^-80 over the smallest of them that isn't 0
+inline u32 LeastBeside(float a, float b, float c)
+{
+  u32 smallest = 0x7fffffffu;
+  for (const float v : {a, b, c})
+    if (const u32 size = std::bit_cast<u32>(v) & 0x7fffffffu)
+      smallest = std::min(smallest, size);
+  const u32 exponent = smallest >> 23;  // 1 to 167, as Take checks; 255: all are 0, and so is every product
+  return exponent > 167 ? SMALLEST : (2 * 127 - 80 - exponent) << 23;
+}
 
 // The matrix in its registers (f6 to f9, f31, f30), as the routine left it there
 inline bool Take(const CPUState& c, Matrix& out)
@@ -129,9 +160,13 @@ inline bool Take(const CPUState& c, Matrix& out)
   for (u32 i = 0; i < 4; ++i)
   {
     out.columns[i] = Set(m[i], m[4 + i], m[8 + i], 0);
-    if (Unusual(out.columns[i]))
+    const u32 least = i == 3 ? LEAST_PLACE : SMALLEST;
+    if (Unusual(out.columns[i], SetSizes(least, least, least, least)))
       return false;
   }
+  const u32 x = LeastBeside(m[0], m[4], m[8]), y = LeastBeside(m[1], m[5], m[9]), z = LeastBeside(m[2], m[6], m[10]);
+  out.point = SetSizes(x, y, z, x);
+  out.direction = SetSizes(z, x, y, z);
   return true;
 }
 
@@ -158,7 +193,7 @@ inline bool Turns(CPUState& c, const Matrix& matrix, u8* ram, u32 turns)
   for (u32 i = 0; i < turns; ++i, in += STRIDE)
   {
     const Four point = Load(in), direction = Load(in + 8);  // x y z nx, z nx ny nz
-    declined |= Unusual(point) || Unusual(direction);
+    declined |= Unusual(point, matrix.point) || Unusual(direction, matrix.direction);
     x_part = Times(x, Lane<0>(point));
     y_part = Times(y, Lane<1>(point));
     place_half = Plus(w, y_part);  // (the fused step with 1.0)
