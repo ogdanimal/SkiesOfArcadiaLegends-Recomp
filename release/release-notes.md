@@ -12,6 +12,8 @@ Shorter waits when you go somewhere new, and better care for your saves.
 > **Updating on Android:** install the new APK over the old one. The rest happens by itself.
 >
 > Your saves, save states and settings stay. You don't need to add your Dreamcast discs or texture packs again.
+>
+> The first start after this update shows "Preparing shaders" once more. On a phone, that can take up to a minute.
 
 ## Shorter waits
 

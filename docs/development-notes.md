@@ -5630,6 +5630,15 @@ Before, the game said "Saving completed." although the file never reached the di
 - `game` near 100% with a speed below 1x: the processor, with the game's own work. `pictures` near 100%, or long waits: the processor, with our drawing.
 - `present` up, and much slower at 4x than at 1x: the graphics card or its driver.
 
+## The same Dawn, the same id: players keep their prepared shaders (v0.95.2, 2026-12-27)
+- Dawn puts its own commit id in front of every key in the shader cache (`dawn_cache.db`). `git am` writes the time into a commit, so each build of our
+  patched Dawn had a new id. Every update made all shaders new: 35 to 40 s on a Pocket 5.
+- `tools/build-dawn-package.sh` and `tools/ci-dawn.sh` now give the commits the patches' own dates (`--committer-date-is-author-date`). The same patches on
+  the same Dawn give the same id. Tried with git alone, three times each way: one id now, three before **[run]**.
+- **The first version with it prepares everything once more.** It pays from the next one on. An update that keeps them: **[not run]**, it needs two versions.
+- What still makes them new: a new graphics driver, another renderer, a changed Dawn or patch, a change to how our shaders are written.
+- To check two builds: the line `Dawn commit:` in both logs must be the same for each system.
+
 ## Small ones (v0.95.2, 2026-12-27)
 **[not run]**, but for the mouse camera.
 
