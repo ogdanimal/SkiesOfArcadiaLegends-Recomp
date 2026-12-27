@@ -60,8 +60,8 @@ Versions ending in `-beta` (or `-rc1`, `-rc2`, ...) are published as prereleases
 
 **Updating from an earlier version:** your saves, save states and settings stay.
 
-- **Windows, Linux and macOS:** open the new version, choose **Select Disc** and pick the same disc image once
-  more. It takes a few seconds, then the game starts. After that, use **Continue** as before.
+- **Windows, Linux and macOS:** open the new version and choose **Start Game** or **Continue**. If it shows
+  **Select Disc** instead, pick the same disc image once more: some updates need it. It takes a few seconds.
 - **Android:** install the new APK over the old one. The rest happens by itself.
 
 **The disc is the USA, the European or the Japanese GameCube release** (game ID `GEAE8P`, `GEAP8P`
