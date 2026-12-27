@@ -5374,4 +5374,6 @@ with four fights, the same ones in every run:
   (`tools/merge-pipeline-cache.py`). **When a patch raises a `...PipelineConfigVersion` or adds a new kind of draw, make the list again.**
   Test: start with an empty cache folder (`XDG_DATA_HOME`) and compare the first picture after a state.
 - The launcher's window was 1280x760 times the system's scale, whatever the screen: on 1920x1080 at 150 % its title bar was above the
-  screen. The scale is now at most what fits.
+  screen. The scale is now at most what fits. SDL centers only the picture area, so a window that just fits still had its title
+  bar 21 of 46 lines above the screen: the launcher now centers the window with its frame. **Check a window's place on a real desktop:**
+  a hidden X server has no title bars.

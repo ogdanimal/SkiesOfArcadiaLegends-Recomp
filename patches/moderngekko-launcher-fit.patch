@@ -1,5 +1,5 @@
 diff --git a/tools/moderngekko_launcher.cpp b/tools/moderngekko_launcher.cpp
-index 19da712..5f94a6b 100644
+index 19da712..b25e06d 100644
 --- a/tools/moderngekko_launcher.cpp
 +++ b/tools/moderngekko_launcher.cpp
 @@ -1425,10 +1425,15 @@ int RunLauncher(int argc, char** argv, LauncherRestart* restart)
@@ -19,3 +19,19 @@ index 19da712..5f94a6b 100644
    SDL_Window* window = SDL_CreateWindow(MODERNGEKKO_FRONTEND_NAME,
                                          static_cast<int>((has_background ? 1280 : 820) * scale),
                                          static_cast<int>((has_background ? 760 : 700) * scale),
+@@ -1439,6 +1444,15 @@ int RunLauncher(int argc, char** argv, LauncherRestart* restart)
+     SDL_Quit();
+     return 1;
+   }
++  // SDL centers the picture area alone, which puts the title bar above the screen when the window just fits: center
++  // the window with its frame. Where the system doesn't tell the frame's size it places the window itself.
++  SDL_Rect area{};
++  int top = 0, left = 0, bottom = 0, right = 0, width = 0, height = 0;
++  if (SDL_GetDisplayUsableBounds(SDL_GetDisplayForWindow(window), &area) &&
++      SDL_GetWindowBordersSize(window, &top, &left, &bottom, &right) && top > 0 &&
++      SDL_GetWindowSize(window, &width, &height))
++    SDL_SetWindowPosition(window, area.x + left + std::max(0, (area.w - left - width - right) / 2),
++                          area.y + top + std::max(0, (area.h - top - height - bottom) / 2));
+   SDL_Renderer* renderer = SDL_CreateRenderer(window, "vulkan");
+   if (!renderer)
+     renderer = SDL_CreateRenderer(window, nullptr);
