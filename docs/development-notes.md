@@ -3820,7 +3820,7 @@ build (Dolphin's Vulkan backend on llvmpipe is right).
   so the screen alone doesn't crash it. Likeliest a Vulkan driver crash at start, which killed the process with
   no fallback: `main.cpp` VulkanCrashGuard now leaves a marker in the app's files for a Vulkan start, removed
   after 300 frames (or when main returns); a marker still there switches the Renderer setting to OpenGL ES with
-  a log line. The launcher also kept a stale copy of `Dolphin.ini` and wrote it back over the game process's
+  a log line (since v0.95.2 only after a real crash: *Android: only a real crash changes the renderer*). The launcher also kept a stale copy of `Dolphin.ini` and wrote it back over the game process's
   changes (the in-game menu's too): it reloads the settings once the game has ended
   (`recompcore-android-settings-reload.patch`). Both checked on the Pocket 5 (planted marker; then Vulkan again).
 - **#34, 2026-11-20:** the reporter's video shows OpenGL ES closing the same way as Vulkan, so the renderer
@@ -5454,11 +5454,11 @@ own time, from the first read of the script to the last file (Europe and Japan a
 - Four other arrivals, on a PC, unthrottled, in the game's time **[run]**: `me002b` 2.36 to 0.85 s, `me101b` 1.85 to 0.61, `me004a` 3.36 to 1.52,
   `me099a` (world map) 3.96 to 0.85.
 - Menu files: the chart's files are counted (7 reads in one USA run) **[run]**. From the first to the last read, USA, Linux **[run]**:
-  save menu 360 to 11 ms, chart 177 to 22 ms. A shop, the discoveries and the bounties: **[not run]**.
+  save menu 360 to 11 ms, chart 177 to 22 ms, a shop 124 to 1 ms, the discoveries 58 to 0, the bounties 43 to 0.
 - The whole intro with `SKIES_MAP_SCENES` on, three discs **[run]**. The pauses over 50 ms between the start of the first scene and the scenes after
   the first fight (without the fight's own two): USA seven, 1.19 s together, to two of 0.11 s; Japan seven, 1.25 s, to three of 0.19 s.
-- Sound at a map change: **[not run]**, eight phone runs are prepared. The runs above drew on the processor at 0.27 to 0.43 of real speed, so the sound ran out all the time, with the
-  switches on and off. It takes a run at full speed, best on a phone.
+- Sound at a map change, on a Pocket 5 at normal speed **[run]**: the same times as on the PC in each of three runs, and no sound gap at the arrivals.
+  (The PC's runs drew on the processor at 0.27 to 0.43 of real speed, where the sound runs out all the time, switches on or off. They say nothing here.)
 
 **What must stay slow, and how it is told apart:**
 
@@ -5504,10 +5504,11 @@ Before, the game said "Saving completed." although the file never reached the di
 - An unfinished `.tmp` is deleted. One case keeps it: the save is whole and only the renaming failed.
 - The imported Dreamcast files and the texture pack's text files are closed before the program believes they were written
   (`recompcore-string-file-full-disk.patch`, `texture_pack_file.h`).
-- **Nothing half made goes to the disk [not run].** The game deletes the old save, makes a new file, fills it and marks it last. Closing the game or
+- **Nothing half made goes to the disk [run]**, three discs, Linux. The game deletes the old save, makes a new file, fills it and marks it last. Closing the game or
   loading a state in between stored that moment: the old save became `.deleted` or half a file (v0.95.1 too). Now only a whole save is written then
   (`SaveWhole`: the comment's address is set and the words add up to 0). Log: `[card] closed in the middle of a save: the file from before stays`.
-- **A save is on the disk 20 ms after the game's last write [not run]**, not a second later (`FLUSH_SOON`). Android may end an app in the background
+- **A save is on the disk 20 ms after the game's last write**, not a second later (`FLUSH_SOON`). **[run]** on a Pocket 5: 8 ms before the game says
+  "Saving completed." In v0.95.1, closing the app at that moment lost the new save, 3 times of 3. Android may end an app in the background
   without a word, so nothing may wait for that moment. There is no write in the background event itself: it comes on the picture's thread, and the card
   belongs to the game's.
 - **Order:** the launcher's part belongs with or after the save's message. Else the game starts on a full disk and a lost save stays silent.
@@ -5523,7 +5524,7 @@ Before, the game said "Saving completed." although the file never reached the di
   new save got a name with one more 0 (`...LEGENDS.0000.gci`). The next start took the first of the two: the old one.
 - Now it goes under the save's own name, as on a card. The old file is kept beside it as `.replaced` (`hw_memcard.cpp`). The next start loads the
   new one **[run]**. Log: `[card] NAME is there from another time: kept as NAME.replaced`.
-- **Kept files are numbered** (`.replaced`, `.replaced2`, ...) and never written over or deleted **[not run]**. Before, the second save from the same state
+- **Kept files are numbered** (`.replaced`, `.replaced2`, ...) and never written over or deleted **[run]**, three discs. Before, the second save from the same state
   wrote over the first kept file. A state that knows an older save of the slot keeps the newer file too (`KeepAside`).
   - If the old file can't be kept, it stays, and the new save goes into `...LEGENDS.0000.gci`. The game says so. The next start makes it the save's own
     file and the old one `.older`. Test: `SKIES_CARD_KEEP_FAIL=N`, the first N files can't be kept.
@@ -5545,7 +5546,7 @@ Before, the game said "Saving completed." although the file never reached the di
 - Then it is a read error, and the game shows its own error screen **[run]**.
   - Only the first such read waits. The ones after it try twice, until one is good again.
 - A file that is already shorter than on the disc when the game starts is no pulled card: one log line (`is shorter than on the disc`) and zeros for the
-  rest, as in v0.95.1, without the wait **[not run]**.
+  rest, as in v0.95.1, without the wait **[run]**.
 - The copies the program serves in place of a file may be shorter than the original. They still get zeros at the end.
 - **Held together for half a second**, B, X and Start restart the console on that screen, as on a GameCube. B alone does nothing. The program now starts
   again, three discs **[run]**; before, the game stood in an endless loop. Only a change of
@@ -5566,6 +5567,23 @@ Before, the game said "Saving completed." although the file never reached the di
   - One automatic save can still fall in the moment of the error, before the state is 11. Loaded, it goes on by itself, three discs **[run]**.
 - Test: `SKIES_DISC_FAIL=+20:6` (late, the game goes on), `+20:40` (error screen, back after about 13 s), `+20` (error screen, then the restart). Log: `[disc] NAME: N of M bytes`,
   `[pi] the game restarts the console: starting again`. A run with `--seconds` or `--headless` only ends there. Normal play must show neither line.
+
+## Automatic saves wait for five seconds of play (v0.95.2, 2026-12-27)
+- One that came due in a fight or on the way to another scene fell on the first picture after it, where the game has the most to do. Now play must have
+  gone on for 5 seconds first (`PLAY_QUIET` in `menu.cpp`). **[run]**: Linux and Windows, no fault; that the picture is smoother there was not measured.
+
+## Android: only a real crash changes the renderer (v0.95.2, 2026-12-27)
+- **The fault, in v0.95.0 and v0.95.1 [run]:** closing the app during "Preparing shaders" or in its first 300 pictures left the marker of
+  `VulkanCrashGuard`, and the next start took OpenGL ES for good.
+- Now only the crash handler writes "crash" into that marker (`CrashMarkInto`, `crash.cpp`), and only a marker with that word switches (`main.cpp`).
+  In the background and while the app closes nothing is written: a crash there says nothing about the driver's start.
+- **[run]** on a Pocket 5: closed early, Vulkan stays; a real crash, OpenGL ES. Log: `[host] renderer: the last start ...`.
+- Players whose setting was changed by the old fault keep OpenGL ES until they set it back.
+- Test: `SKIES_CRASH_AT=vulkan`, `shaders` or `background` crashes there.
+
+## `SKIES_PICTURE_LOG=1`: who was late with a picture (v0.95.2, 2026-12-27)
+- Measuring only. For each picture: when the game copied it, when it was drawn, shown and doubled, with the disc reads, the new shaders and the pack's
+  textures beside it. Kept in memory for 6 minutes and written at the end, so that writing disturbs nothing.
 
 ## A battle on its way to 2x at 60 fps (v0.95.2, 2026-12-27)
 - 60 fps stays on during the climb only with time to spare. That was asked during the climb, which takes that time itself. On a middle device the
@@ -5607,7 +5625,8 @@ Before, the game said "Saving completed." although the file never reached the di
 - Before it can be a default: full screen, a window moved between two screens, a minimised window with music, battle speed 4x, 40 minutes.
 
 ## How busy the two threads are (v0.95.2, 2026-12-27)
-- Every 5 seconds, beside the speed: `[time] game 71%, waits for pictures 4%, spare 25%; pictures 38%, present 2%`. Linux and Windows, normal speed **[run]**.
+- Every 5 seconds, beside the speed: `[time] game 71%, waits for pictures 4%, spare 25%; pictures 38%, present 2%`. Linux, Windows and a Pocket 5,
+  normal speed **[run]**. The Pocket 5 in a town: `game` 67% at 1x with 60 fps, 77% at 2x; in fights at 4x 84%.
 - `game` near 100% with a speed below 1x: the processor, with the game's own work. `pictures` near 100%, or long waits: the processor, with our drawing.
 - `present` up, and much slower at 4x than at 1x: the graphics card or its driver.
 
