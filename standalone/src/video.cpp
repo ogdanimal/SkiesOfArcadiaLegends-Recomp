@@ -82,6 +82,7 @@ void aurora_backend_poll_events(void);
 
 namespace host
 {
+static void PadsStill();
 namespace
 {
 bool s_active = false;
@@ -270,6 +271,15 @@ void UpdateSurfaceSize()
   s_surface_height.store(h, std::memory_order_relaxed);
 }
 
+std::atomic<bool> s_background{false};  // set by NoteBackground
+
+// On the way to the background SDL's poll returns once more and blocks in the next one: the pads are stilled in between
+void StillInBackground()
+{
+  if (s_background.load(std::memory_order_relaxed))
+    PadsStill();
+}
+
 // The window's events, polled by the present where it would (fork 0046), under the input lock. Not waited for:
 // the game's thread can hold it while it waits for room in this thread's queue (VideoFrameEnd's menu), so a busy
 // lock skips this poll and the next present's takes them
@@ -278,6 +288,7 @@ void PollEvents()
   std::unique_lock lock(s_input_mutex, std::try_to_lock);
   if (!lock.owns_lock())
     return;
+  StillInBackground();
   aurora_backend_poll_events();
   s_quit.store(aurora_backend_should_quit(), std::memory_order_relaxed);
 }
@@ -972,13 +983,16 @@ static void PadsStill()
 }
 
 #ifdef SKIES_STANDALONE_AURORA
-// To the background (only Android sends it): SDL calls this from its event pump, then blocks there with the
-// input lock held, so the game's own stop would wait until the app comes back. SiPollDevices starts a rumble
-// that goes on again.
-static bool SDLCALL StillInBackground(void*, SDL_Event* event)
+// To the background and back (only Android sends it). Only noted here: SDL holds the lock of its event watches during
+// this call. The rumble calls take its controllers' lock, and Android's input thread takes the two the other way round
+// (a stick that moves meanwhile): both would wait for ever. PollEvents stills the pads before it blocks with the input
+// lock held, when the game's own stop would wait until the app comes back. SiPollDevices starts a rumble that goes on again.
+static bool SDLCALL NoteBackground(void*, SDL_Event* event)
 {
   if (event->type == SDL_EVENT_WILL_ENTER_BACKGROUND)
-    PadsStill();
+    s_background.store(true, std::memory_order_relaxed);
+  else if (event->type == SDL_EVENT_DID_ENTER_FOREGROUND)
+    s_background.store(false, std::memory_order_relaxed);
   return true;
 }
 #endif
@@ -1141,7 +1155,7 @@ bool VideoInit(bool headless)
   dol_platform_pad_init();
   dol_platform_audio_set_sample_rate(32000);
   s_active = true;
-  SDL_AddEventWatch(StillInBackground, nullptr);
+  SDL_AddEventWatch(NoteBackground, nullptr);
   const char* threaded = std::getenv("SKIES_VIDEO_THREAD");
   s_threaded = !threaded || std::atoi(threaded) != 0;
   if (s_threaded)
