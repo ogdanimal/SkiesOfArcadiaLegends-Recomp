@@ -314,6 +314,7 @@ int FrontendPrepare(const char* argv0, LaunchOptions& o)
                         "file goes missing again, your antivirus may have removed it.");
       return frontend::RUNNER_EXIT_EXPLAINED;
     }
+    o.pinned = frontend::IsReleaseBuild();
   }
   // The release's Sys folder: the DSP coefficients and the Dreamcast files' manifests
   {

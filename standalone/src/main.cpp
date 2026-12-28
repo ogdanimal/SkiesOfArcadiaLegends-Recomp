@@ -1337,18 +1337,32 @@ int main(int argc, char** argv)
   DeckTuningApply(disc_id);  // before anything reads its switches
   if (module.empty())
     module = DefaultModule(disc_id, argv[0]);
+  // For a copy in v3/ (frontend.cpp) that is damaged or another version's: the usual module does the same
+  std::string usual;
+  if (const std::filesystem::path path(module); path.parent_path().filename() == "v3")
+    usual = (path.parent_path().parent_path() / path.filename()).string();
   if (!LoadModule(module.c_str()))
   {
-    // A damaged copy in v3/ (frontend.cpp): the usual module beside the program does the same
-    const std::filesystem::path path(module);
-    const std::string usual = (path.parent_path().parent_path() / path.filename()).string();
-    if (path.parent_path().filename() != "v3" || !LoadModule(usual.c_str()))
+    if (usual.empty() || !LoadModule(usual.c_str()))
       return 1;
+    usual.clear();
   }
   if (disc_id != ModuleGameId())
     Log("[host] warning: disc %s, module built for %s\n", disc_id.c_str(), ModuleGameId());
-  if (!Boot(game) || !VerifyModule())
+  if (!Boot(game))
     return 1;
+  // A release's module has to be the one made for its pinned DOL (one left from another version would run wrong code
+  // in places); a test's --module or --dol may differ a little
+  const bool exact = launch.pinned && dol.empty();
+  if (!VerifyModule(exact) &&
+      (!exact || usual.empty() || !LoadModule(usual.c_str()) || !VerifyModule(exact)))
+  {
+    if (!exact)
+      return 1;
+    FrontendError("Game files don't match", "Some of the game's files are from another version. Extract the whole "
+                                            "download again and let it replace the old files.");
+    return 20;  // frontend_config.hpp's RUNNER_EXIT_EXPLAINED
+  }
   if (idle_pc == ~0u)
     idle_pc = DefaultIdlePc(disc_id);
   SetIdlePc(idle_pc);

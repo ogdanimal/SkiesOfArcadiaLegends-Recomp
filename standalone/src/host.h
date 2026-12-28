@@ -137,7 +137,8 @@ const char* ModuleGameId();
 // The Steam Deck tuning (deck_profile.cpp): on by itself on a Deck with the USA disc; offered = the menu has its row
 void DeckTuningApply(std::string_view disc_id);
 bool DeckTuningOffered();
-bool VerifyModule();  // after Boot: the module's chunk hashes against the DOL in RAM
+// After Boot: the module's chunk hashes against the DOL in RAM; exact = every one of them (a release's own game build)
+bool VerifyModule(bool exact);
 void CpuInit();
 void RunCpu();          // until quit
 void RequestQuit();
@@ -466,6 +467,8 @@ struct LaunchOptions
   int efb_scale = 0;         // config.ini's resolution (0: none)
   bool frame_interpolation = false;  // config.ini's (the first start's 60 fps)
   WindowSystem window_system = WindowSystem::Default;
+  // Set by FrontendPrepare: a release's pinned DOL with the module found for it (no --module), so they fit exactly
+  bool pinned = false;
 };
 // The window as config.ini and --title say (video.cpp)
 struct WindowOptions

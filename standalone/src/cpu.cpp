@@ -599,8 +599,9 @@ u8* LockedCache()
 
 // The module's chunk hashes against the DOL in RAM (FNV-1a 64 of each chunk's original text, as
 // RecompCore's SMC check): a module built for another DOL (a different game patch) would run the
-// wrong code, so most chunks must match.
-bool VerifyModule()
+// wrong code. Most chunks must match (a test's DOL may differ in a few), with exact all of them: two
+// releases' game patches differ in only 80 to 90 of the 5,460 chunks.
+bool VerifyModule(bool exact)
 {
   u32 matched = 0, checked = 0;
   for (u32 i = 0; i < s_module->num_chunk_ranges; ++i)
@@ -617,7 +618,7 @@ bool VerifyModule()
     matched += hash == expected;
   }
   Log("[cpu] module chunks matching the DOL: %u of %u\n", matched, checked);
-  if (checked != 0 && matched < checked - checked / 50)
+  if (matched < checked - (exact ? 0 : checked / 50))
   {
     Log("[cpu] the module was built for another DOL (another game patch?)\n");
     return false;
