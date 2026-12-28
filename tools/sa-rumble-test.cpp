@@ -102,6 +102,13 @@ extern "C" void __wrap_dol_aurora_shutdown()
   s_on_at_close = s_pad[0].on || s_pad[1].on;
 }
 
+// The menu and the music ask which disc this is at each poll: there is none here, so only its name
+extern "C" const u8* __wrap__ZN4host10DiscHeaderEv()
+{
+  static const u8 s_header[0x440] = "GEAE8P";
+  return s_header;
+}
+
 int main(int argc, char** argv)
 {
   if (argc != 3)

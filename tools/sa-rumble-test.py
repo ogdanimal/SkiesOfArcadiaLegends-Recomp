@@ -34,7 +34,7 @@ with tempfile.TemporaryDirectory(dir=build) as tmp:
     link[link.index(main)] = out / 'game.o'
     link[link.index(video[video.index('-o') + 1])] = out / 'test.o'
     link[link.index('-o') + 1] = out / 'test'
-    run(*link, '-Wl,--wrap=dol_aurora_shutdown', check=True)
+    run(*link, '-Wl,--wrap=dol_aurora_shutdown', '-Wl,--wrap=_ZN4host10DiscHeaderEv', check=True)
     env = {k: v for k, v in os.environ.items() if not k.startswith('SKIES_') and k not in ('DISPLAY', 'WAYLAND_DISPLAY')}
     failed = run(out / 'test', out / 'user', 'game', env=env).returncode
     failed |= run(out / 'test', out / 'user2', 'script', env=env | {'SKIES_PRESS': '9999:A'}).returncode
