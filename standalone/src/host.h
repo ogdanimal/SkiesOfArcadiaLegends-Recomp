@@ -32,6 +32,11 @@ void LogLaterStart();
 void LogLater(const char* fmt, ...);
 void LogLaterFinish();
 void LogLaterCrash(void (*out)(const char* text, size_t size));
+// The game's thread stood still: a line "[wait] N ms at T s: FMT" from 50 ms on, by the log's own thread (cpu.cpp).
+// SKIES_WAIT_LOG=0: none
+void WaitThread();  // the calling thread is the game's
+void WaitNote(std::chrono::steady_clock::duration took, const char* fmt, ...);
+std::chrono::steady_clock::duration WaitsNoted();  // all of them so far, the short ones too
 // From now on the log also goes to this file (the data folder's Logs/skies-standalone.log), as well as stderr
 void LogAlsoToFile(const std::string& path);
 int LogFileFd();  // the log file's descriptor (-1: none; stderr is 2)

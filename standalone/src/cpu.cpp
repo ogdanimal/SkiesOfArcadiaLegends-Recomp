@@ -235,6 +235,47 @@ void LogLater(const char* fmt, ...)
   s_later_signal.ready.notify_one();
 }
 
+namespace
+{
+thread_local bool t_game_thread = false;
+std::chrono::steady_clock::duration s_waits_noted{};  // (the game's thread only)
+}  // namespace
+
+void WaitThread()
+{
+  t_game_thread = true;
+}
+
+std::chrono::steady_clock::duration WaitsNoted()
+{
+  return s_waits_noted;
+}
+
+// Without this a gap in the sound says how long the thread stood still, but not for what (the Pocket 5's 150 to 200 ms
+// in a fight). Never written by the thread that waited: that would make the stop longer.
+void WaitNote(std::chrono::steady_clock::duration took, const char* fmt, ...)
+{
+  if (!t_game_thread)
+    return;
+  s_waits_noted += took;
+  if (took < std::chrono::milliseconds(50) || !s_later_on)
+    return;
+  static const bool off = [] {
+    const char* v = std::getenv("SKIES_WAIT_LOG");
+    return v && std::atoi(v) == 0;
+  }();
+  static int s_left = 60;  // a slow disk must not fill a player's log
+  if (off || s_left == 0)
+    return;
+  --s_left;
+  va_list args;
+  va_start(args, fmt);
+  const std::string what = Line(fmt, args);
+  va_end(args);
+  LogLater("[wait] %.0f ms at %.3f s: %s%s\n", std::chrono::duration<double, std::milli>(took).count(),
+           static_cast<double>(g_cycles) / CPU_HZ, what.c_str(), s_left == 0 ? " (the last line of this kind)" : "");
+}
+
 // At the end of the program: what still waits is written first. A disk that doesn't answer holds it up for half a second.
 void LogLaterFinish()
 {
@@ -273,8 +314,10 @@ void Log(const char* fmt, ...)
 {
   va_list args;
   va_start(args, fmt);
+  const auto start = std::chrono::steady_clock::now();
   VLog(fmt, args);
   va_end(args);
+  WaitNote(std::chrono::steady_clock::now() - start, "a line written to the log");
 }
 
 void Fatal(const char* fmt, ...)

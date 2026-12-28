@@ -239,14 +239,25 @@ bool VideoStats()
 }
 std::chrono::steady_clock::duration s_waited[3]{};  // fences, frame ends, full queue (the game's thread)
 
+// (a present that began before the wait counts whole)
+void NoteVideoWait(std::chrono::steady_clock::duration took, std::chrono::steady_clock::duration presents, const char* what)
+{
+  WaitNote(took, "the graphics thread, %s (%.0f ms of it showing pictures)", what,
+           std::chrono::duration<double, std::milli>(VideoPresentTime() - presents).count());
+}
+
 bool WaitDone(u64 item, int why)
 {
   std::unique_lock lock(s_queue_mutex);
   if (s_done >= item)
     return false;
   const auto start = std::chrono::steady_clock::now();
+  const auto presents = VideoPresentTime();
   s_queue_done.wait(lock, [item] { return s_done >= item; });
-  s_waited[why] += std::chrono::steady_clock::now() - start;
+  const auto took = std::chrono::steady_clock::now() - start;
+  s_waited[why] += took;
+  lock.unlock();
+  NoteVideoWait(took, presents, why == 0 ? "memory it still reads" : "the last picture");
   return true;
 }
 
@@ -271,8 +282,12 @@ void FlushStage()
   if (s_queued_bytes > MAX_QUEUED_BYTES)
   {
     const auto start = std::chrono::steady_clock::now();
+    const auto presents = VideoPresentTime();
     s_queue_done.wait(lock, [] { return s_queued_bytes <= MAX_QUEUED_BYTES; });
-    s_waited[2] += std::chrono::steady_clock::now() - start;
+    const auto took = std::chrono::steady_clock::now() - start;
+    s_waited[2] += took;
+    lock.unlock();
+    NoteVideoWait(took, presents, "its queue is full");
   }
 }
 

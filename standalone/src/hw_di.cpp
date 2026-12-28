@@ -812,6 +812,9 @@ void Execute()
       latency = ReadLatency(static_cast<u64>(s_cmd[1]) << 2, length);
       const auto begun = std::chrono::steady_clock::now();
       error = !DmaRead(static_cast<u64>(s_cmd[1]) << 2, s_cmd[2]);
+      const auto took = std::chrono::steady_clock::now() - begun;
+      WaitNote(took, "disc, %u bytes of %s", length,
+               took < std::chrono::milliseconds(50) ? "" : DiscPathAt(static_cast<u64>(s_cmd[1]) << 2).c_str());
       if (PictureLogOn())
         PictureLogRead(begun, length);
       static const bool s_trace = std::getenv("SKIES_DI_TRACE") != nullptr;

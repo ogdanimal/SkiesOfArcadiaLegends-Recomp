@@ -44,17 +44,18 @@ extern "C" bool RestoreAudioActive();
 #include <filesystem>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 #if defined(_WIN32)
 #include <process.h>
 #else
 #include <fcntl.h>
+#include <time.h>
 #include <unistd.h>
 #endif
 
 #if defined(__linux__)
 #include <sched.h>
-#include <time.h>
 #endif
 
 #if defined(_WIN32)
@@ -412,15 +413,59 @@ void RequestRestart()
   RequestQuit();
 }
 
+// A field that took 50 ms longer than this thread worked and waited by its own account (WaitNote): stopped by the system,
+// a lock, or a wait nobody notes yet. Counted from one wake to the next field; a pause or a loaded state moves s_last_wake.
+#if !defined(_WIN32)
+struct FieldStart
+{
+  std::chrono::steady_clock::time_point wake;
+  std::chrono::nanoseconds cpu{-1};
+  std::chrono::steady_clock::duration noted{};
+} s_field_start;
+
+std::chrono::nanoseconds ThreadCpu()
+{
+  timespec ts{};
+  if (clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts) != 0)
+    return std::chrono::nanoseconds(-1);
+  return std::chrono::seconds(ts.tv_sec) + std::chrono::nanoseconds(ts.tv_nsec);
+}
+#endif
+
+void NoteFieldStart()
+{
+#if !defined(_WIN32)
+  s_field_start = {s_last_wake, ThreadCpu(), WaitsNoted()};
+#endif
+}
+
+void NoteOtherWait(std::chrono::steady_clock::time_point now)
+{
+#if !defined(_WIN32)
+  const FieldStart from = std::exchange(s_field_start, {});
+  const auto wall = now - from.wake;
+  if (from.cpu.count() < 0 || from.wake != s_last_wake || wall < std::chrono::milliseconds(50))
+    return;
+  const auto other = std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+      wall - (ThreadCpu() - from.cpu) - (WaitsNoted() - from.noted));
+  if (other >= std::chrono::milliseconds(50))
+    WaitNote(other, "not the disc, the graphics thread or the log");
+#else
+  (void)now;
+#endif
+}
+
 // Called by the VI at every field: pace guest time to the wall clock, stop at --seconds.
 void Throttle()
 {
   static const double spin_ms = [] {
     PinEmulationThread();
+    WaitThread();
     const char* v = std::getenv("SKIES_THROTTLE_SPIN_MS");
     return v ? std::atof(v) : DEFAULT_SPIN_MS;
   }();
   const auto now = std::chrono::steady_clock::now();
+  NoteOtherWait(now);
 #ifdef SKIES_STANDALONE_AURORA
   DreamcastFieldTick();
 #endif
@@ -499,6 +544,8 @@ void Throttle()
       std::this_thread::sleep_until(target);
     s_last_wake = std::chrono::steady_clock::now();
     s_idle += s_last_wake - now;
+    if (s_last_wake - target >= std::chrono::milliseconds(50))
+      WaitNote(s_last_wake - target, "asleep until the next picture, and the system woke the game late");
   }
   else
   {
@@ -517,6 +564,7 @@ void Throttle()
     if (now - deadline > limit)
       s_wall_start += now - deadline - limit;
   }
+  NoteFieldStart();
 }
 }  // namespace host
 
