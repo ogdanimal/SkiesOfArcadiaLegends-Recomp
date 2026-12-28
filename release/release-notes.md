@@ -1,47 +1,47 @@
-Shorter waits when you go somewhere new, and better care for your saves.
+Less work for older PCs, menus that don't run away at a faster field speed, and smoother camera turns at 60 fps.
 
-> [!IMPORTANT]
-> **You need your own Skies of Arcadia Legends disc** (GameCube: USA, European or Japanese) as RVZ, ISO, GCM, GCZ, WIA or CISO.
-> Nothing here contains game data.
+## Older PCs
+
+- **Less work for the processor:** on PCs with an older processor, most of them from before 2013, the game now needs about 12 to 15% less processor time.
+  - We measured this on a newer PC that was set to work like an older one.
+  - Do you play on an older PC? Tell us how it runs for you.
+- **Newer PCs:** you will most likely see no difference.
+
+## Field speed
+
+- **Lists:** at a faster field speed, a held stick jumped over lines when you picked an answer in a talk or used the menu on the world map. Now the list moves at its normal speed. The game speeds up again when you are done.
+
+## Picture
+
+- **Anti-aliasing:** with it on, things could pop in a moment late when you saw them for the first time. Now the game gets them ready at the start, so this happens far less.
+
+## 60 fps and Display refresh
+
+- **World map:** when you turned the camera around your ship fast, the picture stuttered at the start of the turn. Now the turn is smooth.
+- **Camera turns outside of fights:** things that just came into the picture, like rocks, could sit a bit off for a moment. Now they move along with everything else.
+- **Fights:** in a few rare camera moves, one picture was squashed or mixed from two views. That's fixed.
+
+## Also fixed
+
+- **Windows:** the game could stop for a moment when another device, like a printer, came or went. Now it only looks for new controllers when an input device changes. Linux and the Steam Deck got the same fix.
+- **Saving:** your save is now written before the game says "Saving completed."
+- **Rumble:** your controller or phone no longer keeps shaking when you leave the game in the middle of a rumble.
+  - On Android handhelds like the Retroid Pocket 5, you can now feel the rumble at all: the device itself shakes when its controls can't.
+  - You can turn it off in the menu under **Rumble**.
 
 > [!NOTE]
 > **Updating on Windows, Linux or macOS**
-> - From 0.95.1: open the new version and choose **Start Game** or **Continue**. You don't need your disc image this time.
+> - From 0.95.1 or 0.95.2: open the new version and choose **Start Game** or **Continue**. You don't need your disc image.
 > - From an older version: choose **Select Disc** and pick the same disc image once more. It takes a few seconds.
 >
 > **Updating on Android:** install the new APK over the old one. The rest happens by itself.
 >
 > Your saves, save states and settings stay. You don't need to add your Dreamcast discs or texture packs again.
 >
-> The first start after this update shows "Preparing shaders" once more. On a phone, that can take up to a minute.
+> If you come from 0.95.2, the game keeps the shaders it already prepared. So the first start is quick.
+>
+> If you use anti-aliasing, the first start can take longer, once.
 
-## Shorter waits
-
-- **New places:** towns and dungeons load much faster. In our tests, the wait went from about 2 seconds to less than 1.
-- **World map:** getting there now takes about 1 second instead of 4 or 5.
-- **Story scenes:** the picture stops less often while a scene loads its sounds.
-- **New Game:** the first scene changes in the opening are shorter too.
-- **Menus:** the save screen, shops, the world map's chart, and the lists of discoveries and bounties open without a short stop.
-
-## Your saves
-
-- **Right after saving:** your save is now safe as soon as the game says "Saving completed." You no longer need to wait before you close the game.
-- **Closing the game while it saves** no longer damages the save that was there before.
-- **Saves that seemed to be lost:** if you loaded an older save state and then saved in the game, the next start could show an older save. That's fixed. If an older version hid one of your saves this way, this version finds it and brings it back.
-- **Full disk:** the game now tells you when your save did not reach the disk. It keeps trying, and tells you when it worked.
-- **Settings and save states:** you now see a message when they can't be saved.
-- **Auto-saves** no longer save the title movie, the Game Over screen or the disc error screen. So they don't push out your good ones.
-
-## Fixed
-
-- **Memory card or USB drive:** if it needs a moment to answer, the game now waits for it.
-- **Drive pulled out:** you now see the game's own error screen. Put the drive back, and the game goes on by itself. Or hold B, X and Start together to start again.
-- **60 fps:** in one scene, a beam of light no longer jumps in front of the ship for a moment.
-- **Windows:** the game window opens in the middle of the screen.
-- **Mouse camera:** it no longer turns by itself after you load a save state or walk through a door.
-- **Android:** closing the app during "Preparing shaders" or right after it starts no longer changes the **Renderer** setting. If yours says OpenGL ES and you didn't choose it, set it back: **Settings → Graphics → Renderer → Vulkan**.
-
-## Good to know
-
-- Did you go back with an old save state and then save over a newer save? The newer one is kept as a spare file. Its name ends in `.replaced`.
-- Short pauses can still happen when a new place loads.
+> [!IMPORTANT]
+> **You need your own Skies of Arcadia Legends disc** (GameCube: USA, European or Japanese) as RVZ, ISO, GCM, GCZ, WIA or CISO.
+> Nothing here contains game data.
