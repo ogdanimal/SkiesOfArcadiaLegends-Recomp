@@ -5834,3 +5834,11 @@ imitated there: `MODERNGEKKO_NO_FMA3=1`, and FMA and AVX2 off in glibc. Medians.
   be repeated: the flame is right, 174 of 174 real pictures the same. The game's work grows by 0.1%.
 - **[not run]:** the same turn on a fast screen.
 - `SKIES_INTERP_EDGE=10` to `99` sets the room in hundredths for a test, `=2` the whole turn, `=0` none.
+
+## Rumble that ends (v0.95.3, 2026-12-27)
+- Aurora started a rumble without an end. SDL never stops such a one by itself, so a controller that lost port 1 in a rumble shook on.
+- Now it ends after 3 seconds unless it is sent again, and `SiPollDevices` sends one that goes on again every 60 polls. The two belong together.
+- Also still: on the way to the background (Android), and before the graphics close. A run with a press script doesn't shake the controller at all;
+  `SKIES_PRESS_HOST_PADS=1` brings it back.
+- SDL ends a rumble only while the window's events are read. So one goes on if the whole program hangs, and may after a crash or a forced end.
+- `tools/sa-rumble-test.py` (Linux) follows the game's motor command to SDL's call, on made-up controllers. `--old` is for the code before: it must fail. **[not run]**
