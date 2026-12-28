@@ -5865,7 +5865,8 @@ imitated there: `MODERNGEKKO_NO_FMA3=1`, and FMA and AVX2 off in glibc. Medians.
 - Now a turn under 60 degrees is no cut there when the camera only goes around the ship (`SwingsAround`): on the world map, about as far from the ship as
   before (a tenth), and the ship itself hardly moved (a quarter of that distance).
 - **[run]**, Linux: 69 cuts before in the USA and Japan, 49 in Europe. Now 3 each, all at the start of the map. The real pictures are the same.
-- With in-betweens at such angles, two more things showed:
+- With in-betweens at such angles, two more things showed. Both were there before at smaller steps too (v0.95.3 on a Mac: a torn sign at the start
+  of a swing at Pirate Isle, Europe), only more rarely:
   - **The cloud wall** (`fldStorm1`) had strips missing. It is the one thing there that the game sends with its real matrix. All else on the map has its
     points in the view already. A matrix without a match stood where the next picture has it. Now it goes along with the turn, if the picture before has one
     of its kind that the turn takes to the right place (`turn_new`). **[run]**, three discs: the wall is whole.
@@ -5895,3 +5896,17 @@ imitated there: `MODERNGEKKO_NO_FMA3=1`, and FMA and AVX2 off in glibc. Medians.
 - **[run]**, Pocket 5, more time a picture: 0.06 ms in a village. On the world map with a fight at most 0.13 ms, but for one stretch of the log.
 - `SKIES_INTERP_NEWCOMERS=0` turns it off, and with it the cloud wall's matrices above.
 - `=2` also lists each picture's new pieces in the log, `=3` lists them and moves nothing.
+
+## SDL's search for controllers (v0.95.4, 2026-12-28)
+- SDL asks all input devices again (`hid_enumerate`) when the system reports a device that comes or goes. On Windows and Linux it did so for ANY device: a
+  printer on the network, a sound output, a disk.
+- The search runs in `SDL_PollEvent`, for us on the video thread and under the input lock. The game's thread waits for that lock at its next pad read. So the
+  picture stops for the length of the search, and the sound can run out. This part is from reading the code: no such stop was caught in a running game.
+- **[run]**, one Windows PC, SDL 3.4.10: 99 to 160 ms after at least 12 seconds without a search, 5 ms right after one. In about two minutes Windows reported
+  two groups of six changes, by themselves. The kinds were looked at in one group: no input device among them.
+- **[run]**, Steam Deck: 8 to 9 ms a search, no change reported in a minute.
+- Now only what `hid_enumerate` can list starts a search: HID devices, and USB devices in a build with libusb (ours has none).
+  `recompcore-aurora-device-search.patch`; Aurora's CMake changes SDL's source after the download.
+- macOS asks for HID devices only already. On Android the search is a walk through a short list in memory, so nothing is changed there.
+- **[run]**, Linux and Windows, made-up notices: before, every one started a search. Now only the HID ones do.
+- **[not run]:** a real controller that is plugged in during the game with this build.
