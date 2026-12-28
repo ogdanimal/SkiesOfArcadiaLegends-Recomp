@@ -48,6 +48,7 @@ extern "C" bool RestoreAudioActive();
 #if defined(_WIN32)
 #include <process.h>
 #else
+#include <fcntl.h>
 #include <unistd.h>
 #endif
 
@@ -112,6 +113,7 @@ u64 s_stop_cycles = 0;
 double s_stop_relative = 0.0;
 // The menu asked for the game to start again (a new language): main runs itself again
 bool s_restart = false;
+bool s_test_run = false;  // --headless or --seconds: a restart only ends it
 std::chrono::steady_clock::time_point s_wall_start;
 u64 s_restore_end{};
 ReturnPacing s_return_pacing;
@@ -144,6 +146,24 @@ void Report()
       dsphle::CurrentUcodeCrc());
 }
 }  // namespace
+
+// Where the last 5 seconds went, for players' reports of a slow computer: the part of each thread's time it was busy.
+// The game's thread near 100% = the processor is too slow for the game's work; the picture thread near 100%, or
+// long present calls = the pictures (compare two resolutions: slower at the higher one = the graphics card)
+void ReportTime(double wall)
+{
+  using Seconds = std::chrono::duration<double>;
+  static Seconds s_last[4]{};
+  const Seconds now[4]{ThrottleIdle(), VideoWaited(), VideoBusy(), VideoPresentTime()};
+  double part[4];
+  for (int i = 0; i < 4; ++i)
+  {
+    part[i] = wall > 0 ? 100.0 * (now[i] - s_last[i]).count() / wall : 0.0;
+    s_last[i] = now[i];
+  }
+  Log("[time] game %.0f%%, waits for pictures %.0f%%, spare %.0f%%; pictures %.0f%%, present %.0f%%\n",
+      std::max(0.0, 100.0 - part[0] - part[1]), part[1], part[0], part[2], part[3]);
+}
 
 // Guest time over wall time for the last half second, from the fields' times (the speed options
 // step down when the host can't keep up).
@@ -386,6 +406,12 @@ void FollowDisplay()
   s_wall_start = at - GuestToWall(g_cycles);
 }
 
+void RequestRestart()
+{
+  s_restart = !s_test_run;
+  RequestQuit();
+}
+
 // Called by the VI at every field: pace guest time to the wall clock, stop at --seconds.
 void Throttle()
 {
@@ -409,6 +435,7 @@ void Throttle()
     const double guest = static_cast<double>(g_cycles - s_last_report_cycles) / CPU_HZ;
     Report();
     Log("[host] speed %.2fx\n", wall > 0 ? guest / wall : 0.0);
+    ReportTime(wall);
     s_last_report_cycles = g_cycles;
     s_last_report_wall = now;
   }
@@ -655,10 +682,33 @@ bool AndroidTestHooks()
 
 // Vulkan's crash safeguard (issue #34): a driver that crashes while Vulkan starts kills the process, so the
 // fallback to OpenGL ES (taken when Vulkan merely fails) never runs. A start with Vulkan leaves a marker in the
-// app's files that goes once the game has shown its first frames (GpuStartSurvived) or main returns; a marker
-// still there at the next start means that one died first, and the Renderer setting goes to OpenGL ES (the
-// launcher reads the settings again when the game returns), with a line in the log.
+// app's files that goes once the game has shown its first frames (GpuStartSurvived) or main returns. A crash
+// writes "crash" into it (crash.cpp, every Android version); only that sends the Renderer setting to OpenGL ES
+// at the next start (the launcher reads the settings again when the game returns), with a line in the log. An
+// empty marker is a start that was ended from outside: swiped away, Android short of memory, an empty battery.
 std::string s_vulkan_marker;
+int s_vulkan_marker_fd = -1;  // stays open to the end: a late write goes to the removed file, never to another one
+
+// In the background and while the app closes the screen's surface goes away under the renderer: a crash there says
+// nothing about the driver's start. SDL calls this inside its event pump, on the video thread.
+bool SDLCALL VulkanGuardWatch(void*, SDL_Event* event)
+{
+  switch (event->type)
+  {
+  case SDL_EVENT_WILL_ENTER_BACKGROUND:
+  case SDL_EVENT_QUIT:
+  case SDL_EVENT_TERMINATING:
+    host::CrashMarkInto(-1);
+    host::CrashTestAt("background");
+    break;
+  case SDL_EVENT_DID_ENTER_FOREGROUND:
+    host::CrashMarkInto(s_vulkan_marker_fd);
+    break;
+  default:
+    break;
+  }
+  return true;
+}
 
 void VulkanCrashGuard()
 {
@@ -668,19 +718,32 @@ void VulkanCrashGuard()
   if (!dir)
     return;
   const std::string marker = std::string(dir) + "/vulkan-start-pending";
-  if (std::remove(marker.c_str()) == 0)
+  bool crashed = false;
+  if (std::FILE* f = std::fopen(marker.c_str(), "rb"))
+  {
+    char text[5] = {};
+    crashed = std::fread(text, 1, sizeof(text), f) == sizeof(text) && std::memcmp(text, "crash", sizeof(text)) == 0;
+    std::fclose(f);
+  }
+  // One that can't be removed must not switch the setting at every start
+  const bool left = std::remove(marker.c_str()) == 0;
+  if (left && crashed)
   {
     host::SettingSetString(host::SettingFile::Main, "Core", "GFXBackend", "OGL");
     host::SettingsSave();
-    host::Log("[host] renderer: the last start with Vulkan ended before its first frames (a graphics driver crash?), so "
+    host::Log("[host] renderer: the last start with Vulkan crashed before its first frames (the graphics driver?), so "
         "the Renderer setting is now OpenGL ES (Settings > Graphics > Renderer to go back)\n");
     return;
   }
-  if (std::FILE* f = std::fopen(marker.c_str(), "w"))
-  {
-    std::fclose(f);
-    s_vulkan_marker = marker;
-  }
+  if (left)
+    host::Log("[host] renderer: the last start was ended before its first frames, without a crash: Vulkan stays\n");
+  s_vulkan_marker_fd = open(marker.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+  if (s_vulkan_marker_fd < 0)
+    return;
+  s_vulkan_marker = marker;
+  host::CrashMarkInto(s_vulkan_marker_fd);
+  SDL_AddEventWatch(VulkanGuardWatch, nullptr);
+  host::CrashTestAt("vulkan");
 }
 
 void AndroidSetup(int& argc, char**& argv)
@@ -825,6 +888,7 @@ void GpuStartSurvived()
 #if defined(__ANDROID__)
   if (!s_vulkan_marker.empty())
   {
+    CrashMarkInto(-1);
     std::remove(s_vulkan_marker.c_str());
     s_vulkan_marker.clear();
   }
@@ -1260,8 +1324,15 @@ int main(int argc, char** argv)
     SettingSet(SettingFile::Main, "Skies", "FrameMode", 1);
   SchedInit();
   CpuInit();
+  s_test_run = headless || seconds > 0;
   if (!DiscOpen(game, dol))
-    return 1;
+  {
+    if (s_test_run)
+      return 1;
+    FrontendError("Game files not found", "The game's files can't be read. If they are on a memory card or another "
+                                          "drive, connect it and start the game again.");
+    return 20;  // frontend_config.hpp's RUNNER_EXIT_EXPLAINED: the launcher shows no second message
+  }
   const std::string disc_id(reinterpret_cast<const char*>(DiscHeader()), 6);
   DeckTuningApply(disc_id);  // before anything reads its switches
   if (module.empty())
@@ -1318,6 +1389,21 @@ int main(int argc, char** argv)
   ExiShutdown();
   VideoShutdown();
   GpuStartSurvived();  // quit before its first frames: not a crash
+#if !defined(__ANDROID__)
+  // A save the disk never took. The window is gone by now, so a full screen one can't hide the box; the
+  // card is still in memory, so there is a last try. Not on Android, where the closing app would hang.
+  // Nor in a Steam Deck's Gaming Mode, until a box was closed there with its controls.
+  if (StateExitFailed() && !headless && seconds <= 0 && !VideoGamescope())
+    FrontendError("Save state not written", "Your last save state could not be written. Is the disk full?");
+  if (CardUnsaved() && !headless && seconds <= 0 && !VideoGamescope())
+  {
+    FrontendError("Save not written", "Your last save is not on the disk. Is the disk full?\n\n"
+                                      "Free some space, then press OK. The game tries once more.");
+    if (!CardTryAgain())
+      FrontendError("Save not written", std::string("Your last save could not be written.") +
+                                            (CardOlderSaveKept() ? " Your older save is still there." : ""));
+  }
+#endif
   if (s_restart)
     Restart(argc, argv);
   return 0;

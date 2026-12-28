@@ -462,6 +462,7 @@ int s_dead_zone = 0;
 bool s_rumble = true;
 // 60 fps is held off while the game runs fast (qol::Write)
 bool s_interp_held = false;
+bool s_climbs = false;  // a battle on its way up to 2x that keeps 60 fps
 bool s_battle_held = false;  // the same, in a battle
 // Whether a texture pack is imported: at the first frame, then whenever the menu opens
 bool s_texture_pack = false;
@@ -1367,6 +1368,7 @@ struct MouseYaw
   int settled = 0;
   s32 last_error = 0;
   int stalled = 0;  // polls without the error changing
+  u32 map = 0;
 };
 MouseYaw s_mouse_yaw;
 
@@ -1393,6 +1395,11 @@ int ApplyMouse(const Context& context, float dx, float dy, float wheel)
   const bool target = (Read32(FIELD_CAMERA_TYPE) >> 16) == 2;
   const s32 current = static_cast<s32>(Read32(target ? FIELD_YAW_TARGET : FIELD_CAMERA_PITCH + 4) & 0xFFFF);
   MouseYaw& yaw = s_mouse_yaw;
+  if (const u32 map = Read32(MAP_ID); map != yaw.map)
+  {
+    yaw = {};  // a turn begun on another map ends there
+    yaw.map = map;
+  }
   if (dx != 0.0f)
   {
     if (!yaw.active)
@@ -1830,8 +1837,23 @@ void Write()
   // On the way up to 2x (GiveWay's climb, a battle's black start) the game's pictures still come slower than the
   // screen's: 60 fps stays until it is there, unless the battle gives way because it is behind.
   // Once held, held: one late moment must not switch it on and off.
-  const bool climbs = !s_interp_held && InterpMode() == 1 && InterpSwitchSmooth() && place == Place::Battle &&
+  // Whether there is time for it is asked at normal speed only: the climb itself takes the time that is asked for. One that
+  // fell behind with 60 fps was the last in this fight.
+  static bool s_climb_spare = false, s_climb_failed = false, s_climbing = false;
+  if (place != Place::Battle)
+    s_climb_failed = false;
+  else if (s_climbs && ThrottleLate() > GIVE_FROM_MS)
+    s_climb_failed = true;
+  if (quarters <= 4 || Read32(NORMAL_SPEED) == 1)
+    s_climb_spare = InterpClimbSpare();
+  const bool climbing = place == Place::Battle && allowed >= 8 && quarters > 4 && quarters < 8 && InterpMode() == 1;
+  const bool climbs = !s_interp_held && InterpMode() == 1 && s_climb_spare && !s_climb_failed && place == Place::Battle &&
                       allowed >= 8 && quarters < 8 && ThrottleLate() <= GIVE_FROM_MS;
+  static const bool trace = std::getenv("SKIES_SOUND_TRACE") != nullptr;
+  if (trace && climbing && !s_climbing && Clock::now() - s_ramp_since < std::chrono::seconds(1))  // not a battle that gives way for a moment
+    Log("[interp] climb %s 60 fps%s\n", climbs ? "with" : "without", s_climb_failed ? " (one fell behind)" : "");
+  s_climbing = climbing;
+  s_climbs = climbs && climbing;
   s_interp_held = place != Place::Other && allowed > 4 && !climbs &&
                   !(place == Place::Battle && Read32(NORMAL_SPEED) == 1);
   s_battle_held = s_interp_held && place == Place::Battle;
@@ -1890,6 +1912,8 @@ PadStatus FilterClosed(const PadStatus& raw)
     g_overclock = 1.0f;
   const camera::Context context = camera::ReadContext();
   const bool camera_on = context.movable && Get(CAMERA_CONTROL) != 0;
+  if (!camera_on)
+    camera::s_mouse_yaw = {};  // a fight, a scene, the title: what is left of a turn doesn't wait for the next place
 
   if (z && !s_z_held_back && !s_z_passed)
   {
@@ -2267,7 +2291,40 @@ PadStatus FilterOpen(const PadStatus& raw)
 namespace autosave
 {
 const RegionAddress GAME_MODE{0x803475CC, 0x8034ACEC, 0x80347048};  // 6 = field / world map
+const RegionAddress MAP{0x80311AC4, 0x80315154, 0x80311544};
+const RegionAddress TITLE{0x80311AE0, 0x80315170, 0x80311560};  // autoload's TITLE_STATE
+const RegionAddress FIELD_STATE{0x80311AEC, 0x8031517C, 0x8031156C};  // 8: a scene runs; others: between two scenes
+const RegionAddress DRIVE_FATAL{0x80347A18, 0x8034B0F0, 0x80347490};    // the drive has given up: "turn the power off"
+const RegionAddress DRIVE_COMMAND{0x80347A00, 0x8034B0D8, 0x80347478};  // the command block the drive works on, or 0
 constexpr double CARD_QUIET_SECONDS = 10.0;
+// One that came due in a fight or on the way to another scene fell on the very first picture after it, where the game has
+// the most to do. It waits until play has gone on for this long
+constexpr std::chrono::seconds PLAY_QUIET{5};
+
+// The disc error screen is up, whichever of its messages, or the drive looks at the disc again after one. The game asks
+// DVDGetDriveStatus, which is this: a read that failed leaves the drive waiting in state 11, with the fatal flag at 0
+bool DriveError()
+{
+  if (Read32(DRIVE_FATAL) != 0)
+    return true;
+  const u32 block = Read32(DRIVE_COMMAND);
+  if (block < 0x80000000 || block >= 0x81800000)
+    return false;
+  const u32 state = Read32(block + 0xC);
+  return state == 0xFFFFFFFF ||        // an error has occurred
+         (state >= 3 && state <= 6) ||  // the lid was closed, no disc, the lid is open, another disc
+         state == 11;                   // the disc could not be read
+}
+
+// Moments that run in the field's mode but aren't play: the title's films (7, 8; New Game leaves 15
+// there, Continue 0x12), the game over scene, the disc error screen and the way from one scene to the
+// next. (The game over scene asks for a scene that doesn't exist, me002z, to get to the title: for its
+// last frames the map is 2, not 90.)
+bool NotPlay()
+{
+  const u32 title = Read32(TITLE);
+  return title == 7 || title == 8 || Read32(MAP) == 90 || Read32(FIELD_STATE) != 8 || DriveError();
+}
 
 Clock::time_point s_due{};
 int s_minutes = 0;
@@ -2299,17 +2356,13 @@ void Poll()
     s_due = now + Interval(minutes);
     return;
   }
-  if (now < s_due || s_mode != Mode::Closed || g_state_request || Read32(GAME_MODE) != 6 ||
-      InShipBattle() || CardSecondsSinceLastAccess() < CARD_QUIET_SECONDS)
+  static Clock::time_point s_not_play = now;
+  if (Read32(GAME_MODE) != 6 || InShipBattle() || NotPlay())
+    s_not_play = now;
+  if (now < s_due || s_mode != Mode::Closed || g_state_request || now - s_not_play < PLAY_QUIET ||
+      CardSecondsSinceLastAccess() < CARD_QUIET_SECONDS)
     return;
   s_due = now + Interval(minutes);
-  auto autos = AutoSaves();
-  std::error_code ec;
-  while (autos.size() > AUTO_KEEP - 1)
-  {
-    std::filesystem::remove(autos.front(), ec);
-    autos.erase(autos.begin());
-  }
   char stamp[32];
   const std::time_t t = std::time(nullptr);
   const std::tm* local = std::localtime(&t);
@@ -2634,6 +2687,22 @@ void MenuVideoFrame()
   logos::Poll();
 }
 
+bool MenuAutoSaveWritten(const std::string& path, bool written)
+{
+  if (!std::filesystem::path(path).filename().string().starts_with(AUTO_PREFIX))
+    return false;
+  if (!written)
+    return true;
+  auto autos = AutoSaves();
+  std::error_code ec;
+  while (autos.size() > AUTO_KEEP)
+  {
+    std::filesystem::remove(autos.front(), ec);
+    autos.erase(autos.begin());
+  }
+  return true;
+}
+
 void MenuMessage(const std::string& text, int milliseconds)
 {
   Log("[menu] %s\n", text.c_str());
@@ -2657,6 +2726,11 @@ bool MenuTakeRestartRequest()
 bool MenuInterpHeld()
 {
   return s_interp_held;
+}
+
+bool MenuClimbs()
+{
+  return s_climbs;
 }
 
 bool MenuBattleHeld()
@@ -2746,6 +2820,7 @@ void MenuApplyGame()
   if (scale != s_applied_efb_scale)
   {
     s_applied_efb_scale = scale;
+    Log("[menu] resolution %s\n", scale > 0 ? (std::to_string(scale) + "x").c_str() : "the window's");
     VideoPost([scale] { VISetFrameBufferScale(static_cast<float>(scale)); });
   }
   // Anti-aliasing, texture filtering, anisotropy and scaling: live in Aurora (fork 0038)
@@ -2788,6 +2863,27 @@ void MenuApplyGame()
   (void)s_pack_read;
   VideoHdTextures(s_texture_pack && Get(HD_TEXTURES) != 0);
   static const bool s_env_vsync = std::getenv("SKIES_VSYNC") != nullptr;
+  // SKIES_VSYNC_AUTO=1 (a trial): while the player hasn't chosen (no VSync in GFX.ini), by the screen's rate
+  static const bool s_vsync_auto = [] {
+    const char* v = std::getenv("SKIES_VSYNC_AUTO");
+    if (!v || v[0] != '1')
+      return false;
+    const bool chosen = SettingGet(SettingFile::Gfx, "Hardware", "VSync", -1) >= 0;
+    const bool usable = !s_env_vsync && !chosen && Throttled() && !VideoGamescope();
+    if (!usable)
+      Log("[menu] V-Sync Auto isn't used: %s\n", chosen ? "GFX.ini has a VSync" : "a test's setting, or the Deck");
+    return usable;
+  }();
+  if (s_vsync_auto && ViFrameCycles() != 0 && SettingGet(SettingFile::Gfx, "Hardware", "VSync", -1) < 0)
+  {
+    static Clock::time_point s_next{};
+    if (const Clock::time_point now = Clock::now(); now >= s_next)
+    {
+      s_next = now + std::chrono::seconds(1);
+      const double field_hz = 2.0 * CPU_HZ / static_cast<double>(ViFrameCycles());
+      VideoPost([field_hz, display = Get(FRAME_MODE) == 2] { VideoVsyncAuto(field_hz, display); });
+    }
+  }
   const int vsync = s_env_vsync || Get(VSYNC) != 0 ? 1 : 0;
   if (vsync != s_applied_vsync)
   {
@@ -2823,6 +2919,9 @@ void MenuFilterPad(PadStatus& pad)
   ApplyDeadZone(pad.stick_x, pad.stick_y, s_dead_zone);
   ApplyDeadZone(pad.sub_x, pad.sub_y, s_dead_zone);
 
+  // Nor behind the menu, where a state of another place can be loaded
+  if (s_mode != Mode::Closed)
+    camera::s_mouse_yaw = {};
   switch (s_mode)
   {
   case Mode::Closed:

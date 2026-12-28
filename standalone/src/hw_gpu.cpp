@@ -563,6 +563,7 @@ void ProcessCommands()
       DffFrameEnd(s_frames);
       VideoFrameEnd();
       StateFrameEnd();
+      CardFrameEnd();
     }
     pos += len;
   }
@@ -749,6 +750,7 @@ void GpuDoState(StateIO& p)
     s_pending.clear();
     s_pending.Append(pending.data(), pending.size());
     s_pending_needed = 0;
+    s_coordinates = s_changing_begin = s_changing_end = 0;  // the game sets them before it uses them
   }
 }
 

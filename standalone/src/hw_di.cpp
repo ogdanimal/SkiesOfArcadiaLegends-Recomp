@@ -19,6 +19,7 @@
 #include <cstdlib>
 #include "music_wait.h"
 #include <string_view>
+#include <vector>
 
 namespace host
 {
@@ -137,6 +138,8 @@ bool s_map_return = false;  // a fight on the world map was seen, and its return
 u64 s_map_return_end = 0;   // once a bank has been read: when it is over
 u64 s_ship_entry_end = 0;   // a ship battle's entry: over a second after its last read
 int s_battle_return = 0;  // the way back from a fight: 1 the scene's files, 2 its sound banks (BattleReturnRead)
+int s_map_change = 0;  // the map on its way, 0: none (MapChangeRead)
+u64 s_world_entry_end = 0;  // the way to the world map: when it is over
 u64 s_return_start = 0;
 // Native state recovery is music-only. Do not alter drive speed, serialized state,
 // pending DI completion or the live battle/return state machine.
@@ -153,6 +156,8 @@ void ResetDriveTiming()
   s_map_return_end = 0;
   s_ship_entry_end = 0;
   s_battle_return = 0;
+  s_map_change = 0;
+  s_world_entry_end = 0;
   s_on_world_map = false;
   s_prefetch_pending = false;
   musicwait::reset();
@@ -281,7 +286,7 @@ bool EntryInfoRead(u64 offset, u32 length)
 // drawing for while an attack starts is read without the drive's seeks: spell and attack effects (f0500080.mlk, pcp00.mlk), voices (stv01.samp, .info) and the
 // 96-byte headers of the streamed effects. World map battles read everything like that already. Scripts, models
 // and the rest keep the drive's timing: the USA intro's script stalls when its files come too soon.
-bool s_stream_header = false;  // WithoutSeek's last read: a streamed effect's header (ReadLatency)
+bool s_keep_place = false;  // WithoutSeek's last read: the drive is at the file afterwards, as with its own timing (ReadLatency)
 bool BattleEffectRead(u64 offset, u32 length)
 {
   static const bool enabled = [] {
@@ -294,7 +299,7 @@ bool BattleEffectRead(u64 offset, u32 length)
   {
     // A ship battle (a map from 500 to 599, in the field's mode) streams only its victory
     const u32 map = Read32(Tuning().map);
-    return s_stream_header = length == 0x60 && map >= 500 && map < 600 && DiscPathAt(offset).ends_with(".dsp");
+    return s_keep_place = length == 0x60 && map >= 500 && map < 600 && DiscPathAt(offset).ends_with(".dsp");
   }
   const std::string name = DiscPathAt(offset);
   const auto matches = [&name](std::string_view pattern) {  // # = a digit
@@ -302,8 +307,8 @@ bool BattleEffectRead(u64 offset, u32 length)
            std::equal(name.begin(), name.end(), pattern.begin(),
                       [](char c, char p) { return p == '#' ? c >= '0' && c <= '9' : c == p; });
   };
-  s_stream_header = length == 0x60 && name.ends_with(".dsp");
-  return s_stream_header || matches("f#######.mlk") || matches("pcp##.mlk") || matches("stv##.samp") ||
+  s_keep_place = length == 0x60 && name.ends_with(".dsp");
+  return s_keep_place || matches("f#######.mlk") || matches("pcp##.mlk") || matches("stv##.samp") ||
          matches("stv##.info");
 }
 
@@ -415,7 +420,9 @@ bool BattleReturnRead(u64 offset)
   const auto matches = [&name](std::string_view pattern) { return NameMatches(name, pattern); };
   if (s_battle_return == 1)
   {
-    if (matches("ts000110.gvr") || matches("me###?.sct") || matches("a###?.ect") || matches("a###?_ep.enp") ||
+    // Three scripts have capitals on the disc: ME199F.sct, ME355A.sct, ME398A.sct
+    if (matches("ts000110.gvr") || matches("me###?.sct") || name == "ME199F.sct" || name == "ME355A.sct" || name == "ME398A.sct" ||
+        matches("a###?.ect") || matches("a###?_ep.enp") ||
         matches("a###?_##ep.enp") || matches("hrs_bend.bin"))
       return true;
     s_battle_return = 2;  // the scene's own files, behind the EXP screen: the drive's time
@@ -424,15 +431,142 @@ bool BattleReturnRead(u64 offset)
          (name.ends_with(".info") || name.ends_with(".samp"));
 }
 
+// On every platform (SKIES_WORLD_ENTRY=0: the drive's own timing): the way to the world map takes 4 to 5 s: its script and sky, the
+// map, its banks (ScriptBankRead's), and then all its pieces in one picture, which stands for 2 s. Without the drive's jumps about
+// 1 to 1.3 s. It is over a second after the last of them: after that the pieces come in while the ship sails, and nothing waits.
+bool WorldEntryRead(u64 offset)
+{
+  static const bool enabled = [] {
+    const char* value = std::getenv("SKIES_WORLD_ENTRY");
+    return !value || std::string_view(value) != "0";
+  }();
+  if (!enabled || Read32(Tuning().mode) != 6 || Read32(Tuning().map) != 99)
+  {
+    s_world_entry_end = 0;
+    return false;
+  }
+  const std::string name = DiscPathAt(offset);
+  const auto matches = [&name](std::string_view pattern) { return NameMatches(name, pattern); };
+  const bool below = Read32(Tuning().map + FIELD_STATE) < FIELD_RUNS;
+  const bool starts = below && matches("me099?.sct") && !s_map_return && !s_battle_return;
+  if (!starts && Now() >= s_world_entry_end)
+    return false;
+  if (!below && (name[0] == 'm' || name[0] == 'k') && (name.ends_with(".info") || name.ends_with(".samp")))
+  {
+    s_world_entry_end = Now() + CPU_HZ;  // the pieces come after the banks
+    return false;
+  }
+  if (!starts && !matches("fiel##?.mld") &&
+      !(below && (matches("me099?.sct") || matches("a099?.ect") || matches("a099?_ep.enp") || matches("a099?_##ep.enp") ||
+                  matches("sora##.mld") || matches("a099?.mld") || matches("a099aa.mld"))))
+    return false;
+  s_world_entry_end = Now() + CPU_HZ;
+  return true;
+}
+
+// On every platform (SKIES_MAP_ENTRY=0: the drive's own timing; SKIES_MAP_MODELS=0: that for the models only): from one place to
+// the next the picture is black for about 2 s, while the game waits for the new map's script and tables, then for the player and
+// the map itself. Without the drive's jumps about 0.5 to 0.8 s. The banks its script asks for next are
+// ScriptBankRead's. The scenes from 200 up have a switch of their own (SKIES_MAP_SCENES=0): the USA intro stalls when a model that
+// a RUNNING script of me299a asks for comes too soon; here none runs yet, and 299 stays out all the same. So does the world map
+// (WorldEntryRead) and the way back from a fight.
+enum class MapFile { None, Entry, Model };
+MapFile MapChangeRead(u64 offset)
+{
+  static const auto enabled = [](const char* name) {
+    const char* value = std::getenv(name);
+    return !value || std::string_view(value) != "0";
+  };
+  static const bool entry = enabled("SKIES_MAP_ENTRY"), models = enabled("SKIES_MAP_MODELS"), scenes = enabled("SKIES_MAP_SCENES");
+  const u32 state = Read32(Tuning().map + FIELD_STATE);
+  if (!entry || Read32(Tuning().mode) != 6 || state >= FIELD_RUNS)
+  {
+    s_map_change = 0;
+    return MapFile::None;
+  }
+  const std::string name = DiscPathAt(offset);
+  const auto matches = [&name](std::string_view pattern) { return NameMatches(name, pattern); };
+  const auto number = [&name](size_t at) { return (name[at] - '0') * 100 + (name[at + 1] - '0') * 10 + name[at + 2] - '0'; };
+  if (name.ends_with(".sct"))
+    s_map_change = 0;  // (ME355A.sct and two more are in capitals)
+  if (matches("me###?.sct"))
+  {
+    const int map = number(2);
+    const bool known = map > 0 && map != 99 && (map < 200 || (scenes && map < 499 && map != 299 && map != 355));
+    s_map_change = state == 3 && known && !s_battle_return && !s_map_return ? map : 0;
+  }
+  if (!s_map_change)
+    return MapFile::None;
+  if (matches("me###?.sct") || matches("a###?.ect") || matches("a###?_ep.enp") || matches("a###?_##ep.enp"))
+    return MapFile::Entry;
+  // Some maps have another letter's model
+  if (models && state < 7 && (name == "player.mld" || (matches("a###?.mld") && number(1) == s_map_change)))
+    return MapFile::Model;
+  return MapFile::None;
+}
+
+// On every platform (SKIES_MENU_FILES=0: the drive's own timing): the picture stands while the save menu, the world map's chart, a
+// shop, the discoveries or the bounties load their pictures and letters, 0.2 to 0.35 s, mostly for the drive's jumps. All of them
+// go through one loader that waits. (The status page's doesn't: it keeps the drive's time.) The drive is where it would be afterwards.
+bool MenuFileRead(u64 offset)
+{
+  static const bool enabled = [] {
+    const char* value = std::getenv("SKIES_MENU_FILES");
+    return !value || std::string_view(value) != "0";
+  }();
+  if (!enabled || Read32(Tuning().mode) != 6 || Read32(Tuning().map + FIELD_STATE) != FIELD_RUNS)
+    return false;
+  const std::string name = DiscPathAt(offset);
+  static constexpr std::string_view FILES[] = {
+      "ea_mc_banner.tpl", "ea_mc_icon.tpl", "save_hrs.mll", "save_hrs?.mll",      // saving (? = the European languages)
+      "shop_hrs.mll",     "shop_hrs?.mll",                                        // a shop
+      "sekai2##.mld",     "hrs_wmap.mll",   "wmaparea.BIN", "sonar.mld",          // the chart
+      "HrsBin_Hakken.mll", "wanted.mll"};                                         // discoveries, bounties
+  return s_keep_place = std::any_of(std::begin(FILES), std::end(FILES), [&name](std::string_view file) { return NameMatches(name, file); });
+}
+
+// On every platform (SKIES_SCRIPT_BANKS=0: the drive's own timing): the sound banks a scene's script asks for with command 0x45,
+// which waits for them: the picture stands 0.2 to 0.7 s, mostly for the drive's jumps. Command 0xF8 asks for some of the same files
+// and goes on, so it isn't the name that tells but who asks: the calls on the stack. The bank's second file is asked for by the
+// drive's interrupt while the command waits, on the same stack. No picture ends meanwhile, so nothing of the script can overtake
+// anything; and the drive is where it would be afterwards, so the next file comes as late after the bank as ever.
+bool ScriptBankRead(u64 offset)
+{
+  static const bool enabled = [] {
+    const char* value = std::getenv("SKIES_SCRIPT_BANKS");
+    return !value || std::string_view(value) != "0";
+  }();
+  if (!enabled || Read32(Tuning().mode) != 6)
+    return false;
+  const auto on_stack = [](u32 sp) { return sp >= 0x80003000 && sp < 0x817ffff8 && (sp & 3) == 0; };
+  u32 sp = g_cpu.gpr[1];
+  bool asked = false;
+  for (int depth = 0; depth < 32 && on_stack(sp) && !asked; ++depth)
+  {
+    const u32 next = Read32(sp);
+    if (next <= sp || !on_stack(next))
+      break;
+    asked = Read32(next + 4) == Tuning().script_bank;
+    sp = next;
+  }
+  if (!asked)
+    return false;
+  const std::string name = DiscPathAt(offset);
+  return s_keep_place = name.ends_with(".info") || name.ends_with(".samp");
+}
+
 // How many reads each of these made faster: a test that starts from a state with another file table, or anywhere a
 // player doesn't, can pass with a switch that never acts (DiTuningReport)
-u64 s_battle_reads = 0, s_boss_reads = 0, s_info_reads = 0, s_effect_reads = 0, s_return_reads = 0, s_ship_reads = 0, s_entry_reads = 0, s_back_reads = 0;
+u64 s_battle_reads = 0, s_boss_reads = 0, s_info_reads = 0, s_effect_reads = 0, s_return_reads = 0, s_ship_reads = 0, s_entry_reads = 0, s_back_reads = 0,
+    s_world_reads = 0, s_change_reads = 0, s_model_reads = 0, s_menu_reads = 0, s_bank_reads = 0;
 
 bool WithoutSeek(u64 offset, u32 length)
 {
   const bool map_return = s_fight_files && MapReturnRead(offset);  // sees every read
   const bool ship_entry = s_fight_files && ShipEntryRead(offset);
   const bool battle_return = s_fight_files && BattleReturnRead(offset);
+  const bool world_entry = s_fight_files && WorldEntryRead(offset);  // these two after the ways back: they ask whether one is on
+  const MapFile map_change = s_fight_files ? MapChangeRead(offset) : MapFile::None;
   u64* const count = s_battle_enabled && BattleRead(offset)               ? &s_battle_reads :
                      s_battle_enabled && AntonioEntryRead(offset, length) ? &s_boss_reads :
                      s_fight_files && EntryInfoRead(offset, length)       ? &s_info_reads :
@@ -441,9 +575,18 @@ bool WithoutSeek(u64 offset, u32 length)
                      ship_entry                                           ? &s_ship_reads :
                      s_fight_files && BattleEntryRead(offset)             ? &s_entry_reads :
                      battle_return                                        ? &s_back_reads :
+                     world_entry                                          ? &s_world_reads :
+                     map_change == MapFile::Entry                         ? &s_change_reads :
+                     map_change == MapFile::Model                         ? &s_model_reads :
+                     s_fight_files && MenuFileRead(offset)                ? &s_menu_reads :
+                     s_fight_files && ScriptBankRead(offset)              ? &s_bank_reads :
                                                                             nullptr;
   if (count)
     ++*count;
+  // The drive is at the map's file afterwards: often the first file its script asks for lies right behind it, and would otherwise
+  // pay for a jump from the old place that it doesn't pay with the drive's own timing
+  if (count == &s_world_reads || count == &s_change_reads || count == &s_model_reads)
+    s_keep_place = true;
   return count != nullptr;
 }
 
@@ -517,14 +660,14 @@ u64 ReadLatency(u64 offset, u32 length)
   const u64 quick = CPU_HZ / 10000 + static_cast<u64>(length) * (CPU_HZ / 1000000) / 16;
   if (Fast())
     return quick;
-  s_stream_header = false;
+  s_keep_place = false;
   if (!WithoutSeek(offset, length))
     return DriveLatency(offset, length);
-  if (s_stream_header)
+  if (s_keep_place)
   {
-    // The drive is at the file afterwards, as with its own timing: the sound's first piece, which the picture
+    // The drive is at the file afterwards, as with its own timing. A streamed sound's first piece, which the picture
     // doesn't wait for, comes as soon after the header as ever. Else it pays for the jump, and an attack's sound
-    // starts about 0.1 s later against the picture.
+    // starts about 0.1 s later against the picture. And the model after a script's sound bank pays for its own jump.
     const u64 done = Now() + DriveLatency(offset, length);
     if (s_buffer_start_time == done)
     {
@@ -671,7 +814,10 @@ void Execute()
     {
       const u32 length = s_dilength < s_cmd[2] ? s_dilength : s_cmd[2];
       latency = ReadLatency(static_cast<u64>(s_cmd[1]) << 2, length);
+      const auto begun = std::chrono::steady_clock::now();
       error = !DmaRead(static_cast<u64>(s_cmd[1]) << 2, s_cmd[2]);
+      if (PictureLogOn())
+        PictureLogRead(begun, length);
       static const bool s_trace = std::getenv("SKIES_DI_TRACE") != nullptr;
       if (s_trace)
         Log("[di] read %llx +%x to %08x (%.3f s) %s\n", static_cast<unsigned long long>(s_cmd[1]) << 2,
@@ -765,7 +911,9 @@ std::string DiTuningReport()
   std::string text = "reads: battle " + std::to_string(s_battle_reads) + ", first boss " + std::to_string(s_boss_reads) +
                      ", entry info " + std::to_string(s_info_reads) + ", attacks " + std::to_string(s_effect_reads) +
                      ", map return " + std::to_string(s_return_reads) + ", ship entry " + std::to_string(s_ship_reads) +
-                     ", battle entry " + std::to_string(s_entry_reads) + ", battle return " + std::to_string(s_back_reads) + ", unpacked:";
+                     ", battle entry " + std::to_string(s_entry_reads) + ", battle return " + std::to_string(s_back_reads) +
+                     ", world map " + std::to_string(s_world_reads) + ", map change " + std::to_string(s_change_reads) + ", map models " + std::to_string(s_model_reads) +
+                     ", menu files " + std::to_string(s_menu_reads) + ", script banks " + std::to_string(s_bank_reads) + ", unpacked:";
   for (const mapdecode::Asset& a : mapdecode::assets)
     text += std::string(" ") + a.name + " " + std::to_string(a.accepted);
   return text;
@@ -776,9 +924,39 @@ bool DiReturning()
   return s_phase == BattleDrive::Returning;
 }
 
+namespace
+{
+// After a read error the game's drive library stops the motor and waits for the lid to be opened and closed: it never asks
+// again by itself. Here nobody has a lid. So the failed read (still in the command registers) is tried quietly once a second,
+// and when the file can be read again, the lid "closes": the library resets the drive, checks the disc and reads anew.
+// The state is all in the registers, so a save state made on the error screen goes on too.
+void CloseLidWhenReadable()
+{
+  // DVDLowWaitCoverClose: the cover interrupt let through, nothing running, the last command stopped the motor
+  if (!(s_dicvr & DICVR_CVRINTMASK) || (s_dicvr & DICVR_CVRINT) || (s_dicr & 1) || (s_cmd[0] >> 24) != 0xE3)
+    return;
+  static u64 s_next = 0;
+  const u64 now = Now();
+  if (now < s_next && s_next - now <= 3 * CPU_HZ)  // further off: a state from an earlier time was loaded
+    return;
+  s_next = now + CPU_HZ;
+  const u32 length = s_cmd[2];
+  if (length == 0 || length > 0x1800000)
+    return;
+  std::vector<u8> data(length);
+  if (!DiscRead(static_cast<u64>(s_cmd[1]) << 2, data.data(), length))
+    return;
+  Log("[di] the disc can be read again: the game reads anew\n");
+  s_next = now + 3 * CPU_HZ;  // the library waits 1.15 s after the lid, with the same registers
+  s_dicvr |= DICVR_CVRINT;
+  UpdateInterrupts();
+}
+}  // namespace
+
 // The game has finished a picture. One of the running field, or of neither field nor fight: the way back from a fight is over
 void DiPicture()
 {
+  CloseLidWhenReadable();
   if (!s_battle_return)
     return;
   const u32 mode = Read32(Tuning().mode);

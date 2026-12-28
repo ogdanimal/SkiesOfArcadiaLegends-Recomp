@@ -183,6 +183,7 @@ inline bool WriteStringToFile(const std::string& path, const std::string& text)
 {
   std::ofstream out(StringToPath(path), std::ios::binary | std::ios::trunc);
   out.write(text.data(), static_cast<std::streamsize>(text.size()));
+  out.close();  // the last bytes go out now, and a full disk shows
   return static_cast<bool>(out);
 }
 

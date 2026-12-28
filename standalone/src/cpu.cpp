@@ -86,6 +86,7 @@ void HintModuleCode(const void* entry)
 namespace host
 {
 CPUState g_cpu;
+InUse g_in_use{};
 u8* g_ram = nullptr;
 bool g_log_mmio = false;
 
@@ -1138,6 +1139,53 @@ struct LoadWaits
     return (call & 0xfc000003) == 0x48000001 && (to == asks[0] || to == asks[1]);
   }
 };
+
+// What a speed-up looks for in the game's code can move with the game patch; then it only stops acting, and nobody is told
+// (LoadWaits::PatchedWait: weeks). One line at the start that every test asks for: each place in tuning_disc.h, and each call the
+// game patch takes over for the menu, still is what the program takes it for. (SKIES_PLACES_BREAK=1, a test of the line itself: one isn't.)
+void LogPlaces(const TuningDisc& disc, const LoadWaits& waits)
+{
+  u32 right = 0, all = 0;
+  const auto check = [&](const char* what, u32 pc, bool ok) {
+    static const bool wrong = std::getenv("SKIES_PLACES_BREAK") != nullptr;
+    ok = ok && !(wrong && all == 0);
+    ++all;
+    right += ok;
+    if (!ok)
+      Log("[places] %s at %08x isn't what the program knows\n", what, pc);
+  };
+  const auto called = [](u32 back) -> u32 {  // by the call before BACK; 0: none there
+    const u32 word = back ? Read32(back - 4) : 0;
+    return (word & 0xfc000003) == 0x48000001 ? back - 4 + static_cast<u32>(static_cast<s32>(word << 6) >> 6 & ~3) : 0;
+  };
+  for (const u32 pc : waits.places)
+    check("a wait for the drive", pc, called(pc) == disc.drive_state || called(pc) == disc.read_state);
+  for (u32 i = 0; i < 3; ++i)
+    check("a music wait", disc.music_wait[i], Read32(disc.music_wait[i] - 4) == disc.music_call[i]);
+  for (u32 i = 0; i < 2; ++i)
+    check("a stream header's wait", disc.dsp_wait[i], Read32(disc.dsp_wait[i] - 4) == disc.dsp_call[i] &&
+          Read32(disc.dsp_wait[i]) == 0x2c03ffff && Read32(disc.dsp_wait[i] + 4) == 0x41820008);
+  check("the sound queue's wait", disc.sound_queue, Read32(disc.sound_queue) == 0x4bfffe90);  // b, back to the loop's top
+  check("the frame's end", disc.poll, called(disc.poll) == 0x801c6248 + disc.decoder_shift && Read32(disc.poll + 16) == 0x4180ffe8);
+  check("a script's sound bank", disc.script_bank, called(disc.script_bank) == disc.bank_load);
+  // Where the menu's camera, battle speed and title hang (menu.cpp HOOK_SITE), and the call the unpatched game has there
+  struct Hook
+  {
+    const char* what;
+    u32 at[3], unpatched[3];
+  };
+  static constexpr Hook HOOKS[] = {
+      {"the camera's hook", {0x8022D910, 0x80230BB0, 0x8022D494}, {0x4bfff8e9, 0x4bfff8e9, 0x4bfff8e9}},
+      {"the battle speed's hook", {0x800C207C, 0x800C2430, 0x800C2064}, {0x4819cc49, 0x4819efd5, 0x4819c711}},
+      {"the title's hook", {0x801DC350, 0x801DDFDC, 0x801DC170}, {0x4804c6d1, 0x4804dc89, 0x4804c625}}};
+  const u32 region = &disc == &TUNING_DISCS[1] ? 1 : &disc == &TUNING_DISCS[2] ? 2 : 0;
+  for (const Hook& hook : HOOKS)
+  {
+    const u32 to = called(hook.at[region] + 4);  // a function: it keeps its return first
+    check(hook.what, hook.at[region], to >= 0x80003100 && Read32(to) == 0x7c0802a6 && Read32(hook.at[region]) != hook.unpatched[region]);
+  }
+  Log("[places] %u of %u as expected\n", right, all);
+}
 constexpr u32 RESET_BUTTONS = 0x1600;
 
 // mapdecode.h, compared with the game's own code first with SKIES_MAP_DECODE=verify
@@ -1325,6 +1373,8 @@ void RunCpu()
   const bool load_wait = !(load_option && load_option[0] == '0') && FindTuningDisc(ModuleGameId());
   LoadWaits waits;
   waits.Setup(disc);
+  if (FindTuningDisc(ModuleGameId()))
+    LogPlaces(disc, waits);
   const auto map_decode = disc.decoder_shift == TUNING_DISCS[1].decoder_shift ? MapDecode<TUNING_DISCS[1].decoder_shift> :
                           disc.decoder_shift == TUNING_DISCS[2].decoder_shift ? MapDecode<TUNING_DISCS[2].decoder_shift> :
                                                                                 MapDecode<0>;
@@ -1545,6 +1595,9 @@ void RunCpu()
       static_cast<unsigned long long>(vertexloop::checked), static_cast<unsigned long long>(vertexloop::errors));
   Log("[copyloop] heap search: %llu dispatches in %llu goes\n", static_cast<unsigned long long>(copyloop::search_dispatches),
       static_cast<unsigned long long>(copyloop::search_goes));
+  Log("[places] in use: the edge %llu by the patch, %llu by us; cuts held %llu in scenes, %llu in battles\n",
+      static_cast<unsigned long long>(g_in_use.edge_patch), static_cast<unsigned long long>(g_in_use.edge_own),
+      static_cast<unsigned long long>(g_in_use.held_scene), static_cast<unsigned long long>(g_in_use.held_battle));
   Log("[loadwait] %llu trips\n", static_cast<unsigned long long>(s_load_wait.trips));
   Log("[entrywait] %llu skips\n", static_cast<unsigned long long>(musicwait::entry_skips));
   Log("[tuning] acted: music on return %llu, music on entry %llu, voices %llu, headers %llu, %s, %s\n",

@@ -16,11 +16,12 @@
 #   security features       secret scanning with push protection, Dependabot alerts, private
 #                           vulnerability reporting
 #   old CI outputs          every artifact and cache made before this (they were encrypted with, or
-#                           keyed on, the artifact key the next step replaces)
+#                           keyed on, the artifact key the next step replaces). Also the tested packages
+#                           a release takes (release.yml): not between a release-mode run and its release
 # Then: tools/set-release-secrets.sh --environments (moves the secrets into the environments and
-# deletes the repo-level copies), then the environment: lines in validate.yml: `environment: ci` on
+# deletes the repo-level copies), then the environment: lines: in validate.yml `environment: ci` on
 # codegen, windows, linux, macos and android-module (the jobs that read secrets; android runs Gradle and gets
-# none), `environment: release` on android-sign.
+# none), in release.yml `environment: release` on android-sign.
 set -euo pipefail
 REPO=${1:?usage: tools/setup-github-protection.sh OWNER/REPO}
 [ "$(gh api "repos/$REPO" --jq .visibility)" = public ] ||

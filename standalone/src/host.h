@@ -32,6 +32,10 @@ void LogAlsoToFile(const std::string& path);
 int LogFileFd();  // the log file's descriptor (-1: none; stderr is 2)
 // crash.cpp: a crash's report into the log (and a minidump on Windows) beside USER/Logs
 void CrashHandlerInstall(const std::string& logs_dir);
+// A crash writes "crash" into this open file first (-1: none): the Android renderer safeguard's marker (main.cpp)
+void CrashMarkInto(int fd);
+// Tests: crashes here when SKIES_CRASH_AT names this point ("vulkan", "shaders", "background")
+void CrashTestAt(const char* point);
 // main.cpp: USER/Logs/skies-standalone.log kept as .1.log before a start writes a new one (.2, .3 older)
 void RotateLogs(const std::string& logs_dir);
 // The game has shown its first frames: the renderer started (main.cpp, Vulkan's crash safeguard on Android)
@@ -115,6 +119,7 @@ std::chrono::steady_clock::time_point WallForGuest(u64 cycles);  // {} unthrottl
 std::chrono::steady_clock::duration ThrottleIdle();  // main.cpp: the throttle's sleeps so far
 std::chrono::steady_clock::duration VideoPresentTime();  // video.cpp: time in Aurora's present calls so far
 std::chrono::steady_clock::duration VideoBusy();  // video.cpp: the video thread's work so far, less those
+std::chrono::steady_clock::duration VideoWaited();  // video.cpp: the game's thread waiting for the video thread so far
 bool VideoThreaded();  // video.cpp: Aurora on the video thread (not SKIES_VIDEO_THREAD=0, not headless)
 bool Throttled();
 void PinVideoThread();  // main.cpp: the video thread's cores (SKIES_PIN_VIDEO)
@@ -136,6 +141,7 @@ bool VerifyModule();  // after Boot: the module's chunk hashes against the DOL i
 void CpuInit();
 void RunCpu();          // until quit
 void RequestQuit();
+void RequestRestart();  // main.cpp: ends the run and starts the program again (a test run only ends)
 bool QuitRequested();
 void SetIdlePc(u32 pc);
 // The game's frame-end wait (main.cpp per disc): a loop that calls the loader and reads the VI retrace
@@ -255,6 +261,7 @@ struct InterpObject
 {
   u32 task = 0;
   u32 part = 0, model = 0;  // which of the object's models (the game patch's ws_part), 0 if not known
+  u32 piece = 0;            // which of the sparks one object draws (its size's bits), 0 if it has none
   bool operator==(const InterpObject&) const = default;
 };
 InterpObject InterpDrawTask();
@@ -317,6 +324,8 @@ constexpr u32 ARAM_SIZE = 0x01000000;
 
 void DiInit();
 void DiPicture();  // every frame end
+bool PictureLogOn();  // SKIES_PICTURE_LOG=1 (video.cpp)
+void PictureLogRead(std::chrono::steady_clock::time_point begun, u32 bytes);  // the game's thread, after a disc read
 void DiObserveField();
 std::string DspTuningReport();  // copies out of sound memory the game stood still for (hw_dsp.cpp)
 std::string DiTuningReport();  // how often each part of the Steam Deck tuning in hw_di.cpp acted
@@ -334,6 +343,12 @@ void SiPollDevices();
 void ExiSetUserDir(const std::string& user_dir);
 void ExiInit();
 void ExiShutdown();  // flushes the memory card
+void CardFrameEnd();     // hw_memcard.cpp: a save the disk didn't take is tried again
+void CardBeforeStateLoad();
+void CardStateLoaded();  // after a state load
+bool CardUnsaved();      // after ExiShutdown: the last save isn't on the disk
+bool CardTryAgain();
+bool CardOlderSaveKept();
 u32 ExiRead32(u32 offset);
 void ExiWrite32(u32 offset, u32 value);
 
@@ -374,6 +389,8 @@ void VideoFrameEnd();                         // the game's display copy (EFB to
 void VideoRetrace();                          // a VI field
 // The display's refresh period in ns, 0 when not known (Android: Choreographer's; video.cpp)
 s64 VideoRefreshPeriodNs();
+// V-Sync by the screen's rate (SKIES_VSYNC_AUTO=1, a trial; menu.cpp asks once a second). The video thread
+void VideoVsyncAuto(double field_hz, bool display_mode);
 bool VideoQuitRequested();
 void VideoPadRead(u16 buttons[4], s8 sticks[4][4], u8 triggers[4][2], bool connected[4]);
 const char* VideoRendererName();  // the graphics API in use ("Direct3D 12", ...), "" before the window
@@ -503,7 +520,15 @@ void MenuFilterPad(PadStatus& pad);
 bool MenuRumbleAllowed();
 bool MenuInterpHeld();  // 60 fps held off: the game runs fast (field / battle speed)
 bool MenuBattleHeld();  // the same, in a battle
-bool InterpSwitchSmooth();  // interp60.cpp: time to spare for 60 fps while a battle's speed changes
+// How often what hangs on places in the game acted, for a test's log (LogPlaces, cpu.cpp): the picture's edge widened by the
+// game patch or by us (interp60.cpp WidenEdges); camera cuts held in cutscenes and in battles (video.cpp HeldCut)
+struct InUse
+{
+  u64 edge_patch, edge_own, held_scene, held_battle;
+};
+extern InUse g_in_use;  // the game's thread
+bool MenuClimbs();      // a battle is on its way up to 2x with 60 fps
+bool InterpClimbSpare();   // interp60.cpp: at normal speed, time to spare for 60 fps on the way up to 2x
 // True (once) when the menu asked for the game to start again (a new language on the European disc,
 // saved already): the run ends and main starts the same game without a state or Continue.
 bool MenuTakeRestartRequest();
@@ -515,6 +540,8 @@ void VideoPrepareShaders();
 // While the start's shader preparation waits: a tap, Back or touch-control press ends it (true: taken)
 bool VideoShaderPrepSkip();
 void MenuMessage(const std::string& text, int milliseconds);
+// A state's file was written or not: true for an auto-save. The oldest of them go only once a new one is there
+bool MenuAutoSaveWritten(const std::string& path, bool written);
 
 // ---- controllers through Aurora's PAD layer (input.cpp) ---------------------------------------------
 // At each controller read with a window: the "Controller: <name>" message when port 1 changes hands.
@@ -591,6 +618,7 @@ extern bool g_state_request;  // the run loop calls StateRun while set
 void StateRun();
 void StateFrameEnd();  // hw_gpu.cpp, after each display copy
 void StateFinishWrites();  // the saves still being packed and written, before the run ends
+bool StateExitFailed();    // after it: one of them couldn't be written
 void CpuRestoreBootDol();  // after a load: the DOL's code over a state's older code (cpu.cpp)
 // The parts' state (each file's own), in the order state.cpp runs them
 void SchedDoState(StateIO& p);

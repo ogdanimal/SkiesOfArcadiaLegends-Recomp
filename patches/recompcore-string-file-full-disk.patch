@@ -1,0 +1,15 @@
+diff --git a/Source/Core/Common/FileUtil.cpp b/Source/Core/Common/FileUtil.cpp
+index 73e1960..27d90a8 100644
+--- a/Source/Core/Common/FileUtil.cpp
++++ b/Source/Core/Common/FileUtil.cpp
+@@ -1033,7 +1033,9 @@ std::string GetThemeDir(const std::string& theme_name)
+ 
+ bool WriteStringToFile(const std::string& filename, std::string_view str)
+ {
+-  return File::IOFile(filename, "wb").WriteBytes(str.data(), str.size());
++  // Closed before the answer: the last bytes go out then, and a full disk shows
++  File::IOFile file(filename, "wb");
++  return file.WriteBytes(str.data(), str.size()) && file.Close();
+ }
+ 
+ bool ReadFileToString(const std::string& filename, std::string& str)

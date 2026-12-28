@@ -8,6 +8,8 @@
 #include "worker_cores.h"
 
 #include <algorithm>
+#include <chrono>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
@@ -15,6 +17,7 @@
 #include <memory>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <vector>
 #if defined(__linux__) && !defined(__ANDROID__)
 #include <fcntl.h>
@@ -41,6 +44,7 @@ struct Extent
   u64 size;
   std::string path;
   std::vector<u8> data;  // system files are kept in memory
+  u64 on_disk = 0;       // how long the file was at the start: a changed one may be shorter than the disc's table says
 };
 std::vector<Extent> s_extents;  // sorted by offset
 std::vector<u8> s_boot;
@@ -91,8 +95,8 @@ std::ifstream* Stream(const std::string& path, DiscReadStats* stats)
   return f.stream ? &f.stream : nullptr;
 }
 
-// n bytes of path at in_file (what the file doesn't have stays zero); false when it can't be opened
-bool ReadFile(const std::string& path, u64 in_file, u8* out, u64 n, DiscReadStats* stats)
+// n bytes of path at in_file (what the file doesn't have stays zero; got: how many it had); false when it can't be opened
+bool ReadFile(const std::string& path, u64 in_file, u8* out, u64 n, u64* got, DiscReadStats* stats)
 {
   using Clock = std::chrono::steady_clock;
   auto stamp = stats ? Clock::now() : Clock::time_point{};
@@ -112,9 +116,72 @@ bool ReadFile(const std::string& path, u64 in_file, u8* out, u64 n, DiscReadStat
   if (stats)
     stats->seek_ms += elapsed();
   f->read(reinterpret_cast<char*>(out), static_cast<std::streamsize>(n));
+  *got = static_cast<u64>(f->gcount());
   if (stats)
     stats->read_ms += elapsed();
   return true;
+}
+
+// SKIES_DISC_FAIL=+T[:N] (tests): from T guest seconds after the start on, N reads (all without N) come back short
+bool TestFail()
+{
+  static double s_from = -1.0;
+  static int s_left = [] {
+    const char* v = std::getenv("SKIES_DISC_FAIL");
+    int left = -1;  // without an end
+    if (!v || std::sscanf(v, "+%lf:%d", &s_from, &left) < 1)
+      return 0;
+    return left;
+  }();
+  if (s_left == 0 || static_cast<double>(Now()) / CPU_HZ < g_run_start_seconds + s_from)
+    return false;
+  if (s_left > 0)
+    --s_left;
+  return true;
+}
+
+// One of the disc's own files. `have`: how many of the n bytes it had at the start. Fewer than n only in a file that somebody
+// changed, which is shorter than the disc's table says: the rest stays zero, as ever. Fewer than `have` now mean that the card or
+// the drive is gone: once more with a new stream, then for up to 3 seconds (after a sleep a card or a USB drive is back a moment
+// later than the game), then a read error, which the game shows. Before, it got zeros. After that hw_di.cpp tries the read once a
+// second until the file is back: only the first of these reads waits, until one is good again.
+bool ReadOwnFile(const std::string& path, u64 in_file, u8* out, u64 n, u64 have, DiscReadStats* stats)
+{
+  if (have == 0)
+    return true;
+  n = have;
+  static bool s_gone = false;
+  const int tries = s_gone ? 2 : 14;
+  for (int tried = 0; tried < tries; ++tried)
+  {
+    if (tried >= 2)
+    {
+      if (QuitRequested())
+        break;
+      std::this_thread::sleep_for(std::chrono::milliseconds(250));
+    }
+    u64 got = 0;
+    const bool opened = ReadFile(path, in_file, out, n, &got, stats);
+    if (TestFail())
+      got = 0;
+    if (opened && got == n)
+    {
+      if (tried > 0)
+        Log("[disc] %s: there again at try %d\n", path.c_str(), tried + 1);
+      s_gone = false;
+      return true;
+    }
+    static int s_logged = 0;
+    if (s_logged++ < 16)
+      Log("[disc] %s: %llu of %llu bytes at %llu%s\n", path.c_str(), static_cast<unsigned long long>(got),
+          static_cast<unsigned long long>(n), static_cast<unsigned long long>(in_file),
+          tried + 1 < tries ? ", trying again" : ": a read error");
+    for (OpenFile& f : s_open)
+      if (f.path == path)
+        f = {};
+  }
+  s_gone = true;
+  return false;
 }
 }  // namespace
 
@@ -169,7 +236,7 @@ void OpenAhead()
     return;
   std::vector<std::string> paths;
   for (const Extent& e : s_extents)
-    if (!e.path.empty())
+    if (!e.path.empty() && e.data.empty())  // not the five system parts: they are in memory already
       paths.push_back(e.path);
   std::stable_partition(paths.begin(), paths.end(), [](const std::string& path) { return !path.ends_with(".dsp"); });
   try
@@ -244,7 +311,7 @@ bool DiscOpen(const std::string& game_dir, const std::string& dol_path)
   const char* names = reinterpret_cast<const char*>(fst.data() + count * 12);
   const size_t names_size = fst.size() - size_t{count} * 12;
   std::vector<std::pair<u32, fs::path>> dirs{{count, files}};
-  u32 added = 0;
+  u32 added = 0, shorter = 0;
   for (u32 i = 1; i < count; ++i)
   {
     while (dirs.size() > 1 && i >= dirs.back().first)
@@ -270,11 +337,17 @@ bool DiscOpen(const std::string& game_dir, const std::string& dol_path)
     e.offset = BE32(entry + 4);
     e.size = BE32(entry + 8);
     e.path = path.string();
-    if (!fs::exists(path))
+    std::error_code ec;
+    const auto length = fs::file_size(path, ec);
+    if (ec)
     {
       Log("[disc] missing %s\n", e.path.c_str());
       continue;
     }
+    e.on_disk = length;
+    if (e.on_disk < e.size && ++shorter <= 16)
+      Log("[disc] %s is shorter than on the disc (%llu of %llu bytes): zeros for the rest\n", e.path.c_str(),
+          static_cast<unsigned long long>(e.on_disk), static_cast<unsigned long long>(e.size));
 #ifdef SKIES_STANDALONE_AURORA
     DreamcastDiscFile(e.path);
 #endif
@@ -359,6 +432,7 @@ void DiscAdoptGuestFst()
     e.offset = BE32(entry + 4);
     e.size = BE32(entry + 8);
     e.path = key;
+    e.on_disk = s_extents[it->second].on_disk;
     if (e.offset != s_extents[it->second].offset)
       ++moved;
     own.emplace_back(start + i * 12 + 4, static_cast<u32>(s_extents[it->second].offset));
@@ -482,6 +556,7 @@ bool DiscRead(u64 offset, void* out, u32 length, DiscReadStats* stats)
       continue;
     const u64 in_file = from - it->offset;
     const u64 n = to - from;
+    const u64 have = it->on_disk > in_file ? std::min(n, it->on_disk - in_file) : 0;
     if (!it->data.empty())
     {
       std::memcpy(dst + (from - offset), it->data.data() + in_file, n);
@@ -492,16 +567,22 @@ bool DiscRead(u64 offset, void* out, u32 length, DiscReadStats* stats)
 #else
     const std::string& path = it->path;
 #endif
-    if (ReadFile(path, in_file, dst + (from - offset), n, stats))
+    if (path == it->path)
+    {
+      if (!ReadOwnFile(path, in_file, dst + (from - offset), n, have, stats))
+        return false;
+      continue;
+    }
+    // A served copy may be shorter than the disc's file: the rest stays zero
+    u64 got = 0;
+    if (ReadFile(path, in_file, dst + (from - offset), n, &got, stats))
       continue;
     // A served copy that went away (removed with the game running, a cache cleared): the disc's
     // own file rather than a read error (the Dolphin build's review D8, D19)
-    if (path == it->path)
-      return false;
     static int s_warned = 0;
     if (s_warned++ < 8)
       Log("[disc] %s can't be read: the disc's own %s instead\n", path.c_str(), it->path.c_str());
-    if (!ReadFile(it->path, in_file, dst + (from - offset), n, stats))
+    if (!ReadOwnFile(it->path, in_file, dst + (from - offset), n, have, stats))
       return false;
   }
   return true;

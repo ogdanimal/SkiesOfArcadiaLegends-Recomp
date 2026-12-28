@@ -337,18 +337,45 @@ bool TasksOn()
 }
 
 // The game's addresses per region (USA; Europe and Japan from tools/dolmatch.py's map, exact matches):
-// the running task, TaskRunAll (0x244 bytes), TaskRunDeferred (0x164 bytes) and the function of a trail's copies
+// the running task, TaskRunAll (0x244 bytes), TaskRunDeferred (0x164 bytes), the function of a trail's copies and that of
+// eff_sparcAnim's sparks
 struct TaskAddresses
 {
-  u32 running, run_all, run_deferred, trail_copy;
+  u32 running, run_all, run_deferred, trail_copy, sparks;
 };
 const TaskAddresses& Tasks()
 {
-  static constexpr TaskAddresses USA{0x80311A7C, 0x8022642C, 0x80226984, 0x8004B458};
-  static constexpr TaskAddresses EUR{0x803150FC, 0x802290DC, 0x80229634, 0x8004B6C8};
-  static constexpr TaskAddresses JAP{0x803114FC, 0x802261A4, 0x802266FC, 0x8004B4A8};
+  static constexpr TaskAddresses USA{0x80311A7C, 0x8022642C, 0x80226984, 0x8004B458, 0x800A4924};
+  static constexpr TaskAddresses EUR{0x803150FC, 0x802290DC, 0x80229634, 0x8004B6C8, 0x800A4CD8};
+  static constexpr TaskAddresses JAP{0x803114FC, 0x802261A4, 0x802266FC, 0x8004B4A8, 0x800A490C};
   const u8 code = DiscHeader()[3];  // the game id's region letter
   return code == 'P' ? EUR : code == 'J' ? JAP : USA;
+}
+
+// [Skies] One object of eff_sparcAnim draws up to a few sparks (a scene's beams, sparks and splinters), each only while its
+// middle is on the screen. One going and another coming in the same picture were one draw before and one now: paired, and
+// the in-between stood halfway between the two, right before the camera (me017h's white beams, three times as wide). Each
+// spark has a size of its own for its whole life, and the game puts it (its reach on the screen, a float) in the object's
+// work area before it draws the spark: that tells them apart. SKIES_INTERP_SPARKS=0 turns it off (to compare).
+u32 SparkOf(u32 task)
+{
+  static const bool on = [] {
+    const char* env = std::getenv("SKIES_INTERP_SPARKS");
+    return !env || env[0] != '0';
+  }();
+  if (!on || !task || Read32(task) != Tasks().sparks)
+    return 0;
+  const u32 work = Read32(task + 0x24);
+  return work >= 0x80000000u && work < 0x81800000u - 0x25Cu ? Read32(work + 0x258) : 0;
+}
+
+// The name an object's draws are paired by: its address, a spark's with its size (spread over the word)
+u32 PairName(const InterpObject& object)
+{
+  if (!object.task || !object.piece)
+    return object.task;
+  const u32 name = object.task ^ (object.piece * 0x9E3779B1u);
+  return name ? name : object.task;
 }
 
 // [Skies] The deferred task being run (decomp docs/draw.md, TaskRunDeferred). The deferred pass doesn't update the
@@ -2494,7 +2521,7 @@ void BuildPlan(const Frame& cur_frame, const Frame& prev_frame, BlendPlan* plan)
       for (const auto& [unused, i] : task_run(cur_tasks, task))
       {
         const Prim& part = cur_frame.prims[i];
-        if (!partner[i] || !layout_matches(part, *partner[i]))
+        if (!partner[i] || !layout_matches(part, *partner[i]) || part.pos_count != 3 || part.pos_format != FORMAT_FLOAT)
           continue;
         const u8* c = cur_frame.stream.data() + part.data_offset + part.pos_offset;
         const u8* q = prev_frame.stream.data() + partner[i]->data_offset + part.pos_offset;
@@ -3190,7 +3217,7 @@ void BuildPlan(const Frame& cur_frame, const Frame& prev_frame, BlendPlan* plan)
     u32 count = 0;
     for (size_t i = 0; i < cur_frame.prims.size(); ++i)
       if (!partner[i] && !moved_prim[i])
-        ++count, ++alone[cur_frame.prims[i].task ? Read32(cur_frame.prims[i].task) : 0u];
+        ++count, ++alone[cur_frame.prims[i].func];
     std::string most;
     for (int n = 0; n < 3 && !alone.empty(); ++n)
     {
@@ -4497,13 +4524,13 @@ void NoteDraw(const u8* p, u32 len)
   if (pos_type == 1 && num_vertices != 0)
   {
     const InterpObject& object = s_in_dl ? s_dl_task : s_top_task;
-    const u32 task = object.task;
+    const u32 task = PairName(object);
     const u32 ordinal = !task ? 0u : s_in_dl ? 0x80000000u | (s_dl_block << 12) | (s_dl_draw & 0xFFFu) : s_task_draws[task]++;
     s_dl_draw += s_in_dl ? 1 : 0;
     frame.prims.push_back(Prim{static_cast<u32>(frame.stream.size() + 3), num_vertices,
                                static_cast<u16>(size / num_vertices), pos_offset,
                                static_cast<u8>(pos_format), static_cast<u8>(pos_count), key, texture,
-                               task, task ? Read32(task) : 0u, ordinal});
+                               task, task ? Read32(object.task) : 0u, ordinal});
     frame.prims.back().draw = static_cast<u32>(frame.draws.size() - 1);
     frame.prims.back().part = object.part;
     frame.prims.back().model = object.model;
@@ -4533,8 +4560,9 @@ void NoteDraw(const u8* p, u32 len)
     }
   }
   // Not the vertex data itself: CPU-skinned models change it every frame.
-  const u32 load_task = TasksOn() ? (s_in_dl ? s_dl_task : s_top_task).task : 0u;
-  const u32 load_func = load_task ? Read32(load_task) : 0u;
+  const InterpObject load_object = TasksOn() ? (s_in_dl ? s_dl_task : s_top_task) : InterpObject{};
+  const u32 load_task = PairName(load_object);
+  const u32 load_func = load_task ? Read32(load_object.task) : 0u;
   for (size_t index : s_unkeyed)
   {
     frame.loads[index].key = key;
@@ -4850,8 +4878,8 @@ bool Replay(const Frame& frame, const std::vector<u8>& stream, int slot)
 static InterpObject WithPart(u32 task)
 {
   if (!task || Read32(WS_PART) == 0 || Read32(WS_PART) != RunningTask())
-    return {task};
-  return {task, Read32(WS_PART + 8), Read32(WS_PART + 12)};
+    return {task, 0, 0, SparkOf(task)};
+  return {task, Read32(WS_PART + 8), Read32(WS_PART + 12), SparkOf(task)};
 }
 
 void InterpDisplayListRecorded(u32 base)
@@ -4861,7 +4889,8 @@ void InterpDisplayListRecorded(u32 base)
     const u32 task = DrawTask();
     RecordedBlock& block = s_dl_tasks[base & 0x01FFFFFFu];
     const u32 parts = static_cast<u32>(s_dl_parts.size());
-    block = {WithPart(task), task ? s_task_blocks[task]++ : 0u, parts, parts, 0};
+    const InterpObject object = WithPart(task);
+    block = {object, task ? s_task_blocks[PairName(object)]++ : 0u, parts, parts, 0};
     s_dl_recorded = &block;
     s_dl_recorded_base = base;
     s_dl_last_part = Read32(WS_PART) != 0 ? Read32(WS_PART + 8) : 0;
@@ -5026,6 +5055,8 @@ void WidenEdges(const Frame* frame)
   float edge = frame ? 1.0f : 0.0f;
   const TuningDisc* disc = FindTuningDisc(ModuleGameId());
   const bool itself = Read32(WS_TURN + 8) == 1;
+  if (frame)
+    ++(itself ? g_in_use.edge_patch : g_in_use.edge_own);
   if (itself)
   {
     // (SKIES_INTERP_EDGE=2, a test: for the whole turn. The in-betweens have to be the same)
@@ -5066,14 +5097,25 @@ void WidenEdges(const Frame* frame)
 // A battle at speed holds 60 fps off, and its commands, special attacks and end bring it back: without the picture before,
 // the first two in-betweens were missing and three pictures in a row stood about 33 ms. So the pictures at speed are
 // recorded too, where the game's thread has time for it: it slept 40% of the last half second (then until it is under 25%).
-// At normal speed 60%, since 2x takes twice the work.
+// At normal speed 60%, since 2x takes twice the work. In the first second at speed the share still has the slower pictures before
+// in it, so what began without starts only after that. On the way up (menu.cpp) the answer from normal speed stays.
 // SKIES_INTERP_SWITCH=0: not, and off at once when a battle speeds up (menu.cpp).
 static bool s_time_to_spare = false;  // the game's thread: as said above
+static double s_slept_share = 0.0;    // of the last half second
+
+static bool InterpSwitchSmooth()
+{
+  static const bool on = [] {
+    const char* env = std::getenv("SKIES_INTERP_SWITCH");
+    return !env || env[0] != '0';
+  }();
+  return on;
+}
 
 static bool KeepHistory()
 {
-  static double share = 0.0;
-  static Clock::time_point last{};
+  double& share = s_slept_share;
+  static Clock::time_point last{}, held_since{};
   static Clock::duration last_idle{};
   const auto now = Clock::now();
   const auto idle = ThrottleIdle();
@@ -5085,23 +5127,29 @@ static bool KeepHistory()
     share = 0.0;
   else
     share += (std::min(slept / passed, 1.0) - share) * std::min(passed / 0.5, 1.0);
-  s_time_to_spare = share > (!MenuInterpHeld() ? 0.6 : s_time_to_spare ? 0.25 : 0.4);
+  if (!MenuInterpHeld())
+    held_since = now;
+  if (MenuClimbs())
+    ;  // as it was at normal speed
+  else if (!MenuInterpHeld())
+    s_time_to_spare = share > 0.6;
+  else if (s_time_to_spare)
+    s_time_to_spare = share > 0.25;
+  else
+    s_time_to_spare = share > 0.4 && now - held_since > std::chrono::seconds(1);
   static const bool trace = std::getenv("SKIES_SOUND_TRACE") != nullptr;
   static bool was_held = false;
   if (trace && MenuInterpHeld() != was_held)
     Log("[interp] battle or field at speed %s, the game's thread slept %.0f%%\n", was_held ? "ends" : "starts", share * 100);
   was_held = MenuInterpHeld();
-  return InterpSwitchSmooth() && Mode() == 1 && MenuBattleHeld() && Throttled() && VideoThreaded();
+  return InterpSwitchSmooth() && s_time_to_spare && Mode() == 1 && MenuBattleHeld() && Throttled() && VideoThreaded();
 }
 
-// Whether 60 fps may bridge the switches: only with time to spare (a phone or a Steam Deck needs its processor there)
-bool InterpSwitchSmooth()
+// Whether 60 fps may stay on the way up to 2x: only with time to spare (a phone or a Steam Deck needs its processor there).
+// 55% at normal speed leaves about a fifth at the climb's last step.
+bool InterpClimbSpare()
 {
-  static const bool on = [] {
-    const char* env = std::getenv("SKIES_INTERP_SWITCH");
-    return !env || env[0] != '0';
-  }();
-  return on && s_time_to_spare;
+  return InterpSwitchSmooth() && s_slept_share > 0.55;
 }
 
 InterpHandoff InterpFrameEndGame()

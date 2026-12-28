@@ -6,13 +6,15 @@
 // card as one image (a 2043-block card is 16 MB): the current game's GCI files are laid out in it
 // at startup, the SDK's CARD library reads and programs it as flash, and a flush walks the newest
 // directory + block map and writes back every save that changed (a save that is gone becomes
-// <file>.deleted, as Dolphin does). Flushes run one guest second after the last block write, and
-// at exit.
+// <file>.deleted, as Dolphin does). Flushes run 20 ms of guest time after the last block write if the save is
+// whole by then (SaveWhole), else a second after it, and at exit.
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "host.h"
 #include "state.h"
 
 #include <algorithm>
+#include <chrono>
+#include <cstdlib>
 #include <cstring>
 #include <ctime>
 #include <filesystem>
@@ -44,7 +46,10 @@ constexpr u8 MC_STATUS_BUSY = 0x80, MC_STATUS_UNLOCKED = 0x40, MC_STATUS_ERASEER
              MC_STATUS_PROGRAMEERROR = 0x08, MC_STATUS_READY = 0x01;
 constexpr u32 READ_CYCLES_PER_BYTE = CPU_HZ / (512 * 1024);
 constexpr u32 WRITE_CYCLES_PER_BYTE = CPU_HZ / static_cast<u32>(96.125f * 1024.0f);
-constexpr u64 FLUSH_DELAY = CPU_HZ;  // one guest second after the last write
+constexpr u64 FLUSH_DELAY = CPU_HZ;  // one guest second after the last write: whatever the card holds
+// Before that only whole saves: on the disk before the game says so. An app that is left (Android) stands still and may be ended
+// without a word, so nothing may wait here for a later moment.
+constexpr u64 FLUSH_SOON = CPU_HZ / 50;
 
 enum Command : u8
 {
@@ -77,6 +82,7 @@ u8 s_interrupt_switch = 0;
 bool s_interrupt_set = false;
 u8 s_program[128];
 u64 s_last_access = 0;  // guest cycles at the last chip select
+u64 s_last_write = 0;   // and at the last write (not in a state: only looked at after a write of this run)
 
 // Saves known to be on disk: identity (game code, maker, file name) -> file and its contents.
 struct SaveFile
@@ -85,6 +91,25 @@ struct SaveFile
   std::vector<u8> bytes;  // the GCI as last read or written
 };
 std::map<std::string, SaveFile> s_files;
+std::map<std::string, std::vector<u8>> s_kept;  // the file each save last had put aside (KeepAside): not twice while a write fails
+
+// A save the disk didn't take: tried again every RETRY from CardFrameEnd. On the wall clock and in no
+// save state: a state holding the retry would put its old card over a newer save.
+enum class Result
+{
+  Good,
+  Failed,
+  Middle,  // a save half written on the card: neither
+};
+constexpr std::chrono::seconds RETRY{10};
+bool s_dirty = false;    // the game wrote to the card since the last good flush
+bool s_unsaved = false;  // the last flush failed
+bool s_told = false;     // the player knows about this one
+bool s_no_older = false;  // a save that failed has no file yet
+bool s_second = false;     // a save went into a file of its own (Flush): to be told
+bool s_no_folder = false;  // the card's folder can't be used: said at the first picture
+std::chrono::steady_clock::time_point s_retry_at{};
+u32 s_written = 0, s_failed = 0, s_retried = 0;
 
 void Put16(u8* p, u16 v)
 {
@@ -174,21 +199,39 @@ bool ReadFile(const fs::path& path, std::vector<u8>& out)
   return true;
 }
 
-bool WriteFileAtomic(const fs::path& path, const std::vector<u8>& bytes)
+// SKIES_CARD_FAIL=N: the first N writes fail (tests)
+bool TestFail()
+{
+  static int s_left = [] {
+    const char* v = std::getenv("SKIES_CARD_FAIL");
+    return v ? std::atoi(v) : 0;
+  }();
+  return s_left > 0 && s_left-- > 0;
+}
+
+bool WriteStaged(const fs::path& path, const std::vector<u8>& bytes)
 {
   const fs::path staged = path.string() + ".tmp";
+  std::error_code ec;
+  bool wrote = false;
   {
     std::ofstream f(staged, std::ios::binary | std::ios::trunc);
-    if (!f)
-      return false;
     f.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
     f.close();  // writes the rest: a full disk shows here
-    if (!f)
-      return false;
+    wrote = static_cast<bool>(f);
   }
-  std::error_code ec;
-  fs::rename(staged, path, ec);
+  if (!wrote)
+  {
+    fs::remove(staged, ec);  // closed by now: Windows can't remove an open file
+    return false;
+  }
+  fs::rename(staged, path, ec);  // if only this fails the .tmp stays: it is the whole new save
   return !ec;
+}
+
+bool WriteFileAtomic(const fs::path& path, const std::vector<u8>& bytes)
+{
+  return !TestFail() && WriteStaged(path, bytes);
 }
 
 // Memcard::InitializeHeaderData: the serial is the SRAM flash ID scrambled by the format time.
@@ -234,6 +277,157 @@ void SetSramFlashId(u8* sram, const u8* header)
   sram[0x3E] = sum ^ 0xFF;
 }
 
+// A free name for a file put aside: NAME.gci.replaced, then .replaced2, .replaced3 ... Never .gci at the end: no start loads
+// one, or offers it as the newest save. None is ever written over or deleted.
+fs::path AsideName(const fs::path& name, const char* ending)
+{
+  std::error_code ec;
+  fs::path kept = name.string() + ending;
+  for (int n = 2; fs::exists(fs::symlink_status(kept, ec)); ++n)
+    kept = name.string() + ending + std::to_string(n);
+  return kept;
+}
+
+// The same save, but for the card block it begins at (LoadFolder gives each a new one)
+bool SameSave(const std::vector<u8>& a, const std::vector<u8>& b)
+{
+  return a.size() == b.size() && a.size() >= DENTRY_SIZE && std::equal(a.begin(), a.begin() + 0x36, b.begin()) &&
+         std::equal(a.begin() + 0x38, a.end(), b.begin() + 0x38);
+}
+
+// SKIES_CARD_KEEP_FAIL=N: the first N files can't be put aside (tests)
+bool TestKeepFail()
+{
+  static int s_left = [] {
+    const char* v = std::getenv("SKIES_CARD_KEEP_FAIL");
+    return v ? std::atoi(v) : 0;
+  }();
+  return s_left > 0 && s_left-- > 0;
+}
+
+// The file a save is about to be written over isn't the one this run knows: a loaded state took the card back to an older time.
+// It is copied beside itself first. False when that didn't work: then nothing may be written over it.
+bool KeepAside(const fs::path& path, const std::string& id, const std::vector<u8>& there)
+{
+  const auto last = s_kept.find(id);
+  if (last != s_kept.end() && last->second == there)
+    return true;
+  const fs::path kept = AsideName(path, ".replaced");
+  if (TestKeepFail() || !WriteStaged(kept, there))
+  {
+    Log("[card] %s is there from another time and can't be put aside\n", path.filename().string().c_str());
+    return false;
+  }
+  std::error_code ec, ignored;
+  const fs::file_time_type date = fs::last_write_time(path, ec);
+  if (!ec)
+    fs::last_write_time(kept, date, ignored);
+  s_kept[id] = there;
+  Log("[card] %s is there from another time: kept as %s\n", path.filename().string().c_str(),
+      kept.filename().string().c_str());
+  return true;
+}
+
+// The game makes a save in steps: the old one is deleted, a new one created, filled, and at the very end its entry gets the
+// picture and the text (docs/save.md of the decomp). Only then it is whole: the text's place is set, and the XOR over its data is
+// right. A file of another shape (none is known) counts as whole.
+bool SaveWhole(const std::vector<u8>& bytes)
+{
+  constexpr size_t PAYLOAD = DENTRY_SIZE + 0x1440, PAYLOAD_SIZE = 0x3200;
+  const char* const name = reinterpret_cast<const char*>(bytes.data() + 8);
+  if (bytes.size() != DENTRY_SIZE + 3 * size_t(BLOCK_SIZE) ||
+      (std::strncmp(name, "SA_LEGENDS.", 11) != 0 && std::strncmp(name, "EA_LEGEND.", 10) != 0))
+    return true;
+  if (BE32(bytes.data() + 0x3C) == 0xFFFFFFFF || std::memcmp(bytes.data() + PAYLOAD, "EA_LEGEND v1.01", 16) != 0)
+    return false;
+  u32 sum = 0;
+  for (size_t at = 0; at < PAYLOAD_SIZE; at += 4)
+    sum ^= BE32(bytes.data() + PAYLOAD + at);
+  return sum == 0;
+}
+
+// Up to v0.95.1 a save made after an older state was loaded could land in a second file, the save's own name with one more 0
+// at the end (...LEGENDS.0000.gci), and the next start took the first of the two: the old one
+bool HasExtraZeros(const fs::path& path, const std::string& own_name)
+{
+  const std::string own = fs::path(own_name).stem().string(), stem = path.stem().string();
+  return path.extension() == ".gci" && stem.size() > own.size() && stem.size() <= own.size() + 10 &&
+         stem.compare(0, own.size(), own) == 0 && stem.find_first_not_of('0', own.size()) == std::string::npos;
+}
+
+// Two such files of one save: the newer one gets the save's own name, the other is kept beside it as .older. Nothing is
+// deleted. The file's date decides. The time inside the save can't: after a state was loaded the game's clock goes on from
+// the state's time, so the newer save may hold the earlier time. Only files dated within 10 seconds of each other (a folder
+// that was copied) go by the time inside.
+void MergeDoubles(const std::string& game_code)
+{
+  struct Copy
+  {
+    fs::path path;
+    fs::file_time_type date;
+    u32 stamp;
+  };
+  std::map<std::string, std::vector<Copy>> saves;  // the save's own file name -> its files
+  std::error_code ec;
+  for (const auto& entry : fs::directory_iterator(s_folder, ec))
+  {
+    std::error_code file_ec;
+    if (!entry.is_regular_file(file_ec) || entry.path().extension() != ".gci")
+      continue;
+    u8 dentry[DENTRY_SIZE];
+    std::ifstream f(entry.path(), std::ios::binary);
+    if (!f.read(reinterpret_cast<char*>(dentry), DENTRY_SIZE) || std::memcmp(dentry, game_code.data(), 4) != 0)
+      continue;
+    const u16 count = BE16(dentry + 0x38);
+    if (count == 0 || fs::file_size(entry.path(), file_ec) != DENTRY_SIZE + size_t(count) * BLOCK_SIZE)
+      continue;
+    const std::string own = GciName(dentry);
+    if (entry.path().filename() != fs::path(own) && !HasExtraZeros(entry.path(), own))
+      continue;
+    const fs::file_time_type date = entry.last_write_time(file_ec);
+    if (file_ec)
+      return;  // no date, no choice: all stays as it is
+    saves[own].push_back({entry.path(), date, BE32(dentry + 0x28)});
+  }
+  const auto newer = [](const Copy& a, const Copy& b) {
+    constexpr std::chrono::seconds CLOSE{10};
+    if (a.date > b.date ? a.date - b.date > CLOSE : b.date - a.date > CLOSE)
+      return a.date > b.date;
+    return a.stamp > b.stamp;
+  };
+  for (const auto& [own, copies] : saves)
+  {
+    const fs::path name = s_folder / own;
+    if (copies.size() == 1 && copies[0].path == name)
+      continue;
+    const Copy* best = &copies[0];
+    for (const Copy& copy : copies)
+      if (newer(copy, *best))
+        best = &copy;
+    // A file with the save's own name goes aside even when it wasn't counted above (cut short): nothing is written over
+    std::vector<fs::path> aside;
+    if (best->path != name && fs::exists(name, ec))
+      aside.push_back(name);
+    for (const Copy& copy : copies)
+      if (&copy != best && copy.path != name)
+        aside.push_back(copy.path);
+    bool moved = true;
+    for (const fs::path& path : aside)
+    {
+      const fs::path kept = AsideName(name, ".older");
+      fs::rename(path, kept, ec);
+      moved = moved && !ec;
+      Log("[card] two files of one save: %s is the older one, kept as %s%s%s\n", path.filename().string().c_str(),
+          kept.filename().string().c_str(), ec ? ", failed: " : "", ec ? ec.message().c_str() : "");
+    }
+    if (best->path == name || !moved)
+      continue;
+    fs::rename(best->path, name, ec);  // if this fails it is loaded under its longer name, and the next start tries again
+    Log("[card] %s is the newer one, now %s%s%s\n", best->path.filename().string().c_str(), own.c_str(),
+        ec ? ", failed: " : "", ec ? ec.message().c_str() : "");
+  }
+}
+
 // Lays out the folder's saves for this game, as GCMemcardDirectory's constructor with
 // "current game only" on; saves of other games stay untouched in the folder.
 void LoadFolder(const std::string& game_code)
@@ -246,6 +440,7 @@ void LoadFolder(const std::string& game_code)
   u16 free_blocks = static_cast<u16>(CARD_BLOCKS - SYSTEM_BLOCKS);
   u16 last = SYSTEM_BLOCKS - 1;
 
+  MergeDoubles(game_code);
   std::vector<fs::path> names;
   std::error_code ec;
   for (const auto& entry : fs::directory_iterator(s_folder, ec))
@@ -305,10 +500,29 @@ void LoadFolder(const std::string& game_code)
   std::memcpy(Block(4), bat, BLOCK_SIZE);
 }
 
-void Flush()
+// Another file name for a save that must not go over the file with its own name: one more 0. MergeDoubles puts that right at
+// the next start, by the files' dates. Empty: none is free.
+fs::path SecondName(const fs::path& own)
+{
+  std::error_code ec;
+  fs::path path = own;
+  for (int j = 0; j < 10; ++j)
+  {
+    path = path.parent_path() / (path.stem().string() + "0.gci");
+    if (!fs::exists(fs::symlink_status(path, ec)))
+      return path;
+  }
+  return {};
+}
+
+// early: the last write is less than a second old, so the game may be in the middle of a save. Then nothing half made goes to
+// the disk, and no file goes away.
+Result Flush(bool early)
 {
   if (!s_present)
-    return;
+    return Result::Good;
+  Result result = Result::Good;
+  s_no_older = false;
   // The live copies are the ones with the higher update counter (GCMemcardDirectory::SyncSaves).
   const u8* dir = static_cast<s16>(BE16(Block(1) + 0x1FFA)) > static_cast<s16>(BE16(Block(2) + 0x1FFA))
                       ? Block(1)
@@ -342,28 +556,63 @@ void Flush()
     if (!ok || block != 0xFFFF)
     {
       // a save mid-update (directory and block map out of step): keep the old file
-      Log("[card] save %u: block chain doesn't match its %u blocks, not written\n", i, count);
+      if (!early)
+        Log("[card] save %u: block chain doesn't match its %u blocks, not written\n", i, count);
+      if (result == Result::Good)
+        result = Result::Middle;
       continue;
     }
     auto it = s_files.find(id);
     if (it != s_files.end() && it->second.bytes == bytes)
       continue;
-    fs::path path;
-    if (it != s_files.end())
-      path = it->second.path;
-    else
+    if (early && !SaveWhole(bytes))
     {
-      path = s_folder / GciName(dentry);
-      for (int j = 0; fs::exists(path) && j < 10; ++j)
-        path = path.parent_path() / (path.stem().string() + "0.gci");
+      if (result == Result::Good)
+        result = Result::Middle;
+      continue;
     }
-    if (WriteFileAtomic(path, bytes))
+    const fs::path own = it != s_files.end() ? it->second.path : s_folder / GciName(dentry);
+    fs::path path = own;
+    // A state from before this file's time was loaded: the file is another one than this run knows, or not known at all.
+    // The new save goes over it, as on a card, and the old one is kept beside it.
+    std::error_code ec;
+    const bool there_is_one = fs::status(own, ec).type() != fs::file_type::not_found;  // (can't tell: yes)
+    bool second = false;  // the old file couldn't be kept: the new save goes beside it
+    if (there_is_one)
     {
+      std::vector<u8> there;
+      const bool read = ReadFile(own, there);
+      if (!read || it == s_files.end() || !SameSave(there, it->second.bytes))
+        second = !read || there.size() < DENTRY_SIZE || Identity(there.data()) != id || !KeepAside(own, id, there);
+    }
+    if (second)
+      path = SecondName(own);
+    if (!path.empty() && WriteFileAtomic(path, bytes))
+    {
+      ++s_written;
       Log("[card] wrote %s (%u blocks)\n", path.filename().string().c_str(), count);
+      if (second)
+        Log("[card] the old %s stays, the new save is in a file of its own\n", own.filename().string().c_str());
+      s_second |= second;
+      if (const std::string name = GciName(dentry); HasExtraZeros(path, name))
+      {
+        // MergeDoubles goes by the dates, and by the game's own clock when they are close: that one went back with the state
+        const fs::file_time_type old = fs::last_write_time(s_folder / name, ec);
+        std::error_code date_ec;
+        const fs::file_time_type now = fs::last_write_time(path, date_ec);
+        if (!ec && !date_ec && now < old + std::chrono::seconds(12))
+          fs::last_write_time(path, old + std::chrono::seconds(12), date_ec);
+      }
       s_files[id] = {path, std::move(bytes)};
     }
     else
-      Log("[card] couldn't write %s\n", path.string().c_str());
+    {
+      ++s_failed;
+      s_no_older |= !there_is_one;
+      result = Result::Failed;
+      Log("[card] couldn't write %s (failure %u)\n",
+          (s_failed == 1 ? own : own.filename()).string().c_str(), s_failed);
+    }
   }
   for (auto it = s_files.begin(); it != s_files.end();)
   {
@@ -372,25 +621,67 @@ void Flush()
       ++it;
       continue;
     }
+    if (early)  // the game deletes a save just before it makes it anew
+    {
+      if (result == Result::Good)
+        result = Result::Middle;
+      ++it;
+      continue;
+    }
     std::error_code ec;
-    const fs::path deleted = it->second.path.string() + ".deleted";
-    fs::remove(deleted, ec);
+    const fs::path deleted = AsideName(it->second.path, ".deleted");
     fs::rename(it->second.path, deleted, ec);
-    Log("[card] save deleted: %s -> .deleted\n", it->second.path.filename().string().c_str());
+    Log("[card] save deleted: %s -> .deleted%s%s\n", it->second.path.filename().string().c_str(),
+        ec ? ", failed: " : "", ec ? ec.message().c_str() : "");
     it = s_files.erase(it);
   }
+  if (result == Result::Good)
+    s_dirty = false;
+  return result;
+}
+
+bool Early()
+{
+  return s_dirty && Now() - s_last_write < FLUSH_DELAY;
+}
+
+Result FlushAndTell()
+{
+  const Result result = Flush(Early());
+  if (result == Result::Good)
+  {
+    if (s_unsaved)
+      MenuMessage("Your save is on the disk now.", 4000);
+    s_unsaved = false;
+    return result;
+  }
+  s_retry_at = std::chrono::steady_clock::now() + RETRY;
+  if (result == Result::Middle)
+    return result;
+  s_unsaved = true;
+  if (s_told)
+    return result;
+  s_told = true;
+  MenuMessage("Your save is NOT on the disk. Is the disk full?", 10000);
+  MenuMessage("Free some space. The game tries again by itself.", 10000);
+  return result;
 }
 
 void FlushEvent(u64)
 {
-  Flush();
+  s_told = false;  // a new save of the player's: worth a new message
+  const bool early = Early();
+  if (FlushAndTell() == Result::Middle && early)  // not whole yet
+    Schedule(EV_CARD_FLUSH, FLUSH_DELAY - (Now() - s_last_write), FlushEvent);
 }
 
 void NoteWrite(u32 address, u32 length)
 {
+  s_dirty = true;
+  s_last_write = Now();
   // GCMemcardDirectory flushes after a write that ends a block
   if ((address + length) % BLOCK_SIZE == 0)
-    Schedule(EV_CARD_FLUSH, FLUSH_DELAY, FlushEvent);
+    Schedule(EV_CARD_FLUSH, FLUSH_SOON, FlushEvent);
 }
 
 void CardRead(u32 address, u32 length, u8* out)
@@ -429,6 +720,7 @@ bool CardInsert(const std::string& user_dir, const std::string& game_id, u8* sra
 {
   s_present = false;
   s_files.clear();
+  s_kept.clear();
   if (user_dir.empty() || game_id.size() < 4)
     return false;
   const char region = game_id[3];
@@ -439,6 +731,7 @@ bool CardInsert(const std::string& user_dir, const std::string& game_id, u8* sra
   if (!fs::is_directory(s_folder))
   {
     Log("[card] %s is not a folder; no memory card\n", s_folder.string().c_str());
+    s_no_folder = true;
     return false;
   }
   s_card.assign(CARD_BYTES, 0xFF);
@@ -525,6 +818,10 @@ void CardDoState(StateIO& p)
       break;
     }
     file.path = s_folder / leaf;
+    // A state of v0.95.1 or older may know the save by its name with one more 0 (MergeDoubles): the next save would hide there
+    if (file.bytes.size() >= DENTRY_SIZE)
+      if (const std::string own = GciName(file.bytes.data()); HasExtraZeros(leaf, own))
+        file.path = s_folder / own;
     s_files[key] = std::move(file);
   }
 }
@@ -568,10 +865,77 @@ double CardSecondsSinceLastAccess()
   return static_cast<double>(Now() - s_last_access) / CPU_HZ;
 }
 
-void CardShutdown()
+// Each frame, game thread
+void CardFrameEnd()
+{
+  if (s_no_folder)
+  {
+    s_no_folder = false;
+    MenuMessage("No memory card: the save folder can't be used.", 10000);
+  }
+  if (s_second)
+  {
+    s_second = false;
+    MenuMessage("Your old save couldn't be copied. The new save is in a file of its own.", 8000);
+  }
+  if (!s_unsaved || !s_present || g_state_request || IsScheduled(EV_CARD_FLUSH) ||
+      CardSecondsSinceLastAccess() < 2.0 || std::chrono::steady_clock::now() < s_retry_at)
+    return;
+  ++s_retried;
+  FlushAndTell();
+}
+
+// A state is about to be loaded, its card over this one: what the game saved in the last second goes to the disk first
+void CardBeforeStateLoad()
+{
+  if (s_dirty || s_unsaved)
+    s_unsaved = Flush(Early()) == Result::Failed;
+}
+
+// A state was loaded: the card is another one now, and stays off the disk until the game writes to it. Also when it was
+// made in the second after a save: that flush would put the old save over a newer one
+void CardStateLoaded()
 {
   Deschedule(EV_CARD_FLUSH);
-  Flush();
+  if (s_unsaved)
+    Log("[card] a state was loaded over a save that never reached the disk\n");
+  s_unsaved = s_dirty = s_told = false;
+}
+
+void CardShutdown()
+{
+  // Not for a loaded state's card the game hasn't written to: it may be older than the file
+  const bool waiting = s_dirty || s_unsaved || IsScheduled(EV_CARD_FLUSH);
+  Deschedule(EV_CARD_FLUSH);
+  if (waiting)
+  {
+    const Result result = Flush(Early());
+    if (result == Result::Middle)
+      Log("[card] closed in the middle of a save: the file from before stays\n");
+    s_unsaved = result == Result::Failed || (result == Result::Middle && s_unsaved);
+  }
+  if (s_present)
+    Log("[card] saves written %u, failed %u, tried again %u, still missing %d\n", s_written, s_failed,
+        s_retried, s_unsaved ? 1 : 0);
+}
+
+bool CardUnsaved()
+{
+  return s_unsaved;
+}
+
+// The last chance, after the player made room (main.cpp)
+bool CardTryAgain()
+{
+  ++s_retried;
+  s_unsaved = Flush(Early()) == Result::Failed;
+  Log("[card] last try: %s\n", s_unsaved ? "failed" : "written");
+  return !s_unsaved;
+}
+
+bool CardOlderSaveKept()
+{
+  return !s_no_older;
 }
 
 bool CardPresent()

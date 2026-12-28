@@ -118,8 +118,18 @@ void PiWrite(u32 offset, u32 value)
     }
     return;
   case 0x24:
+  {
+    // OSResetSystem's restart (B, X and Start on the disc error screen): 3, then 0, then a loop without end. Only bit 0:
+    // bit 2 is the drive's own reset
+    const bool restart = (s_reset_code & 1) != 0 && (value & 1) == 0;
     s_reset_code = value;
+    if (restart)
+    {
+      Log("[pi] the game restarts the console: starting again\n");
+      RequestRestart();
+    }
     return;
+  }
   default:
     Log("[pi] write %03x = %08x\n", offset, value);
     return;

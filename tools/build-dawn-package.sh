@@ -31,7 +31,10 @@ else
   if [ ! -d "$SRC/.git" ]; then
     git clone --filter=blob:none https://github.com/encounter/dawn "$SRC"
     git -C "$SRC" checkout --detach "$REF"
-    git -C "$SRC" -c user.name=build -c user.email=build@localhost am "$ROOT"/patches/dawn/*.patch
+    # (the commit's id goes into Dawn's shader cache key: without a date of its own the same patches give the same id, and
+    # players keep their prepared shaders over an update)
+    git -C "$SRC" -c user.name=build -c user.email=build@localhost am --committer-date-is-author-date \
+      "$ROOT"/patches/dawn/*.patch
   fi
 fi
 # The patches must be in the tree: for each file a patch changes, the first line it adds there appears in it
@@ -45,6 +48,8 @@ for p in "$ROOT"/patches/dawn/*.patch; do
                 file != "" && /^\+[^+]/ { print file "\t" substr($0, 2); file = "" }' "$p")
   [ "$checked" -gt 0 ] || { echo "$(basename "$p") adds no line to check" >&2; exit 1; }
 done
+
+echo "Dawn commit: $(git -C "$SRC" rev-parse HEAD)"
 
 # dawn-ci.cmake reads CMAKE_SYSTEM_NAME, so the target options come first (as in release.yml); LATE ones after
 # it override its values

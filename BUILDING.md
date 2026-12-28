@@ -317,14 +317,19 @@ GitHub Actions builds every platform the same way:
   region's DOL patch, the target's line in `tools/codegen-targets.txt`, DolRecomp and its patches,
   the table generator, LLVM, the secrets repo's commit, the artifact key): in the Actions cache, and
   as an artifact named by that key for 30 days. A run whose inputs are unchanged reuses it, so a new
-  or changed target regenerates only its own code; the artifact is what lets a release tag (which
-  can't see `dev`'s cache) reuse what validate made. The `windows`, `linux`, `macos` and `android`
+  or changed target regenerates only its own code. The `windows`, `linux`, `macos` and `android`
   jobs build and upload a package each.
-- **`release.yml`** runs on a `v*` tag on a commit on `main`: it calls `validate.yml` in release mode
-  (version from the tag, a signed Android APK), refuses any package that holds a disc image, a DOL or
-  generated code, and publishes a GitHub Release with the packages (the Windows zip, the Linux tar.gz
-  and AppImage, the macOS app zip, the Android APK) and `SHA256SUMS.txt`. A tag
-  with a suffix (`v0.83.0-beta`) is a prerelease.
+- **`validate.yml` in release mode** (by hand on `dev`, `release: true` and `vname`, the version)
+  builds the packages players get: under that version, the Android APK minified and still unsigned.
+  They are kept for 30 days, with a list of the commit, the version and every SHA-256
+  (`package-list`). These are the files to test.
+- **`release.yml`** runs on a `v*` tag on a commit on `main`. It builds nothing: it takes the packages
+  of the green release-mode run of exactly that commit, compares commit, version and every SHA-256,
+  signs the Android APK, refuses any package that holds a disc image, a DOL or generated code, and
+  makes a GitHub Release with the packages (the Windows zip, the Linux tar.gz and AppImage, the macOS
+  app zip, the Android APK) and `SHA256SUMS.txt`. A tag with a suffix (`v0.83.0-beta`) is a
+  prerelease. Its switch `packages: build`, by hand on the tag, builds every package again instead
+  (it calls `validate.yml`).
 
 Neither runs on pull requests, so code from forks never reaches the secrets.
 
@@ -332,7 +337,8 @@ Neither runs on pull requests, so code from forks never reaches the secrets.
 and publishes by hand. (Until 2026-11-21 it also took prerelease tags on the `aurora-backend` branch, e.g.
 `v0.90.0-standalone.4`; that exception is gone, and the branch is frozen at `090d2b5`.)
 
-Secrets (in the `ci` environment, and `release` for signing; none at repository level):
+Secrets (in the `ci` environment, and `release` for signing, which only `release.yml`'s `android-sign` job
+uses; none at repository level):
 
 | Secret | What |
 |---|---|
@@ -340,11 +346,23 @@ Secrets (in the `ci` environment, and `release` for signing; none at repository 
 | `SOAL_ARTIFACT_KEY` | any long random string (encrypts the codegen artifact) |
 | `RELEASE_KEYSTORE_BASE64`, `RELEASE_STORE_PASSWORD`, `RELEASE_KEY_PASSWORD`, `RELEASE_KEY_ALIAS` | Android release signing (`tools/make-release-key.sh`, then `tools/set-release-secrets.sh`) |
 
-**Cutting a release:** work lands on `dev`; once `validate` is green there, `tools/release.sh VERSION
-SHA NOTES.md` fast-forwards `main` to that commit, tags it, waits for `release.yml` to publish and
-replaces the generated text with the release notes. The `android-sign` job waits for the owner's
-approval of the `release` environment (Actions page) before it signs. A tag on a commit validated
-within the last 30 days reuses its codegen, so the release takes about 25 minutes; otherwise it
-generates again (about 20 minutes more, all targets at once; before 2026-10-19 the targets ran one
-after another, 1.5 to 2 hours). Release notes say what this release adds or fixes, and link the
-README for everything else.
+**Cutting a release:**
+
+1. Work lands on `dev`, with the notes in `release/release-notes.md`. They say what this release adds
+   or fixes, and link the README for everything else.
+2. Start the release-mode run on that commit:
+   `gh workflow run validate.yml --ref dev -f release=true -f vname=VERSION` (no `v`). `dev` must stand
+   on the commit at that moment. It needs GitHub's Macs.
+3. Test its packages, each on its own platform. The Android APK has no signature yet: that one is
+   tested from the draft.
+4. `tools/release.sh check VERSION SHA` only looks: can this commit's packages be released?
+5. `tools/release.sh VERSION SHA` looks again, fast-forwards `main` to that commit, tags it and waits
+   for `release.yml`. When something doesn't fit it stops before `main` and the tag move. Stopped
+   later? The same command goes on where it was.
+6. The `android-sign` job waits for the owner's approval of the `release` environment (Actions page)
+   before it signs.
+7. Check the draft's files, then publish: `gh release edit vVERSION --draft=false`.
+
+Between 2 and 5 don't run `tools/setup-github-protection.sh`: it deletes every artifact, these packages
+too. They are gone after 30 days anyway: start a new release-mode run, or `tools/release.sh VERSION SHA
+--build`, the old way, which builds all of them again after the tag.

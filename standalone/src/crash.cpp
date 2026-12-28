@@ -203,7 +203,13 @@ void AbortHandler(int)
 }
 #else
 struct sigaction s_previous[32];
+#if defined(__ANDROID__)
+// SIGTRAP: __builtin_trap on arm64; SIGSYS: a system call Android forbids. debuggerd reports both as crashes too.
+constexpr int SIGNALS[] = {SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGABRT, SIGTRAP, SIGSYS};
+#else
 constexpr int SIGNALS[] = {SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGABRT};
+#endif
+std::atomic<int> s_mark_fd{-1};  // CrashMarkInto
 
 const char* SignalName(int sig)
 {
@@ -219,6 +225,10 @@ const char* SignalName(int sig)
     return "SIGFPE";
   case SIGABRT:
     return "SIGABRT";
+  case SIGTRAP:
+    return "SIGTRAP";
+  case SIGSYS:
+    return "SIGSYS";
   default:
     return "signal";
   }
@@ -269,6 +279,12 @@ void Handler(int sig, siginfo_t* info, void* context)
 {
   if (s_crashed.exchange(1) == 0)
   {
+    // Before the report, which can crash itself
+    if (const int mark = s_mark_fd.load(); mark >= 0)
+    {
+      const ssize_t ignored = write(mark, "crash", 5);
+      (void)ignored;
+    }
     char line[160];
     std::snprintf(line, sizeof(line), "[crash] %s (code %d) at address %p\n", SignalName(sig), info ? info->si_code : 0,
                   info ? info->si_addr : nullptr);
@@ -307,6 +323,24 @@ void Handler(int sig, siginfo_t* info, void* context)
 }
 #endif
 }  // namespace
+
+void CrashMarkInto(int fd)
+{
+#if defined(_WIN32)
+  (void)fd;
+#else
+  s_mark_fd.store(fd);
+#endif
+}
+
+void CrashTestAt(const char* point)
+{
+  const char* at = std::getenv("SKIES_CRASH_AT");
+  if (!at || std::strcmp(at, point) != 0)
+    return;
+  Log("[crash] SKIES_CRASH_AT=%s\n", point);
+  std::abort();
+}
 
 void CrashHandlerInstall(const std::string& logs_dir)
 {

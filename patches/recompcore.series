@@ -97,3 +97,6 @@ ini-full-disk
 android-picture-unset
 gxruntime-padded-base-strips
 aurora-intel-textures
+aurora-window-created
+string-file-full-disk
+aurora-vsync-fifo

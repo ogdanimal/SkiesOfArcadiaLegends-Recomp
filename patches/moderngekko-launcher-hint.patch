@@ -1,0 +1,22 @@
+diff --git a/tools/moderngekko_launcher.cpp b/tools/moderngekko_launcher.cpp
+index f71a989..0bc2c1e 100644
+--- a/tools/moderngekko_launcher.cpp
++++ b/tools/moderngekko_launcher.cpp
+@@ -3680,9 +3680,14 @@ int RunLauncher(int argc, char** argv, LauncherRestart* restart)
+         if (has_hint)
+         {
+           ImGui::PushFont(ui_font, 15.0f);
+-          draw->AddText(ImVec2(position.x + 35.0f * ui_scale,
+-                               position.y + item_padding + label_height - 2.0f * ui_scale),
+-                        ImGui::GetColorU32(LAUNCHER_STATUS), hint);
++          // On a dark plate: a long line reaches the art's bright clouds, where the scrim is thin
++          const ImVec2 at{position.x + 35.0f * ui_scale,
++                          position.y + item_padding + label_height - 2.0f * ui_scale};
++          const ImVec2 room = ImGui::CalcTextSize(hint);
++          draw->AddRectFilled(ImVec2(at.x - 6.0f * ui_scale, at.y),
++                              ImVec2(at.x + room.x + 6.0f * ui_scale, at.y + room.y + 2.0f * ui_scale),
++                              IM_COL32(6, 12, 28, 185), 4.0f * ui_scale);
++          draw->AddText(at, ImGui::GetColorU32(LAUNCHER_STATUS), hint);
+           ImGui::PopFont();
+         }
+         if (!pressed)

@@ -1,5 +1,31 @@
 # Handoff: releases (Windows, Linux, macOS, Android)
 
+## How a release goes since v0.95.2 (2026-12-27) [not run yet: v0.95.2 is the first]
+
+The files players get are the files that were tested. The steps are in `BUILDING.md`, *Cutting a release*. In short:
+
+1. The owner says yes to a build. Then the release-mode run on `dev`: `gh workflow run validate.yml --ref dev -f release=true -f vname=VERSION`.
+2. Test its packages (30 days). Write the run's number down here.
+3. `tools/release.sh check VERSION SHA`, then, with the owner's word for push and tag, `tools/release.sh VERSION SHA`.
+4. The run waits at `android-sign`. The owner approves it, or says so for this one release.
+5. Check the draft (*Release checks* below), then the owner's word to publish.
+
+**Before approving `android-sign`:**
+
+- The run is `release.yml` on the tag, at the expected commit.
+- The job `packages` is green. Its summary names the run that was tested and the five SHA-256s: compare the run's number with step 2.
+- Only `android-sign` waits. It asks a few minutes after the tag now, not after half an hour.
+
+**The draft check** (*Release checks* below) stays the owner's rule, for every platform. What is new:
+
+- Windows, Linux and macOS: compare `SHA256SUMS.txt` with the tested files first. The same sum = the same file. Whether that is enough for these three is the owner's to say.
+- Android is signed after the test, so its full check on a device is always needed.
+- `--build` makes new files: then every platform is tested from the draft, as before.
+
+**Don't run `tools/setup-github-protection.sh` between the test and the release:** it deletes every artifact, the tested packages too.
+
+Sections below this one tell how earlier releases went. Where they say that the tag builds the packages, that was before v0.95.2.
+
 ## Versions and the release path (the owner, 2026-11-21)
 
 "We drop the standalone addition and go back to normal versioning": no more `-standalone.N` tags. main, dev and

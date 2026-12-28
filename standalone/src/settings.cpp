@@ -119,32 +119,37 @@ struct IniFile
     dirty = true;
   }
 
-  void Save()
+  // False: the file keeps what it had, and the next save tries again
+  bool Save()
   {
     if (!dirty || path.empty())
-      return;
+      return true;
     std::error_code ec;
     std::filesystem::create_directories(path.parent_path(), ec);
     std::filesystem::path tmp = path;
     tmp += ".tmp";
+    bool wrote = false;
     {
       std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
       for (const std::string& line : lines)
         out << line << '\n';
       out.close();  // a full disk shows only once the buffer is written: the good file must stay then
-      if (!out)
-      {
-        Log("[settings] cannot write %s\n", tmp.string().c_str());
-        return;
-      }
+      wrote = static_cast<bool>(out);
+    }
+    if (!wrote)
+    {
+      Log("[settings] cannot write %s\n", tmp.string().c_str());
+      std::filesystem::remove(tmp, ec);
+      return false;
     }
     std::filesystem::rename(tmp, path, ec);
     if (ec)
     {
       Log("[settings] cannot replace %s: %s\n", path.string().c_str(), ec.message().c_str());
-      return;
+      return false;
     }
     dirty = false;
+    return true;
   }
 };
 
@@ -215,7 +220,12 @@ void SettingSetString(SettingFile file, const char* section, const char* key, co
 
 void SettingsSave()
 {
+  bool saved = true;
   for (IniFile& f : s_files)
-    f.Save();
+    saved = f.Save() && saved;
+  static bool s_told = false;  // once, until a save works again
+  if (!saved && !s_told)
+    MenuMessage("Settings can't be saved. Is the disk full?", 5000);
+  s_told = !saved;
 }
 }  // namespace host
