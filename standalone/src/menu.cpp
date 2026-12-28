@@ -1597,11 +1597,23 @@ void ScaleDrops(std::array<u16, 4>& chances, int percent)
 
 void WriteDrops()
 {
+  // The log's proof that the setting acts: each fight's records once, while it isn't Normal
+  static std::array<u32, 8> s_told{};
+  static int s_told_percent = 100;
   const u32 state = Read32(BATTLE_STATE);
   if (Read32(GAME_MODE) != 7 || state < 4 || state > 7)
+  {
+    s_told = {};
     return;
+  }
   const auto in_ram = [](u32 p) { return p >= 0x80000000 && p < 0x817FF000 && p % 4 == 0; };
   const int percent = std::clamp(Get(ITEM_DROPS), 100, DROPS_ALWAYS);
+  if (percent != s_told_percent)
+  {
+    s_told = {};
+    s_told_percent = percent;
+  }
+  std::string told;
   for (u32 unit = 4; unit < 12; ++unit)
   {
     const u32 record = Read32(BATTLE_UNITS + unit * 4);
@@ -1616,7 +1628,26 @@ void WriteDrops()
     for (u32 i = 0; i < 4; ++i)
       if (after[i] != before[i])
         Write16(enemy + 0x72 + i * 6, after[i]);
+    // Enemies of a kind share one record
+    if (percent == 100 || std::find(s_told.begin(), s_told.end(), enemy) != s_told.end())
+      continue;
+    s_told[unit - 4] = enemy;
+    told += (told.empty() ? "" : ";") + (" unit " + std::to_string(unit));
+    bool any = false;
+    for (u32 i = 0; i < 4; ++i)
+    {
+      if (after[i] == 0xFFFF)
+        continue;
+      const int now = after[i] & 0xFF, own = after[i] >> 8 ? after[i] >> 8 : now;
+      told += (any ? ", item " : ": item ") + std::to_string(Read16(enemy + 0x76 + i * 6)) + " " + std::to_string(own) +
+              "% > " + std::to_string(now) + "%";
+      any = true;
+    }
+    if (!any)
+      told += ": no item";
   }
+  if (!told.empty())
+    LogLater("[drops] %s:%s\n", percent >= DROPS_ALWAYS ? "Always" : "More often", told.c_str());
 }
 
 bool InBattle()
@@ -3554,8 +3585,7 @@ void Draw(float scale)
       return {"Magic EXP", RateText(v.magic_exp), "Magic experience from battles, for learning new spells."};
     case Option::ItemDrops:
       return {"Item drops", v.item_drops >= DROPS_ALWAYS ? "Always" : v.item_drops > 100 ? "More often" : "Normal",
-              "How often beaten enemies leave an item. Always: each enemy that has one. Rare items stay the rarer "
-              "ones. Not for ship battles."};
+              "How often beaten enemies leave an item. Rare items stay rarer. Not for ship battles."};
     case Option::Invincible:
       return {"Invincible", v.invincible ? "On" : "Off",
               "Keeps HP and MP full. Change or clear its shortcut in Controls > Button mapping."};
