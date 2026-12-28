@@ -672,12 +672,13 @@ Result FlushAndTell()
 void FlushEvent(u64)
 {
   s_block_end = false;
-  s_told = false;  // a new save of the player's: worth a new message
   FlushAndTell();
 }
 
 void NoteWrite(u32 address, u32 length)
 {
+  if (Now() - s_last_write > FLUSH_DELAY)
+    s_told = false;  // a new save of the player's: worth a new message, but one only, not one for each of its blocks
   s_dirty = true;
   s_last_write = Now();
   // GCMemcardDirectory flushes after a write that ends a block
@@ -709,7 +710,6 @@ void CmdDone(u64)
   if (s_block_end)
   {
     s_block_end = false;
-    s_told = false;
     if (FlushAndTell() != Result::Middle)  // else not whole yet: the event looks again
       Deschedule(EV_CARD_FLUSH);
   }
