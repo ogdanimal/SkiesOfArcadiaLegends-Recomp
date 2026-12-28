@@ -250,6 +250,8 @@ struct GpRegisters
 void DffSnapshot(GpRegisters& out);
 const u32* DffBp();
 const u32* DffCp();
+const u32* DffXfMem();
+const u32* DffXfRegs();  // from 0x1000
 // The registers as the FIFO commands that set them (no draw done, tokens, copies or TMEM loads)
 void DffRegisterCommands(const GpRegisters& regs, std::vector<u8>& fifo);
 // interp60.cpp: 60 fps, the Dolphin build's frame interpolation (VideoCommon/FrameInterpolator).

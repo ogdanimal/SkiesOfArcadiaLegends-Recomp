@@ -37,6 +37,7 @@
 // SKIES_INTERP_LOCAL_SNAP (a jump snaps its object, or nearby object-less draws, not every draw with its texture),
 // SKIES_INTERP_CAMERA_PAIR (an object's alike pieces paired again by its motion or the camera's),
 // SKIES_INTERP_NEW_PIECES (pieces of the map that just came into the picture move with it),
+// SKIES_INTERP_NEWCOMERS (=0 off: pieces that follow no object take the camera's motion, MoveNewcomers),
 // SKIES_INTERP_COPIES (a trail's newest copy comes out of the one before it),
 // SKIES_INTERP_COLOURS (=0 off, or a mask, default 31: 4 direct vertex colours, 8 indexed colours and texture coordinates,
 // 16 direct texture coordinates, of paired draws blended like the positions, a coordinate that jumps (a flipbook cell) taking
@@ -152,6 +153,8 @@ struct Prim
     u8 off = 0xFF, elems = 0, format = 0, frac = 0;
   };
   TexAttr tex[4];
+  // [Skies] In perspective and under the unit matrix: its positions are the view's (noted for NewcomersMode only)
+  bool in_view = false;
 };
 
 // Vertex array data a draw reads by index, copied when it was drawn.
@@ -400,6 +403,36 @@ u32 SparkOf(u32 task)
   }
   return size;
 }
+
+// SKIES_INTERP_NEWCOMERS: 0 off, 1 (the default) a piece that just came into the picture and follows no object takes the
+// camera's motion (NewcomersMode), 2 the same and each picture's pieces in the log, 3 only the log: nothing moves
+int NewcomersMode()
+{
+  static const int mode = [] {
+    const char* env = std::getenv("SKIES_INTERP_NEWCOMERS");
+    return env ? std::clamp(std::atoi(env), 0, 3) : 1;
+  }();
+  return mode;
+}
+
+// Snow, storms and rain by the function of their object, which stay out of it (yuki, its flakes, fldRain, fldStorm1,
+// fldStorm2, stormgrd in the game's behaviour table)
+bool IsWeather(u32 func)
+{
+  static constexpr std::array<u32, 6> USA{0x8010361C, 0x801034BC, 0x8011A2D4, 0x800DCB78, 0x800C7398, 0x8019C190};
+  static constexpr std::array<u32, 6> EUR{0x80103C80, 0x80103B20, 0x8011A938, 0x800DCFD0, 0x800C775C, 0x8019D454};
+  static constexpr std::array<u32, 6> JAP{0x801035FC, 0x8010349C, 0x8011A2B4, 0x800DCB64, 0x800C7380, 0x8019C2C8};
+  const u8 code = DiscHeader()[3];
+  const std::array<u32, 6>& list = code == 'P' ? EUR : code == 'J' ? JAP : USA;
+  return std::find(list.begin(), list.end(), func) != list.end();
+}
+
+// What became of the pieces without a partner or a motion (SKIES_INTERP_NEWCOMERS), since the last lines in the log
+enum Newcomer : u32 { NEW_MOVED, NEW_FLAT, NEW_WEATHER, NEW_SHEET, NEW_AGAINST, NEW_COUNT };
+constexpr const char* NEWCOMER_NAMES[NEW_COUNT] = {"moved", "flat or no object", "weather", "sheet", "own way"};
+u64 s_newcomers[NEW_COUNT] = {};
+u64 s_newcomers_first = 0;  // of the moved ones: nothing was known of their kind
+u64 s_newcomers_drawn = 0, s_newcomers_held = 0;  // moved in an in-between, or held back by their texture's group
 
 // The name an object's draws are paired by: its address, a spark's with its size (spread over the word)
 u32 PairName(const InterpObject& object)
@@ -1113,6 +1146,7 @@ struct BlendPlan
     float limit = 0.0f;  // the miss a draw that follows the motion stays within
     bool rigid = false;  // most points follow it as good as exactly: a map or a ship, not a body with limbs
     bool by_camera = false;  // [Skies] not the object's own: the camera's, which explains how most of it moved
+    bool newcomer = false;   // [Skies] the camera's, for a piece of an object without a motion (MoveNewcomers)
   };
   std::vector<Moved> moved;
   // SKIES_INTERP_STRICT (a test): the loads and draws that had no partner (new in the current frame), hidden
@@ -1412,6 +1446,136 @@ const FrameLists& ListsFor(const Frame& frame)
   }
   std::sort(lists.colours.begin(), lists.colours.end());
   return lists;
+}
+
+// [Skies] A piece that just came into the picture has no place in the picture before. When its object is large it follows
+// the object (move_with_object); of a small or new object (a rock in the sky, a puff of smoke) it stood where the NEXT
+// picture has it, half a step ahead of all else while the camera turns. Such a piece takes the motion between the game's
+// two views, as if it stood still in the world, when all of this holds:
+// - both views are known and of one mode, and it has neither a partner nor a motion;
+// - it belongs to an object and is drawn in the view (Prim::in_view), not flat on the screen;
+// - it is no weather (IsWeather) and no sheet that may hang on the camera: smaller than a quarter of its distance;
+// - what is known doesn't speak against it: most paired draws of its object, else of its kind (in this picture or the last
+//   one that had any), went with the camera. Nothing known: it is taken.
+void MoveNewcomers(const Frame& cur_frame, const Frame& prev_frame, const std::vector<const Prim*>& partner,
+                   std::vector<u8>* moved_prim, BlendPlan* plan)
+{
+  struct Votes
+  {
+    u32 with = 0, all = 0;
+  };
+  static std::unordered_map<u32, Votes> objects, kinds, kinds_before;
+  static u32 s_mode = 0;
+  if (!cur_frame.view_known || !prev_frame.view_known || cur_frame.camera_mode != prev_frame.camera_mode)
+    return;
+  if (s_mode != cur_frame.camera_mode || kinds_before.size() > 256)
+    kinds_before.clear();
+  s_mode = cur_frame.camera_mode;
+  BlendPlan::Moved camera = ViewMotion(cur_frame.view, prev_frame.view);
+  camera.by_camera = camera.newcomer = true;
+  // (nothing to do while the camera stands still)
+  if (camera.r[0] + camera.r[4] + camera.r[8] > 2.9999999f && std::fabs(camera.from[0] - camera.to[0]) +
+      std::fabs(camera.from[1] - camera.to[1]) + std::fabs(camera.from[2] - camera.to[2]) < 0.001f)
+    return;
+  // (nothing is moved back over a turn of more than 20 degrees in one step: it can be another shot that the cut rules miss,
+  // as most draws found a partner. Turns with new pieces to move, measured outside fights: up to 17 a step)
+  if (camera.r[0] + camera.r[4] + camera.r[8] < 2.8794f)
+    return;
+  const auto length = [](float x, float y, float z) { return std::sqrt(x * x + y * y + z * z); };
+  const auto point = [](const Frame& frame, const Prim& prim, u32 v) -> std::array<float, 3> {
+    const u8* q = frame.stream.data() + prim.data_offset + v * prim.vertex_size + prim.pos_offset;
+    return {ReadFloat(q), ReadFloat(q + 4), ReadFloat(q + 8)};
+  };
+  const auto known_shape = [](const Prim& prim) {
+    return prim.task != 0 && prim.in_view && prim.pos_format == FORMAT_FLOAT && prim.pos_count == 3 && prim.num_vertices != 0;
+  };
+  objects.clear();
+  kinds.clear();
+  for (size_t i = 0; i < cur_frame.prims.size(); ++i)
+  {
+    const Prim& prim = cur_frame.prims[i];
+    if (!partner[i] || !known_shape(prim) || !partner[i]->in_view || partner[i]->num_vertices != prim.num_vertices ||
+        partner[i]->pos_format != prim.pos_format || partner[i]->pos_count != prim.pos_count)
+      continue;
+    const std::array<float, 3> c = point(cur_frame, prim, 0), p = point(prev_frame, *partner[i], 0), m = MoveBack(camera, c.data());
+    // (only where the camera's motion shows: a thousandth of the distance is about a pixel)
+    if (!(length(m[0] - c[0], m[1] - c[1], m[2] - c[2]) > 0.001f * length(c[0], c[1], c[2])))
+      continue;
+    const bool with = length(m[0] - p[0], m[1] - p[1], m[2] - p[2]) < 0.5f * length(c[0] - p[0], c[1] - p[1], c[2] - p[2]);
+    for (Votes* votes : {&objects[prim.task], &kinds[prim.func]})
+      votes->with += with ? 1 : 0, ++votes->all;
+  }
+  for (const auto& [func, votes] : kinds)
+    if (votes.all >= 2)
+      kinds_before[func] = votes;
+  const auto votes_of = [](const std::unordered_map<u32, Votes>& votes, u32 key) {
+    const auto it = votes.find(key);
+    return it != votes.end() && it->second.all >= 2 ? it->second : Votes{};
+  };
+  std::map<std::pair<u32, u32>, u32> names;  // by what became of them and function, for the log
+  float furthest = 0.0f;
+  u32 total = 0;
+  for (size_t i = 0; i < cur_frame.prims.size(); ++i)
+  {
+    const Prim& prim = cur_frame.prims[i];
+    if (partner[i] || (*moved_prim)[i] || prim.num_vertices == 0)
+      continue;
+    Newcomer what = NEW_MOVED;
+    bool first = false;
+    if (!known_shape(prim) || ShowsOwnCopy(cur_frame, static_cast<u32>(i)))
+      what = NEW_FLAT;
+    else if (IsWeather(prim.func))
+      what = NEW_WEATHER;
+    else
+    {
+      const std::array<float, 3> c = point(cur_frame, prim, 0), m = MoveBack(camera, c.data());
+      const float distance = length(c[0], c[1], c[2]), shift = length(m[0] - c[0], m[1] - c[1], m[2] - c[2]);
+      if (!(shift > 0.001f * distance))
+        continue;  // the camera stands still for it
+      float size = 0.0f;
+      for (u32 v = 1; v < prim.num_vertices; ++v)
+      {
+        const std::array<float, 3> q = point(cur_frame, prim, v);
+        size = std::max(size, length(q[0] - c[0], q[1] - c[1], q[2] - c[2]));
+      }
+      Votes votes = votes_of(objects, prim.task);
+      if (votes.all == 0)
+        votes = votes_of(kinds_before, prim.func);
+      first = votes.all == 0;
+      if (!(size < 0.25f * distance) || !(shift < 0.35f * distance))  // (or as far as a jump of the camera's place)
+        what = NEW_SHEET;
+      else if (!first && votes.with * 2 <= votes.all)
+        what = NEW_AGAINST;
+      else
+        furthest = std::max(furthest, 0.5f * shift / distance);
+    }
+    ++s_newcomers[what];
+    ++total;
+    if (NewcomersMode() >= 2)
+      ++names[{what, prim.func}];
+    if (what != NEW_MOVED)
+      continue;
+    s_newcomers_first += first ? 1 : 0;
+    if (NewcomersMode() == 3)
+      continue;
+    camera.index = static_cast<u32>(i);
+    plan->moved.push_back(camera);
+    (*moved_prim)[i] = 1;
+  }
+  if (NewcomersMode() < 2 || total == 0)
+    return;
+  std::string text;
+  u32 last = NEW_COUNT;
+  for (const auto& [name, count] : names)
+  {
+    char part[32];
+    if (name.first != last)
+      text += std::string(last == NEW_COUNT ? " " : "; ") + NEWCOMER_NAMES[name.first] + ":";
+    last = name.first;
+    std::snprintf(part, sizeof(part), " %08x:%u", name.second, count);
+    text += part;
+  }
+  Log("[newcomer] %llu by up to %.2f degrees,%s\n", static_cast<unsigned long long>(cur_frame.serial), furthest * 57.29578f, text.c_str());
 }
 
 void DecideTurn(const Frame& cur_frame, const Frame& prev_frame, BlendPlan* plan);
@@ -2885,6 +3049,8 @@ void BuildPlan(const Frame& cur_frame, const Frame& prev_frame, BlendPlan* plan)
   for (size_t index = 0; index < cur_frame.prims.size(); ++index)
     if (!partner[index] || !layout_matches(cur_frame.prims[index], *partner[index]))
       move_with_object(index);
+  if (NewcomersMode() != 0 && rigid_moves)
+    MoveNewcomers(cur_frame, prev_frame, partner, &moved_prim, plan);
   // A released draw left without a partner jumped: its texture's group snaps, as when it was paired
   for (size_t index = 0; index < cur_frame.prims.size(); ++index)
   {
@@ -4357,12 +4523,15 @@ bool ApplyPlan(const Frame& cur_frame, const Frame& prev_frame, const BlendPlan&
       }
     }
   }
+  u32 newcomers_drawn = 0, newcomers_held = 0;
   for (size_t m = 0; m < plan.moved.size(); ++m)
   {
     const BlendPlan::Moved& move = plan.moved[m];
     const Prim& prim = cur_frame.prims[move.index];
     // (snapped with a turning draw's group: the motion's previous places before the middle, the current ones after)
     const bool turning_group = d.moved_turning[m];
+    if (move.newcomer)
+      ++(d.moved_by_jump[m] || (turning_group && t >= 0.5f) ? newcomers_held : newcomers_drawn);
     if (d.moved_by_jump[m] || (turning_group && t >= 0.5f))
       continue;
     ++s_stat_moved;
@@ -4420,6 +4589,8 @@ bool ApplyPlan(const Frame& cur_frame, const Frame& prev_frame, const BlendPlan&
   if (cut_log && enough && paired * 2 < plan.total)
     Log("[cutlog] %llu grown: %zu of %zu draws paired, %zu before%s\n", static_cast<unsigned long long>(cur_frame.serial),
         static_cast<size_t>(paired), static_cast<size_t>(plan.total), static_cast<size_t>(plan.before), plan.cut ? " (cut)" : "");
+  if (enough && !plan.cut)
+    s_newcomers_drawn += newcomers_drawn, s_newcomers_held += newcomers_held;
   return enough && !plan.cut;
 }
 
@@ -4694,6 +4865,15 @@ void NoteDraw(const u8* p, u32 len)
     frame.prims.back().draw = static_cast<u32>(frame.draws.size() - 1);
     frame.prims.back().part = object.part;
     frame.prims.back().model = object.model;
+    if (NewcomersMode() != 0 && !(vcd_lo & 1) && DffXfRegs()[0x26] == 0)
+    {
+      // (the position matrix of the draw: CP 0x30's low six bits, in rows of four words)
+      const u32 at = (cp[0x30] & 63) * 4;
+      bool unit = at + 12 <= XFMEM_POSMATRICES_END;
+      for (u32 w = 0; w < 12 && unit; ++w)
+        unit = std::fabs(std::bit_cast<float>(DffXfMem()[at + w]) - (w % 5 == 0 ? 1.0f : 0.0f)) <= 1e-5f;
+      frame.prims.back().in_view = unit;
+    }
     if (s_in_dl && s_dl_replayed && task != 0 && p >= s_dl_start && static_cast<size_t>(p - s_dl_start) < s_dl_replayed->size)
     {
       const u32 at = static_cast<u32>(p - s_dl_start);
@@ -5451,6 +5631,17 @@ void LogStats()
   Log("[interp] %llu of %llu frames interpolated (%llu skipped to keep full speed)\n",
       static_cast<unsigned long long>(s_interpolated), static_cast<unsigned long long>(s_frames),
       static_cast<unsigned long long>(s_skipped));
+  if (NewcomersMode() != 0)
+  {
+    std::string text;
+    for (u32 k = 0; k < NEW_COUNT; ++k)
+      text += std::string(k ? ", " : " ") + NEWCOMER_NAMES[k] + " " + std::to_string(s_newcomers[k]);
+    Log("[newcomers]%s:%s; first of their kind %llu; in the in-betweens %llu, held by their texture %llu\n",
+        NewcomersMode() == 3 ? " (only counted)" : "", text.c_str(), static_cast<unsigned long long>(s_newcomers_first),
+        static_cast<unsigned long long>(s_newcomers_drawn), static_cast<unsigned long long>(s_newcomers_held));
+    std::fill(std::begin(s_newcomers), std::end(s_newcomers), 0);
+    s_newcomers_first = s_newcomers_drawn = s_newcomers_held = 0;
+  }
   if (s_stats)
   {
     Log("[interp] per blend %.1f draws, %.1f matrix loads (%.1f blended, %.1f changed), %.1f with "

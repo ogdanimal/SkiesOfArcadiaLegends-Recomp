@@ -342,6 +342,16 @@ const u32* DffCp()
   return s_cp;
 }
 
+const u32* DffXfMem()
+{
+  return s_xf_mem;
+}
+
+const u32* DffXfRegs()
+{
+  return s_xf_regs;
+}
+
 // Aurora only ever sees the command stream, so registers go to it as commands, as the Dolphin
 // build's Aurora backend does after a savestate (VideoBackends/Aurora ReloadRegisterState,
 // FifoPlayer::LoadRegisters): the TLUT loads, every BP register but those with side effects (draw
