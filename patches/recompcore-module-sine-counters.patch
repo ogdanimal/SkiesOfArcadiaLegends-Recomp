@@ -1,13 +1,15 @@
 diff --git a/module-template/module.exports b/module-template/module.exports
 --- a/module-template/module.exports
 +++ b/module-template/module.exports
-@@ -8,6 +8,9 @@
+@@ -8,6 +8,11 @@
         already (GXRuntime marks it visibility("default")); only this version
         script was hiding it on Linux. */
      ppc_set_mem_write_journal;
-+    /* [Skies] The counters of standalone/module/sine.cpp, which the host logs.
++    /* [Skies] The counters of standalone/module/sine.cpp and
++       vertices.cpp, which the host logs.
 +       A module without them links all the same. */
 +    skies_sine_counters;
++    skies_vertices_counters;
    local:
      *;
  };
