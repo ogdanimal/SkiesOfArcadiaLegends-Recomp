@@ -5853,5 +5853,7 @@ imitated there: `MODERNGEKKO_NO_FMA3=1`, and FMA and AVX2 off in glibc. Medians.
     the two the other way round when a stick moves.
   - After the poll it never runs: SDL 3.4.10's `Android_PumpEvents` handles the pause and sleeps inside the same call. On a Pocket 5 the motor went on for
     up to 3 seconds, 6 times of 28.
+  - **[run]** on a Pocket 5: 26 Home presses, no vibration goes on after `onStop`, the next one comes after coming back. **[not run]**: a controller with
+    motors of its own.
 - **Android, a pad without a motor:** SDL leaves `SDL_PROP_GAMEPAD_CAP_RUMBLE_BOOLEAN` out, and Aurora took that for yes, so a Pocket 5 never shook. Now the
   device's own motor does it (`recompcore-aurora-device-motor.patch`). **[run]** on a Pocket 5.
