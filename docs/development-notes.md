@@ -235,7 +235,7 @@ change, B or Start close (no Close row any more); Esc or a controller's Back / S
 hotkey) open and close it too. **Button mapping** (2026-10-17) is a page of its own: a row per GameCube
 input with controller and keyboard columns, A waits for the new button or key (Dolphin's
 `InputDetector`, 6 s), X clears (not the controller's A / B), then Reset controller buttons / Reset
-keyboard keys; B goes back. While the keyboard is the one in use the hints name its keys. Typeface: Segoe UI / Roboto (`/system/fonts`) / DejaVu Sans, added by
+keyboard keys; B goes back. While the keyboard is the one in use the hints name its keys. Typeface: Segoe UI / Roboto (`/system/fonts`) / DejaVu Sans (since v0.95.5 also built in, for systems with none of them), added by
 `SkiesMenu::LoadFonts()` from `OnScreenUI::Initialize` after the OSD font (which stays the default for
 Dolphin's messages). Text size: the launchers' `[Skies] LauncherTextSize`. Layout: every length is a
 constant in picture units (480 lines = 1), scaled to the picture and the text size and shrunk to fit,
@@ -5131,7 +5131,8 @@ Sound gaps in the boss fight are no better: 6 and 8 before, 0 and 11 now (51 and
   test failed; only weak devices' sound gaps at the card load came back (Pocket 5: 7). `LoadWaits::PatchedWait` now follows
   the game's own call into the patch at the start, and the log says so if the loop isn't there. **A speed-up needs a count in the log
   that a test looks at** (`[loadwait] N trips`).
-- Not taken: the memory card's eleven loops. They read the clock for the reset button, so no two trips are the same.
+- Not taken then: the memory card's eleven loops, "because they read the clock for the reset button, so no two trips are the same". That was wrong: with
+  the button up nothing of the clock is left at a trip's end. Three of them are taken since v0.95.5 (*The wait for the memory card*, near the end).
 
 **The controller at a raised field speed (issue 56, 2026-12-25).** "Raise the field speed, move your ship: the camera changes."
 
@@ -5445,7 +5446,7 @@ standing or black picture waits for now come without the jump (`WithoutSeek` in 
 |---|---|---|
 | Sound banks a scene's script waits for (command 0x45) | `SKIES_SCRIPT_BANKS` | `script banks` |
 | Files of the save menu, the chart, a shop, the discoveries, the bounties | `SKIES_MENU_FILES` | `menu files` |
-| The memory card in the save menu, four times as fast; not at the start, in Continue or for writes **[not run]** | `SKIES_CARD_READS` | `quick reads` in the `[card] saves written` line |
+| The memory card in the save menu, four times as fast; not at the start, in Continue or for writes (v0.95.5, near the end) | `SKIES_CARD_READS` | `quick reads` in the `[card] saves written` line |
 | A new map's script and tables | `SKIES_MAP_ENTRY` | `map change` |
 | The player's and the map's models | `SKIES_MAP_MODELS` | `map models` |
 | The same two for the scenes from 200 up | `SKIES_MAP_SCENES` | the same two |
@@ -5911,3 +5912,106 @@ imitated there: `MODERNGEKKO_NO_FMA3=1`, and FMA and AVX2 off in glibc. Medians.
 - macOS asks for HID devices only already. On Android the search is a walk through a short list in memory, so nothing is changed there.
 - **[run]**, Linux and Windows, made-up notices: before, every one started a search. Now only the HID ones do.
 - **[not run]:** a real controller that is plugged in during the game with this build.
+
+## Controllers on a thread of their own on Windows (v0.95.5, 2026-12-28)
+- When a controller comes or goes, SDL searches all input devices: at once, and again 0.3 and 2 seconds later. v0.95.4 stopped the searches that other devices
+  caused. These are the ones that are left.
+- On one Windows PC a search takes 100 to 200 ms. Nearly all of it is two built-in devices that are no controllers and answer slowly after a rest. A PC without such
+  devices should have a much shorter stop; how many players have one isn't known.
+- The search ran in the window's event loop, and the game waited for it. Now `SDL_UpdateGamepads` has its own thread (`PadThread`, video.cpp), and
+  `SDL_HINT_AUTO_UPDATE_JOYSTICKS=0` takes that work out of the event loop.
+- A thread alone isn't enough: SDL holds its own lock while it searches, so any question about a button would wait too. Hence `s_pad_mutex`, which the
+  game and the pictures only try to take. Where both are needed, `s_input_mutex` comes first.
+- During a search:
+  - the game goes on with the last buttons it read, so a held button stays held;
+  - a change of the rumble goes out at the next field;
+  - an open menu keeps its last picture.
+- Only on Windows. macOS tells only the thread that set SDL up, Android has a short list in memory, and a Steam Deck needs 8 to 9 ms.
+- **[run]**, Windows, SDL's own search message sent to the running game: before, 5 sound gaps of 41 to 124 ms in 6 searches. Now none, with 5 searches of 126 to 199 ms
+  beside the game.
+- **[run]**, Windows, a real DualSense Edge, plugged in four times and pulled three times: 21 searches of up to 194 ms, no stop from them.
+- **[run]**, Windows, the same controller, plugged in four times and pulled three times, with the menu open and in fights while it vibrated: searches of up to
+  192 ms, no sound gap near any of them. Before this change a stop of 723 ms was seen once in such a pull.
+- A very quick tap that falls wholly into a search can be missed. Before, the whole game stood still then.
+- `SKIES_PAD_THREAD=0` is the old way. `=1` turns it on under Linux and in a run with a press script too, which otherwise keeps the old way.
+- Log: `[input] controllers on a thread of their own`, and `[input] SDL looked for controllers for N ms (the game goes on)` from 20 ms on.
+
+## The wait for the memory card (v0.95.5, 2026-12-28)
+- When the game opens the card, it asks for the result again and again while 40 KB are read. That is about 80 ms with nothing else to do. On a Pocket 5 it was 19 ms
+  of work for 16 ms of sound, so the log had 2 to 4 gaps of 3 to 8 ms there. Nobody could hear them: the game is silent at that point.
+- `LoadWait` skips three of these loops now: a slot is opened, a slot is looked at, the list of saves. It skips whole trips up to just before the next event, so the
+  card, its interrupts and the game's time stay where they were.
+- **Trap:** their place is the return from the look at the reset button (`801A2568`, USA), not the one from the card's result (`801A2570`). The first
+  try used that one and skipped nothing: the module goes on by itself from one function to the next, and only a function that turned interrupts on leads back through the main loop.
+- Skipped only with the reset button up, and not after a reset that chose one of the games on a disc (`800030E3`): there the button counts as pressed for
+  a moment at a time.
+- A missing card answers at once. A broken or full one ends the loop with an event, as ever.
+- **[run]**, Linux, three discs, Continue and play, on and off: the pictures and the guest's cycles are the same. 276,000 to 279,000 trips are
+  skipped at the card, 1% fewer dispatches. The numbers of dispatches and trips change, so a test must not compare those with v0.95.4's.
+- **[run]**, Steam Deck, starts with Continue: before, 60 fps went off for the sound at 5.9 s in 40 of 44 runs, just as the game begins. With it, in none of 9.
+- **[run]**, Pocket 5, one start with Continue and play: no sound gap.
+- Log: `[loadwait] N trips, N of them at the memory card`. 0 of them after Continue means that it doesn't act.
+- `[places] 27 of 27 as expected` (24 before): the three new places are checked at the start as well.
+- `SKIES_CARD_WAIT=0`: these three loops run as they are.
+
+## The save menu reads the card faster (v0.95.5, 2026-12-28)
+- The save menu reads the card's directory and then every save, 40 KB each, and the picture stands still meanwhile. There the card now answers four times as fast.
+- Only in a field that runs (mode 6, state 8). The start, Continue, the title's list and every write keep the card's own time.
+- **[run]**, Linux, three discs, the save menu opened and a save made. The three discs differ by 2 ms at most:
+
+| Saves on the card | `quick reads` | The picture stands still for less |
+|---|---|---|
+| none | 160 | 0.12 s |
+| 1 | 208 | 0.2 s |
+| 7 | 496 | 0.69 s |
+
+- The saves of both ways are whole, differ only in the time played, the time of saving and the checksums, and load with Continue. The card's other saves stay
+  as they are.
+- A full card (2 blocks free): the game says "Not enough free space.", nothing is written, and the old save still loads **[run]**, three discs.
+- **Trap for tests:** a loaded state brings its own memory card. A test with several cards needs one state for each.
+- `SKIES_CARD_READS=0` turns it off. `quick reads 0` after a visit to the save menu means that it didn't act.
+
+## A full disk: one message a save (v0.95.5, 2026-12-28)
+- With an earlier save still not on the disk, the next one could tell "NOT on the disk" up to six times, once for each of its blocks.
+- Now only a write that comes more than a second after the last one counts as a new save and allows a new message.
+- **[run]**, Linux, USA, two saves in a row that the disk doesn't take (`SKIES_CARD_FAIL=99`): 9 messages with v0.95.3, 2 now. With `=1`, only the first write fails:
+  told once that the save is missing and once that it is there, and all saves are whole on the disk.
+- A test with one save proves nothing here: it had one message before, too.
+
+## Map files' reading speed: a trial, off (v0.95.5, 2026-12-28)
+- Files that a dark or standing picture waits for come at 16 MB/s, as since v0.95.2. `SKIES_MAP_RATE=32` lets them come at 32 (8 to 128 are allowed).
+- About 0.1 to 0.25 s less at a door: calculated, **[not run]**.
+- It isn't on because the same files are then unpacked in a shorter time, on the game's thread. A phone has to show first that it keeps up.
+
+## The menu's own letters (v0.95.5, 2026-12-28)
+- The launcher and the in-game menu knew only the font folders of Windows, Android and Debian. On macOS and the Steam Deck they fell back to ImGui's pixel font.
+- Now DejaVu Sans, regular and bold, is built into both programs and used where none of the known fonts is there. Windows and Android look as before.
+- Cut down to Latin, Greek and Cyrillic letters, without hinting: 54 and 39 KB. Bold has Latin only. Japanese isn't in it, so such a folder name shows `?`.
+- `tools/make-ui-font.py` makes it. All 584 and 351 letters were compared with the original's by FreeType: the same outlines and widths.
+- `moderngekko-launcher-font.patch` must be in ModernGekko before the program is built, not only for the launcher.
+- **[run]:** pictures of the menu with the built-in letters on a Steam Deck and on Linux with the system's fonts hidden, nothing cut off. On macOS the log says that
+  they are used. A Linux PC with DejaVu installed never uses them, so a test there shows the system's.
+- Log: `[menu] no system font known here: the program's own`.
+
+## The menu explains the selected row only (v0.95.5, 2026-12-28)
+- The settings pages never scroll. The whole menu shrinks until its longest page fits, and every row carried its description. So on a Steam Deck a description was
+  9 pixels high, whatever the text size was set to.
+- Now only the selected row's description is shown, in a place of two lines above the footer. The place stays when no row is selected, so the menu doesn't jump.
+- Calculated for our letters: 14 instead of 9 pixels on a Deck, 19 instead of 11 in a Mac's window.
+- Twelve texts are shorter. **A new description must fit into two lines:** nothing makes room for a third.
+- **[run]**, pictures: Linux at 1280x800, a Steam Deck, a Mac (every page, also 640x480 and 1400x560), a Pocket 5 (all 40 rows): nothing cut off.
+  **[not run]:** pictures on Windows.
+
+## Touch controls over the open menu (v0.95.5, 2026-12-28)
+- Android's touch controls lie over the menu, and the description's new place is under the D-pad, START and C. While the menu is open they are drawn at 20 %
+  (`TouchFade`, video.cpp; `TouchMode()` tells the view, which asks twice a second).
+- They work as before. The button mapping page takes no taps, so the B on the screen is its way back.
+- On the rows for the touch controls' opacity and size they show as they are set, or nobody could see what a change does.
+- **[run]**, Pocket 5: every word can be read through them, all of them can still be found, and they are back after closing the menu, after Home and
+  after a restart with the menu open.
+- A control takes touches a little beyond its drawn edge, over the menu too. A tap on a label right beside the stick counts as the stick.
+
+## The launcher's tabs at large text sizes (v0.95.5, 2026-12-28)
+- The built-in letters are wider than ImGui's pixel font. At 160 % four of the nine tab names in the settings were cut ("Graph...").
+- When the names don't fit, the tabs lose padding first. Their letters get smaller only where that isn't enough.
+- **[run]**, Linux with the built-in letters: all nine names whole at 80, 120, 150 and 160 %, and at 160 % in a window of 900x700.
