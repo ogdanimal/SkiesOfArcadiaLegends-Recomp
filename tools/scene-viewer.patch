@@ -1,18 +1,6 @@
-Tests only, never in a build for players: starts the game in a scene of the story and photographs its camera cuts.
-From the repository's root: git apply tools/scene-viewer.patch, build, then git apply -R tools/scene-viewer.patch.
-
-SKIES_WARP="chapter:H;scene:me018a;run:me018ag22"  chapter (B to L), flags (flag:+0x244), a scene, a label of its script
-SKIES_SHOTS=1            logs each camera command: its key (the one in video.cpp's CUTS), map, picture, second
-SKIES_SHOT_KEYS=KEY,..   pictures (SKIES_DUMP_DIR) only from these cuts on, six each
-SKIES_RING_KEYS=KEY,..   with SKIES_DUMP_EVERY=1: keeps two pictures before to three after each of these cuts
-SKIES_ORDER=file         tries rows of patches/game/cutscene_order.S without a new game patch
-SKIES_PRESS_FILE         a press of A every 1.2 s from 17 s on, for the texts
-
-diff --git a/standalone/CMakeLists.txt b/standalone/CMakeLists.txt
-index 2cffcb2..7ff7ca7 100644
 --- a/standalone/CMakeLists.txt
 +++ b/standalone/CMakeLists.txt
-@@ -97,6 +97,7 @@ set(SKIES_STANDALONE_SOURCES
+@@ -97,6 +97,7 @@
    src/hw_memcard.cpp
    src/hw_ai.cpp
    src/video.cpp
@@ -20,8 +8,6 @@ index 2cffcb2..7ff7ca7 100644
    src/settings.cpp
    src/menu.cpp
    src/input.cpp
-diff --git a/standalone/src/host.h b/standalone/src/host.h
-index 81180b5..2be5c74 100644
 --- a/standalone/src/host.h
 +++ b/standalone/src/host.h
 @@ -4,6 +4,7 @@
@@ -32,7 +18,7 @@ index 81180b5..2be5c74 100644
  
  #include "core/cpu.h"
  
-@@ -380,6 +381,10 @@ const char* VideoRendererName();  // the graphics API in use ("Direct3D 12", ...
+@@ -419,6 +420,10 @@
  void TouchPadSet(u16 buttons, s8 stick_x, s8 stick_y, s8 c_x, s8 c_y, u8 trigger_l, u8 trigger_r);
  // [Skies] TouchControls (the menu, any thread): 0 Auto, 1 Always, 2 Off; the touch controls read it
  void TouchModeSet(int mode, int opacity_percent, int size_percent);
@@ -41,13 +27,11 @@ index 81180b5..2be5c74 100644
 +inline unsigned long long g_ring_cuts[64];
 +inline std::atomic<int> g_ring_count{0};
  int TouchMode();  // mode | opacity << 8 | size << 16, for the view
+ void TouchFade(bool on);  // faint while the menu is open, which they lie over; they work as before
  
- // Cheat codes (cheats.cpp): the enabled Action Replay / Gecko memory writes of Cheats/<disc ID>.ini (then GameSettings/)
-diff --git a/standalone/src/video.cpp b/standalone/src/video.cpp
-index dc68ac7..31b5ce8 100644
 --- a/standalone/src/video.cpp
 +++ b/standalone/src/video.cpp
-@@ -718,7 +718,7 @@ bool DumpWanted(u64 frame)
+@@ -860,7 +860,7 @@
  {
    if (!s_dump_frames.empty())
      return std::find(s_dump_frames.begin(), s_dump_frames.end(), frame) != s_dump_frames.end();
@@ -56,7 +40,7 @@ index dc68ac7..31b5ce8 100644
  }
  
  void DumpFrame(u64 frame, const char* suffix)
-@@ -754,6 +754,19 @@ void DumpFrame(u64 frame, const char* suffix)
+@@ -896,6 +896,19 @@
    }
    std::fwrite(rgb.data(), 1, rgb.size(), f);
    std::fclose(f);
@@ -76,7 +60,7 @@ index dc68ac7..31b5ce8 100644
  }
  
  // Aurora's window (the only one)
-@@ -2243,6 +2256,8 @@ void VideoFrameEnd()
+@@ -2568,6 +2581,8 @@
    else if (s_frames_here == 300)
      GpuStartSurvived();
    ApplyPokes();
@@ -85,10 +69,7 @@ index dc68ac7..31b5ce8 100644
    CheatsApply();
    MenuVideoFrame();
    DiPicture();
-diff --git a/standalone/src/warp.cpp b/standalone/src/warp.cpp
-new file mode 100644
-index 0000000..ad23cd1
---- /dev/null
+--- a/standalone/src/warp.cpp
 +++ b/standalone/src/warp.cpp
 @@ -0,0 +1,641 @@
 +// SKIES_WARP (tests and bug reproduction, not a player feature): put the game at a story point and a
