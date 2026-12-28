@@ -5834,6 +5834,7 @@ imitated there: `MODERNGEKKO_NO_FMA3=1`, and FMA and AVX2 off in glibc. Medians.
   it where the next picture has it, 12 degrees off.
 - **It doesn't cure everything that comes in.** On the side the camera turns to nothing is drawn beyond the edge. A piece that comes in there has no partner
   in either mode, and stands too far on for one step of the game.
+  (Since v0.95.4 it takes the camera's motion, outside fights: *new pieces in a camera turn*.)
 - **[run]**, Linux, USA, one town, a turn of about 12 degrees a picture. This was the 60 fps mode with every in-between at 0.02 (`SKIES_INTERP_T`), as that can
   be repeated: the flame is right, 174 of 174 real pictures the same. The game's work grows by 0.1%.
 - **[not run]:** the same turn on a fast screen.
@@ -5857,3 +5858,40 @@ imitated there: `MODERNGEKKO_NO_FMA3=1`, and FMA and AVX2 off in glibc. Medians.
     motors of its own.
 - **Android, a pad without a motor:** SDL leaves `SDL_PROP_GAMEPAD_CAP_RUMBLE_BOOLEAN` out, and Aurora took that for yes, so a Pocket 5 never shook. Now the
   device's own motor does it (`recompcore-aurora-device-motor.patch`). **[run]** on a Pocket 5.
+
+## 60 fps: a fast turn of the world map's camera (issue #24, v0.95.4, 2026-12-28)
+- With the camera turned far around the ship and then let go, it swings back: 48 degrees in the first step, then 43, 39, 35 and so on. The rule for camera
+  cuts took these steps for cuts, up to 23 in a row, and each lost its in-betweens.
+- Now a turn under 60 degrees is no cut there when the camera only goes around the ship (`SwingsAround`): on the world map, about as far from the ship as
+  before (a tenth), and the ship itself hardly moved (a quarter of that distance).
+- **[run]**, Linux: 69 cuts before in the USA and Japan, 49 in Europe. Now 3 each, all at the start of the map. The real pictures are the same.
+- With in-betweens at such angles, two more things showed:
+  - **The cloud wall** (`fldStorm1`) had strips missing. It is the one thing there that the game sends with its real matrix. All else on the map has its
+    points in the view already. A matrix without a match stood where the next picture has it. Now it goes along with the turn, if the picture before has one
+    of its kind that the turn takes to the right place (`turn_new`). **[run]**, three discs: the wall is whole.
+  - **A place's name sign** was torn: "Pirate I" in one place, "sle" in another. The sign hangs on a place of the map but is drawn flat. `VertexJumps` lets
+    a coordinate move by half its own value, which on the screen is its way from the left edge. So left letters jumped and right ones went halfway. Now
+    what is drawn flat and moves by more than 50 in a step over 5 degrees stands where the new picture has it, all of it. The middle of each draw counts,
+    so the compass still turns smoothly. **[run]**, three discs: three pictures changed, all in Europe, and the sign is whole in them.
+- All of this is for that swing only. `SKIES_INTERP_CUT_SWING=0` turns it off. `SKIES_INTERP_CUT_LOG=1` shows each step's turn, the new matrices and the
+  flat draws that stand.
+
+## 60 fps: new pieces in a camera turn (issue #24, v0.95.4, 2026-12-28)
+- A piece that just came into the picture has no match in the picture before. A piece of a large object follows that object. A rock of its own
+  stood where the next picture has it, half a step ahead of all else.
+- Now it takes the camera's motion, as if it stood still in the world (`MoveNewcomers`). Left out are:
+  - what is drawn flat, and what belongs to no object;
+  - snow, rain and storms;
+  - large sheets, over a quarter of their distance: they may hang on the camera, like a sky;
+  - what goes its own way: most of its object, or of its kind, didn't move with the camera.
+- Over 20 degrees a step nothing is moved, as that may be a cut that no rule saw. In the world map's swing, which is known to be none, up to 60 degrees
+  count, and large sheets too if most of their kind went with the camera.
+- **Not in fights.** An effect can have several layers, and only some of them are new pieces. Aika's blade came apart that way.
+- **[run]**, Linux, USA, every in-between at the very beginning of its step, where it should look like the picture before:
+  - Maramba, first person, turning: 186 in-betweens, 8 clearly better, none worse.
+  - A room with a fast turn: 1 of 174 better, a plant, none worse.
+  - A fight: 98 in-betweens, all the same as without it.
+  - The real pictures are the same everywhere.
+- **[run]**, Pocket 5, more time a picture: 0.06 ms in a village. On the world map with a fight at most 0.13 ms, but for one stretch of the log.
+- `SKIES_INTERP_NEWCOMERS=0` turns it off, and with it the cloud wall's matrices above.
+- `=2` also lists each picture's new pieces in the log, `=3` lists them and moves nothing.
