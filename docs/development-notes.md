@@ -5523,6 +5523,10 @@ Before, the game said "Saving completed." although the file never reached the di
   "Saving completed." In v0.95.1, closing the app at that moment lost the new save, 3 times of 3. Android may end an app in the background
   without a word, so nothing may wait for that moment. There is no write in the background event itself: it comes on the picture's thread, and the card
   belongs to the game's.
+- **Since v0.95.3 the save is on the disk before the game hears that the card took its last page** (`CmdDone`), so "Saving completed."
+  can't come first on any system. 20 ms after the last page was not always enough: on a Mac the picture was 9 ms ahead of the file. The
+  write takes no guest time and no longer than before; it now falls into the moment in which the game waits for the card and its picture
+  stands still anyway. The log says how long it took: `[card] wrote NAME (3 blocks), 2.1 ms`. **[not run]** Test: `tools/card-order-test.cpp`.
 - **Order:** the launcher's part belongs with or after the save's message. Else the game starts on a full disk and a lost save stays silent.
 
 | Test | How |

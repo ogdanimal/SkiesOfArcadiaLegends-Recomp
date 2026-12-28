@@ -6,8 +6,8 @@
 // card as one image (a 2043-block card is 16 MB): the current game's GCI files are laid out in it
 // at startup, the SDK's CARD library reads and programs it as flash, and a flush walks the newest
 // directory + block map and writes back every save that changed (a save that is gone becomes
-// <file>.deleted, as Dolphin does). Flushes run 20 ms of guest time after the last block write if the save is
-// whole by then (SaveWhole), else a second after it, and at exit.
+// <file>.deleted, as Dolphin does). Flushes run when a block is written, before the game hears that it is, if the save is
+// whole by then (SaveWhole), else a second after the last one, and at exit.
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "host.h"
 #include "state.h"
@@ -47,9 +47,8 @@ constexpr u8 MC_STATUS_BUSY = 0x80, MC_STATUS_UNLOCKED = 0x40, MC_STATUS_ERASEER
 constexpr u32 READ_CYCLES_PER_BYTE = CPU_HZ / (512 * 1024);
 constexpr u32 WRITE_CYCLES_PER_BYTE = CPU_HZ / static_cast<u32>(96.125f * 1024.0f);
 constexpr u64 FLUSH_DELAY = CPU_HZ;  // one guest second after the last write: whatever the card holds
-// Before that only whole saves: on the disk before the game says so. An app that is left (Android) stands still and may be ended
-// without a word, so nothing may wait here for a later moment.
-constexpr u64 FLUSH_SOON = CPU_HZ / 50;
+// Before that only whole saves (CmdDone): on the disk before the game says so. An app that is left (Android) stands still and may
+// be ended without a word, so nothing may wait here for a later moment.
 
 enum Command : u8
 {
@@ -103,6 +102,7 @@ enum class Result
 };
 constexpr std::chrono::seconds RETRY{10};
 bool s_dirty = false;    // the game wrote to the card since the last good flush
+bool s_block_end = false;  // the write the card is busy with ended a block (not in a state, as s_dirty)
 bool s_unsaved = false;  // the last flush failed
 bool s_told = false;     // the player knows about this one
 bool s_no_older = false;  // a save that failed has no file yet
@@ -587,10 +587,12 @@ Result Flush(bool early)
     }
     if (second)
       path = SecondName(own);
+    const auto start = std::chrono::steady_clock::now();
     if (!path.empty() && WriteFileAtomic(path, bytes))
     {
       ++s_written;
-      Log("[card] wrote %s (%u blocks)\n", path.filename().string().c_str(), count);
+      Log("[card] wrote %s (%u blocks), %.1f ms\n", path.filename().string().c_str(), count,
+          std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count());
       if (second)
         Log("[card] the old %s stays, the new save is in a file of its own\n", own.filename().string().c_str());
       s_second |= second;
@@ -669,10 +671,9 @@ Result FlushAndTell()
 
 void FlushEvent(u64)
 {
+  s_block_end = false;
   s_told = false;  // a new save of the player's: worth a new message
-  const bool early = Early();
-  if (FlushAndTell() == Result::Middle && early)  // not whole yet
-    Schedule(EV_CARD_FLUSH, FLUSH_DELAY - (Now() - s_last_write), FlushEvent);
+  FlushAndTell();
 }
 
 void NoteWrite(u32 address, u32 length)
@@ -681,7 +682,10 @@ void NoteWrite(u32 address, u32 length)
   s_last_write = Now();
   // GCMemcardDirectory flushes after a write that ends a block
   if ((address + length) % BLOCK_SIZE == 0)
-    Schedule(EV_CARD_FLUSH, FLUSH_SOON, FlushEvent);
+  {
+    s_block_end = true;
+    Schedule(EV_CARD_FLUSH, FLUSH_DELAY, FlushEvent);
+  }
 }
 
 void CardRead(u32 address, u32 length, u8* out)
@@ -699,6 +703,16 @@ void CardWrite(u32 address, u32 length, const u8* in)
 
 void CmdDone(u64)
 {
+  // The game waits for this interrupt after each page, and says "Saving completed." only after the last one: a save that is
+  // whole now goes to the disk first, however long that takes. No guest time passes meanwhile, so the card library's limit
+  // (100 ms a page, then an I/O error) isn't touched.
+  if (s_block_end)
+  {
+    s_block_end = false;
+    s_told = false;
+    if (FlushAndTell() != Result::Middle)  // else not whole yet: the event looks again
+      Deschedule(EV_CARD_FLUSH);
+  }
   s_status |= MC_STATUS_READY;
   s_status &= ~MC_STATUS_BUSY;
   s_interrupt_set = true;
@@ -747,6 +761,7 @@ bool CardInsert(const std::string& user_dir, const std::string& game_id, u8* sra
   s_position = 0;
   s_interrupt_switch = 0;
   s_interrupt_set = false;
+  s_block_end = false;
   std::memset(s_program, 0, sizeof(s_program));
   SchedRegister(EV_CARD_CMD, CmdDone);
   SchedRegister(EV_CARD_XFER, TransferDone);
@@ -899,7 +914,7 @@ void CardStateLoaded()
   Deschedule(EV_CARD_FLUSH);
   if (s_unsaved)
     Log("[card] a state was loaded over a save that never reached the disk\n");
-  s_unsaved = s_dirty = s_told = false;
+  s_unsaved = s_dirty = s_told = s_block_end = false;
 }
 
 void CardShutdown()
