@@ -9,6 +9,8 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.Process;
+import android.os.Vibrator;
+import android.os.VibratorManager;
 import android.util.Log;
 import android.view.InputDevice;
 import android.view.InputEvent;
@@ -50,6 +52,7 @@ public class SkiesGameActivity extends SDLActivity {
 
   private final Handler mHandler = new Handler(Looper.getMainLooper());
   private boolean mClosing = false;
+  private boolean mStopped = false;
   private SkiesTouchControls mTouch;
 
   private final BroadcastReceiver mCloseReceiver = new BroadcastReceiver() {
@@ -194,6 +197,49 @@ public class SkiesGameActivity extends SDLActivity {
     if (mTouch != null && FromController(event))
       mTouch.onControllerInput();
     return super.dispatchGenericMotionEvent(event);
+  }
+
+  // To the background: SDL's thread sleeps until the app comes back, and a rumble that is on at that moment would go on
+  // for seconds. It is ended here, on Android's thread: from SDL's own (its event watch) the call can wait for ever for
+  // the controllers' lock. The game plays on for some pictures after this, hence again a little later.
+  @Override
+  protected void onStop() {
+    super.onStop();
+    mStopped = true;
+    stillMotors();
+    mHandler.postDelayed(this::stillMotors, 100);
+    mHandler.postDelayed(this::stillMotors, 500);
+  }
+
+  @Override
+  protected void onStart() {
+    super.onStart();
+    mStopped = false;
+  }
+
+  /** The device's motor and the controllers', by the objects SDL started them with (Android ends only one's own). */
+  private void stillMotors() {
+    if (!mStopped)
+      return;
+    try {
+      final Vibrator own = (Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
+      if (own != null)
+        own.cancel();
+      for (int id : InputDevice.getDeviceIds()) {
+        final InputDevice device = InputDevice.getDevice(id);
+        if (device == null)
+          continue;
+        if (Build.VERSION.SDK_INT >= 31 /* Android 12 */) {
+          final VibratorManager motors = device.getVibratorManager();
+          for (int motor : motors.getVibratorIds())
+            motors.getVibrator(motor).cancel();
+        } else {
+          device.getVibrator().cancel();
+        }
+      }
+    } catch (RuntimeException e) {
+      Log.w(TAG, "a rumble could not be ended: " + e);
+    }
   }
 
   @Override

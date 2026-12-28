@@ -7,9 +7,7 @@
 #include <SDL3/SDL.h>
 
 #include <cstring>
-#include <atomic>
 #include <iostream>
-#include <thread>
 
 namespace aurora
 {
@@ -136,9 +134,6 @@ int main(int argc, char** argv)
   dol_platform_pad_init();
   aurora::input::add_controller(first);
   s_active = true;  // as after VideoInit, without a window
-#ifndef SKIES_RUMBLE_OLD
-  SDL_AddEventWatch(NoteBackground, nullptr);
-#endif
 
   Run(0.2);
   Start();
@@ -179,41 +174,6 @@ int main(int argc, char** argv)
   Check("stops when a state is loaded", read.Ok() && !s_pad[0].on);
 
   Start();
-  SDL_Event event{};
-  event.type = SDL_EVENT_WILL_ENTER_BACKGROUND;
-  // Android's input thread meanwhile, as a stick moves: it holds the controllers' lock and sends an event
-  std::atomic<int> step{0};
-  std::thread stick([&step] {
-    SDL_LockJoysticks();
-    step = 1;
-    SDL_Delay(100);
-    SDL_Event moved{};
-    moved.type = SDL_EVENT_USER;
-    SDL_PushEvent(&moved);
-    SDL_UnlockJoysticks();
-  });
-  std::thread([&step] {
-    SDL_Delay(10000);
-    if (step != 2)
-    {
-      std::cout << "FAIL  the way to the background and a moving stick wait for each other for ever" << std::endl;
-      std::_Exit(1);
-    }
-  }).detach();
-  while (step == 0)
-    SDL_Delay(1);
-  SDL_PushEvent(&event);
-  stick.join();
-  step = 2;
-#ifndef SKIES_RUMBLE_OLD
-  StillInBackground();  // as PollEvents, before the poll that blocks
-#endif
-  Check("stops on the way to the background", !s_pad[0].on);
-  event.type = SDL_EVENT_DID_ENTER_FOREGROUND;
-  SDL_PushEvent(&event);
-  Run(1.5);
-  Check("comes back after it", s_pad[0].on);
-
   // Another controller takes port 1 during a rumble
   const SDL_JoystickID second = Attach(s_pad[1]);
   aurora::input::add_controller(second);

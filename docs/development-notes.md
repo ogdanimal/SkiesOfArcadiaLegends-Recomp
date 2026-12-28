@@ -5842,7 +5842,16 @@ imitated there: `MODERNGEKKO_NO_FMA3=1`, and FMA and AVX2 off in glibc. Medians.
 ## Rumble that ends (v0.95.3, 2026-12-27)
 - Aurora started a rumble without an end. SDL never stops such a one by itself, so a controller that lost port 1 in a rumble shook on.
 - Now it ends after 3 seconds unless it is sent again, and `SiPollDevices` sends one that goes on again every 60 polls. The two belong together.
-- Also still: on the way to the background (Android), and before the graphics close. A run with a press script doesn't shake the controller at all;
+- Also still: when the app goes to the background (Android), and before the graphics close. A run with a press script doesn't shake the controller at all;
   `SKIES_PRESS_HOST_PADS=1` brings it back.
 - SDL ends a rumble only while the window's events are read. So one goes on if the whole program hangs, and may after a crash or a forced end.
-- `tools/sa-rumble-test.py` (Linux) follows the game's motor command to SDL's call, on made-up controllers. `--old` is for the code before: it must fail. **[not run]**
+- `tools/sa-rumble-test.py` (Linux) follows the game's motor command to SDL's call, on made-up controllers. `--old` is for the code before: it must fail. **[run]**, 27 December: all lines
+  good; the code before fails.
+- **Android, to the background:** `SkiesGameActivity.onStop` ends the motors, on Android's own thread, and again after 0.1 and 0.5 s, because the game plays
+  on for some pictures. Not from SDL's side:
+  - In SDL's event watch the call can wait for ever: SDL holds the watches' lock, the rumble wants the controllers' lock, and Android's input thread takes
+    the two the other way round when a stick moves.
+  - After the poll it never runs: SDL 3.4.10's `Android_PumpEvents` handles the pause and sleeps inside the same call. On a Pocket 5 the motor went on for
+    up to 3 seconds, 6 times of 28.
+- **Android, a pad without a motor:** SDL leaves `SDL_PROP_GAMEPAD_CAP_RUMBLE_BOOLEAN` out, and Aurora took that for yes, so a Pocket 5 never shook. Now the
+  device's own motor does it (`recompcore-aurora-device-motor.patch`). **[run]** on a Pocket 5.
