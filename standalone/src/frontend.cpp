@@ -236,16 +236,27 @@ int FrontendPrepare(const char* argv0, LaunchOptions& o)
     bool changed = false;
     std::string error;
     frontend::DolPatchNotes notes;
-    if (!frontend::ApplyDolPatchManifest(game / "sys" / "main.dol", patch, &changed, &error, &notes))
+    if (!frontend::ApplyDolPatchOrKept(game / "sys" / "main.dol", patch, &changed, &error, &notes))
     {
       Log("DOL patching failed: %s\n", error.c_str());
-      // Almost always a game imported by an earlier release; the launcher's Select Disc updates it
+      if (notes.cant_write)
+      {
+        FrontendError("The game can't be updated",
+                      "This version has to change a file of the game, but it can't be saved.\n"
+                      "Is the disk full? Make some room, then start the game again.\n\n"
+                      "Your saves and settings stay.");
+        return frontend::RUNNER_EXIT_EXPLAINED;
+      }
+      // Almost always a game imported by an earlier release without its original main.dol
+      // (KeepOriginalDol); the launcher's Select Disc updates it
       FrontendError("The game needs updating",
                     "This game was imported by an earlier version. Open the launcher and choose "
                     "Select Disc with the same disc image to update it. Your saves and settings "
                     "are kept.\n\nIn RecompLauncher, choose Start With to open the game's own launcher.");
       return frontend::RUNNER_EXIT_EXPLAINED;
     }
+    if (notes.from_kept)
+      Log("main.dol: made anew from the original kept at the import\n");
     if (changed)
       Log("Applied native DOL patches\n");
     if (notes.modified_data)

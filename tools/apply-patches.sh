@@ -29,6 +29,7 @@ apply $MG moderngekko-launcher-fit.patch
 apply $MG moderngekko-launcher-disk-full.patch
 apply $MG moderngekko-launcher-hint.patch
 apply $MG moderngekko-launcher-font.patch
+apply $MG moderngekko-keep-original-dol.patch
 for p in $(grep -v '^#' "$P/recompcore.series"); do
   apply $RC recompcore-$p.patch
 done
