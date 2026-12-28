@@ -1,0 +1,37 @@
+diff --git a/tools/moderngekko_launcher.cpp b/tools/moderngekko_launcher.cpp
+index 78953a9..96cedfc 100644
+--- a/tools/moderngekko_launcher.cpp
++++ b/tools/moderngekko_launcher.cpp
+@@ -251,6 +251,9 @@ constexpr std::array<LauncherChoice, 6> ENCOUNTER_CHOICES{
+     {{0, "Off"}, {25, "1/4"}, {50, "1/2"}, {100, "Normal"}, {200, "2x"}, {400, "4x"}}};
+ constexpr std::array<LauncherChoice, 6> REWARD_CHOICES{
+     {{0, "Off"}, {50, "1/2"}, {100, "Normal"}, {200, "2x"}, {300, "3x"}, {400, "4x"}}};
++#ifdef MODERNGEKKO_STANDALONE_RUNNER
++constexpr std::array<LauncherChoice, 3> ITEM_DROP_CHOICES{{{100, "Normal"}, {500, "More often"}, {10000, "Always"}}};
++#endif
+ constexpr std::array<LauncherChoice, 4> SPEED_CHOICES{{{1, "Normal (Z in battle)"},
+                                                        {2, "2x (Z in battle)"},
+                                                        {3, "3x (Z in battle)"},
+@@ -1661,6 +1664,11 @@ int RunLauncher(int argc, char** argv, LauncherRestart* restart)
+   SettingValue exp = setting({"Dolphin.ini", "Skies", "Exp"}, 100);
+   SettingValue gold = setting({"Dolphin.ini", "Skies", "Gold"}, 100);
+   SettingValue magic_exp = setting({"Dolphin.ini", "Skies", "MagicExp"}, 100);
++#ifdef MODERNGEKKO_STANDALONE_RUNNER
++  SettingValue item_drops = setting({"Dolphin.ini", "Skies", "ItemDrops"}, 100);
++  // A number typed into the file (300 = three times as often) shows as the choice it acts like, as in the game's menu
++  item_drops.value = item_drops.value >= 10000 ? 10000 : item_drops.value > 100 ? 500 : 100;
++#endif
+   SettingValue battle_speed = setting({"Dolphin.ini", "Skies", "BattleSpeed"}, 1);
+   SettingValue field_speed = setting({"Dolphin.ini", "Skies", "FieldSpeed"}, 100);
+   SettingValue invincible = setting({"Dolphin.ini", "Skies", "Invincible"}, 0);
+@@ -3950,6 +3958,10 @@ int RunLauncher(int argc, char** argv, LauncherRestart* restart)
+                             "Gold won from battles.");
+                 setting_row("Magic EXP", "##magic_exp", magic_exp, REWARD_CHOICES,
+                             "Magic experience from battles, for learning new spells.");
++#ifdef MODERNGEKKO_STANDALONE_RUNNER
++                setting_row("Item drops", "##item_drops", item_drops, ITEM_DROP_CHOICES,
++                            "How often beaten enemies leave an item. Rare items stay rarer. Not for ship battles.");
++#endif
+                 setting_row("Invincible", "##invincible", invincible, INVINCIBLE_CHOICES,
+                             "Keeps the party's HP and MP full. Press L3 or R3 in game to switch it.");
+ #ifdef MODERNGEKKO_STANDALONE_RUNNER
