@@ -8,6 +8,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "host.h"
 #include "speed_rule.h"
+#include "ui_font.hpp"
 
 #include <algorithm>
 #include <array>
@@ -3125,7 +3126,7 @@ Clock::time_point s_last_frame{};
 void LoadFonts()
 {
   // The launchers' faces: Segoe UI on Windows, Roboto on Android, DejaVu Sans on Linux (the Dolphin
-  // build's list); ImGui's own (monospace) otherwise.
+  // build's list); where there is none of them (macOS, the Steam Deck, Wine) the DejaVu Sans in the program.
   const auto add = [](std::initializer_list<std::string> candidates) -> ImFont* {
     for (const std::string& path : candidates)
     {
@@ -3146,6 +3147,18 @@ void LoadFonts()
                    "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"});
   s_title_font = add({windows.empty() ? "" : windows + "segoeuib.ttf",
                       "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"});
+  if (!s_ui_font)
+  {
+    const auto own = [](bool bold) {
+      const moderngekko::frontend::EmbeddedFont font = moderngekko::frontend::UiFont(bold);
+      ImFontConfig config;
+      config.FontDataOwnedByAtlas = false;
+      return ImGui::GetIO().Fonts->AddFontFromMemoryTTF(const_cast<void*>(font.data), static_cast<int>(font.size), 0.0f, &config);
+    };
+    s_ui_font = own(false);
+    s_title_font = own(true);
+    Log("[menu] no system font known here: the program's own\n");
+  }
   if (!s_title_font)
     s_title_font = s_ui_font;
 }

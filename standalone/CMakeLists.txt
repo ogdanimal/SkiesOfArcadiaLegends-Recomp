@@ -124,6 +124,7 @@ set(SKIES_STANDALONE_SOURCES
   "${MODERNGEKKO_DIR}/tools/user_directory.cpp"
   "${MODERNGEKKO_DIR}/tools/dol_patch.cpp"
   "${MODERNGEKKO_DIR}/tools/frontend_config.cpp"
+  "${MODERNGEKKO_DIR}/tools/ui_font.cpp"
 )
 if(ANDROID)
   # The Android shell's native side: SDL's Java glue calls SDL_main in libskies.so (not libmain.so: the
@@ -186,7 +187,7 @@ endforeach()
 # The runner's files as they are (its own warning flags are fewer)
 set_source_files_properties(
   "${MODERNGEKKO_DIR}/tools/user_directory.cpp" "${MODERNGEKKO_DIR}/tools/dol_patch.cpp"
-  "${MODERNGEKKO_DIR}/tools/frontend_config.cpp"
+  "${MODERNGEKKO_DIR}/tools/frontend_config.cpp" "${MODERNGEKKO_DIR}/tools/ui_font.cpp"
   PROPERTIES COMPILE_OPTIONS "$<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-w>")
 file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/release_games/release_games.inc"
      CONTENT "${_skies_release_games}" @ONLY)

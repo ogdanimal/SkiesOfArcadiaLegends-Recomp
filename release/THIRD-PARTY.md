@@ -46,8 +46,11 @@ The source code for this release, including every change made to the projects ab
 available from the project's repository, https://github.com/ogdanimal/SkiesOfArcadiaLegends-Recomp, at
 this release's tag.
 
-Fonts are not bundled: the launcher and the in-game menu use the system's own fonts (Segoe UI on
-Windows, Roboto on Android).
+The launcher and the in-game menu use the system's own fonts where they know one (Segoe UI on Windows, Roboto on
+Android). Elsewhere, as on macOS and the Steam Deck, they use [DejaVu Sans](https://dejavu-fonts.github.io/) 2.37,
+regular and bold, cut down to Latin, Greek and Cyrillic letters and built into both programs: Copyright (c) 2003 by
+Bitstream, Inc., Copyright (c) 2006 by Tavmjong Bah; DejaVu's changes are in the public domain
+(`licenses/DejaVu-LICENSE.txt`).
 
 The launcher background art (I_LIKE_SONIC) and the app icon art (Reckoner) are from SteamGridDB and
 belong to their artists; they aren't covered by the GPL.
