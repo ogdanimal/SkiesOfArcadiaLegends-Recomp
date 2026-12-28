@@ -1468,6 +1468,9 @@ void MoveNewcomers(const Frame& cur_frame, const Frame& prev_frame, const std::v
   static u32 s_mode = 0;
   if (!cur_frame.view_known || !prev_frame.view_known || cur_frame.camera_mode != prev_frame.camera_mode)
     return;
+  // Not in fights: an effect of several layers (Aika's blade) came apart when only some of them were moved
+  if (cur_frame.camera_mode == 7)
+    return;
   if (s_mode != cur_frame.camera_mode || kinds_before.size() > 256)
     kinds_before.clear();
   s_mode = cur_frame.camera_mode;
