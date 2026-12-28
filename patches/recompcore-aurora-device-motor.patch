@@ -1,0 +1,18 @@
+diff --git a/GXRuntime/graphics/aurora/lib/input.cpp b/GXRuntime/graphics/aurora/lib/input.cpp
+--- a/GXRuntime/graphics/aurora/lib/input.cpp
++++ b/GXRuntime/graphics/aurora/lib/input.cpp
+@@ -389,7 +389,13 @@
+       controller.m_deadZones.emulateTriggers = false;
+     }
+     const auto props = SDL_GetGamepadProperties(ctrl);
+-    controller.m_hasRumble = SDL_GetBooleanProperty(props, SDL_PROP_GAMEPAD_CAP_RUMBLE_BOOLEAN, true);
++#ifdef SDL_PLATFORM_ANDROID
++    // SDL sets it here only for a pad that has a motor; one without (built-in ones) leaves the rumble to the device's own
++    constexpr bool rumbleUnlessTold = false;
++#else
++    constexpr bool rumbleUnlessTold = true;
++#endif
++    controller.m_hasRumble = SDL_GetBooleanProperty(props, SDL_PROP_GAMEPAD_CAP_RUMBLE_BOOLEAN, rumbleUnlessTold);
+     controller.m_hasRgbLed = SDL_GetBooleanProperty(props, SDL_PROP_GAMEPAD_CAP_RGB_LED_BOOLEAN, false);
+     SDL_JoystickID instance = SDL_GetJoystickID(SDL_GetGamepadJoystick(ctrl));
+     Log.info("Added controller '{}' (instance {}, vid {:04x}, pid {:04x}, type {})",
