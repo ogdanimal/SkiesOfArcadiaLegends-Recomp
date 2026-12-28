@@ -10,15 +10,13 @@ No build contains the game. You need your own copy of the disc.
 
 ## Where the project stands
 
-### 🚀 What's Next (as of December 19, 2026)
+### 🚀 What's Next (as of December 27, 2026)
 
 Upcoming releases will focus on stability, rendering accuracy, performance,
 and quality-of-life improvements.
 
 | Release | Target Date | Focus | Planned Improvements |
 |---------|-------------|-------|----------------------|
-| **v0.95.0-beta** | December 25, 2026 | Stability and Input | Steam Deck fixes, transition stutter, audio crackling, menu fixes, shortcut customization, and improved diagnostics |
-| **v0.95.1-beta** | January 1, 2027 | Rendering and Performance | Interpolation fixes, camera smoothness, performance optimizations, widescreen corrections, and texture replacement |
 | **Future Release** | TBD | Features and Quality of Life | World map and discovery minimaps, controller lighting customization, and community-requested improvements |
 
 📋 **[View the full development roadmap and track progress →](https://github.com/ogdanimal/SkiesOfArcadiaLegends-Recomp/discussions/52)**
