@@ -1,0 +1,73 @@
+diff --git a/GXRuntime/graphics/aurora/cmake/AuroraSDL3Provider.cmake b/GXRuntime/graphics/aurora/cmake/AuroraSDL3Provider.cmake
+--- a/GXRuntime/graphics/aurora/cmake/AuroraSDL3Provider.cmake
++++ b/GXRuntime/graphics/aurora/cmake/AuroraSDL3Provider.cmake
+@@ -145,6 +145,9 @@ elseif (_aurora_sdl3_provider STREQUAL "vendor")
+       PATCH_COMMAND ${CMAKE_COMMAND}
+         -DSDL_SOURCE_DIR=<SOURCE_DIR>
+         -P "${CMAKE_CURRENT_LIST_DIR}/patches/apply-sdl3-android-nintendo-auto-mapping.cmake"
++      COMMAND ${CMAKE_COMMAND}
++        -DSDL_SOURCE_DIR=<SOURCE_DIR>
++        -P "${CMAKE_CURRENT_LIST_DIR}/patches/apply-sdl3-device-search.cmake"
+       EXCLUDE_FROM_ALL
+     )
+     FetchContent_MakeAvailable(SDL)
+diff --git a/GXRuntime/graphics/aurora/cmake/patches/apply-sdl3-device-search.cmake b/GXRuntime/graphics/aurora/cmake/patches/apply-sdl3-device-search.cmake
+new file mode 100644
+--- /dev/null
++++ b/GXRuntime/graphics/aurora/cmake/patches/apply-sdl3-device-search.cmake
+@@ -0,0 +1,55 @@
++if (NOT DEFINED SDL_SOURCE_DIR)
++  message(FATAL_ERROR "SDL_SOURCE_DIR is required")
++endif ()
++
++# SDL looks through all input devices again when the system reports a change of ANY device (a printer on the network,
++# say), on the thread that polls its events: 100 to 160 ms on some Windows PCs, about 9 ms on a Steam Deck. Only the
++# devices that hid_enumerate() can list may start that search: HID, and USB where SDL is built with libusb.
++# macOS asks for HID devices only already, and on Android the search is a short list in memory.
++set(_sdl_hidapi "${SDL_SOURCE_DIR}/src/hidapi/SDL_hidapi.c")
++file(READ "${_sdl_hidapi}" _contents)
++
++string(FIND "${_contents}" "IsInputInterface" _already_patched)
++if (_already_patched GREATER_EQUAL 0)
++  message(STATUS "SDL3 device search patch already applied")
++  return()
++endif ()
++
++function (_replace_once old new)
++  string(FIND "${_contents}" "${old}" _first)
++  string(FIND "${_contents}" "${old}" _last REVERSE)
++  if (_first LESS 0 OR NOT _first EQUAL _last)
++    message(FATAL_ERROR "Failed to apply SDL3 device search patch: ${old}")
++  endif ()
++  string(REPLACE "${old}" "${new}" _contents "${_contents}")
++  set(_contents "${_contents}" PARENT_SCOPE)
++endfunction ()
++
++# Windows
++_replace_once("static LRESULT CALLBACK ControllerWndProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam)"
++"static bool IsInputInterface(const GUID *guid)
++{
++    static const GUID hid = { 0x4D1E55B2L, 0xF16F, 0x11CF, { 0x88, 0xCB, 0x00, 0x11, 0x11, 0x00, 0x00, 0x30 } }; // GUID_DEVINTERFACE_HID
++#ifdef HAVE_LIBUSB
++    if (SDL_memcmp(guid, &GUID_DEVINTERFACE_USB_DEVICE, sizeof(*guid)) == 0) {
++        return true;
++    }
++#endif
++    return SDL_memcmp(guid, &hid, sizeof(*guid)) == 0;
++}
++
++static LRESULT CALLBACK ControllerWndProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam)")
++_replace_once("->dbch_devicetype == DBT_DEVTYP_DEVICEINTERFACE) {"
++  "->dbch_devicetype == DBT_DEVTYP_DEVICEINTERFACE &&
++                IsInputInterface(&((DEV_BROADCAST_DEVICEINTERFACE_A *)lParam)->dbcc_classguid)) {")
++
++# Linux
++_replace_once("                    usyms->udev_monitor_enable_receiving(SDL_HIDAPI_discovery.m_pUdevMonitor);"
++"                    usyms->udev_monitor_filter_add_match_subsystem_devtype(SDL_HIDAPI_discovery.m_pUdevMonitor, \"hidraw\", NULL);
++#ifdef HAVE_LIBUSB
++                    usyms->udev_monitor_filter_add_match_subsystem_devtype(SDL_HIDAPI_discovery.m_pUdevMonitor, \"usb\", NULL);
++#endif
++                    usyms->udev_monitor_enable_receiving(SDL_HIDAPI_discovery.m_pUdevMonitor);")
++
++file(WRITE "${_sdl_hidapi}" "${_contents}")
++message(STATUS "Applied SDL3 device search patch")
