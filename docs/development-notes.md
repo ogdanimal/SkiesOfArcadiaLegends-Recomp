@@ -5774,7 +5774,8 @@ imitated there: `MODERNGEKKO_NO_FMA3=1`, and FMA and AVX2 off in glibc. Medians.
   Europe and Japan: **[not run]**.
 - `SKIES_LIST_SPEED=0` turns it off. Log with `SKIES_SOUND_TRACE=1`: `[speed] a list in the field: normal speed`, then `over`.
 
-## One rule for a sped-up field and battle (v0.95.3, 2026-12-27)
+## One rule for a sped-up field and battle (v0.95.3, 2026-12-27; off by default)
+- **`SKIES_SPEED_RULE=1` turns it on.** Off, the speed works as in v0.95.2. It stays off until a phone, a Steam Deck and longer runs have been measured.
 - What it is for: a device that can't hold the chosen speed. Until now battles gave way late, the field didn't at all but stepped down after a while,
   and at every door it began again.
 - `speed_rule.h` is one rule for both. It is asked 60 times a second:
@@ -5789,10 +5790,12 @@ imitated there: `MODERNGEKKO_NO_FMA3=1`, and FMA and AVX2 off in glibc. Medians.
 - `tools/sa-speed-rule-test.cpp` drives it on a small model of a device: heat, a slow graphics chip, single stops, doors, a long heavy fight. **[run]**
 - **On a PC that is never late it changes nothing [run]**, Linux, three discs: field at 2x, the same end numbers with and without; fights at 4x, compared in
   real time. Walking through a town at 2x: **[not run]**.
-- **On devices that are late, for which it was made: [not run].** Laptop at 2x with 4x fights, Pocket 5, Steam Deck, a screen of 40 Hz.
+- **On a laptop that gets hot [run]**, field at 2x, two sets of three runs each way: 107 to 193 gaps in the sound without it, 0 to 4 with it. Average speed
+  1.54x without, 1.70x with. Runs of one kind differ by up to 0.5x, so that says "not slower", no more. One run changed its speed 12 times.
+- **[not run]:** a phone, a Steam Deck, a screen of 40 Hz, runs of 10 minutes.
 - Known price: on a device whose clock follows the work, the last quarter of the speed can take 30 s to come back. The old rule jumped up at every door, and
   often had to come down again.
-- `SKIES_SPEED_RULE=0` is the old way. Log with `SKIES_SOUND_TRACE=1`: `[speed] field: at most 1.75x from here (was 2.00x), 25 ms behind, 3% to spare`.
+- Log with `SKIES_SOUND_TRACE=1`: `[speed] field: at most 1.75x from here (was 2.00x), 25 ms behind, 3% to spare`.
 
 ## Anti-aliasing: the right shaders are prepared (v0.95.3, 2026-12-27)
 - The menu set the player's count after Aurora had read the list of shaders. So with anti-aliasing on, "Preparing shaders" made all of them for no
