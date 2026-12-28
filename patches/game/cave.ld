@@ -93,6 +93,8 @@ SECTIONS
    * it is, with its speed profile. */
   .trkcave5 0x80253560 : {
     *(.trkcave5)
+    /* cutscene_light.S: behind it, so search.c stays where it is */
+    *(.trkcave5_light)
   }
   ASSERT(. <= 0x802537EC, "code doesn't fit in the sixth area (0x80253560-0x802537EC)")
   /* ws49: a fourth code area, 0x802537EC-0x80254228 (0xA3C bytes): MetroTRK's buffer, packet and memory-access helpers

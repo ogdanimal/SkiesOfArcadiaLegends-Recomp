@@ -73,6 +73,32 @@ cs_light_shadow:
 	blr
 	.size cs_light_shadow, . - cs_light_shadow
 
+/* ws61, called instead of it: as long as the renderer never got a light (cs_light_way is 0, 0, 0: a cut in the very first
+ * picture with one), the record's. In the sixth area, so the code behind the old one, which runs all the time, stays
+ * where its speed profile has it. r0, r11 and r25 only, as before. */
+	.section .trkcave5_light, "ax"
+	.global cs_light_shadow_first
+	.type cs_light_shadow_first, @function
+cs_light_shadow_first:
+	addi 25, 3, 0x80
+	lis 11, cs_light@ha
+	lbz 0, cs_light@l+1(11)
+	cmpwi 0, 0
+	beqlr
+	lwz 0, cs_light_way@l(11)
+	cmpwi 0, 0
+	bne 1f
+	lwz 0, cs_light_way@l+4(11)
+	cmpwi 0, 0
+	bne 1f
+	lwz 0, cs_light_way@l+8(11)
+	cmpwi 0, 0
+	beqlr
+1:	addi 25, 11, cs_light_way@l
+	blr
+	.size cs_light_shadow_first, . - cs_light_shadow_first
+	.section .trkcave4_text, "ax"
+
 /* The fog at a camera cut (ws56). Scripts give the new shot's fog a frame after its camera. Fog and camera both show
  * a picture after their command (the field blends the fog and hands it on after the tasks have drawn), so the
  * new shot's first picture had the old one's fog, or none. In the frame after a camera command, the fog's step is made here,

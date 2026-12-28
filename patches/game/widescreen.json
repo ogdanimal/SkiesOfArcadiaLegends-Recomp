@@ -419,7 +419,7 @@
     {
       "site": "0x80118D24",
       "word": "3B230080",
-      "to": "cs_light_shadow",
+      "to": "cs_light_shadow_first",
       "why": "an actor's shadow, addi r25, r3, 0x80: the light's direction, a frame later at a camera cut too (cutscene_light.S)"
     },
     {
