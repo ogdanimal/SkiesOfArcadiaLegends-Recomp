@@ -24,7 +24,7 @@
     "wide56.c", "uv_scroll.S",
     "skin.c", "pieces.c", "shards.S", "search.c",
     "late_tasks.S",
-    "behind.S"
+    "behind.S", "shots.S"
   ],
   "symbols": {
     "FontIsReady": "0x801E34AC",

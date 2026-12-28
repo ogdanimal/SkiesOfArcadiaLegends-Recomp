@@ -175,6 +175,8 @@ SECTIONS
     /* skin.c, ws59 */
     *(.trkcave4_ws59)
     *(.trkcave4_ws59_rodata)
+    /* shots.S: last, the list grows */
+    *(.trkcave4_ws61_shots)
   }
   ASSERT(. <= 0x80259480, "code doesn't fit in the fifth area (0x80257C00-0x80259480)")
 }
