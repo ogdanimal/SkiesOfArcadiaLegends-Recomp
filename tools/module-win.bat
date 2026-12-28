@@ -21,7 +21,7 @@ rem Forward slashes: CMake strips the backslashes of a path inside CMAKE_C_FLAGS
 set PROF=%~3
 if not "%~3"=="" set PROF=%PROF:\=/%
 if not "%~3"=="" set PGO="-DCMAKE_C_FLAGS=-fprofile-use=%PROF% -Wno-profile-instr-unprofiled" "-DCMAKE_SHARED_LINKER_FLAGS=-fprofile-use=%PROF%"
-rem The faster path of the matrix routines and of the sine (standalone/module/affine.cpp, sine.cpp; SKIES_AFFINE=0, SKIES_SINE=0 turn them off), for LLVM objects. The linker has no
+rem The faster path of the matrix routines and of the sine (standalone/module/affine.cpp, sine.cpp, vertices.cpp; SKIES_AFFINE=0, SKIES_SINE=0, SKIES_VERTEX_LOOP=0 turn them off), for LLVM objects. The linker has no
 rem --wrap: in the object that holds a routine it gets the name __real_..., and affine.S takes the old one. Once per output:
 rem a second link finds it renamed. A changed code generator fails here, not in the game (tools/module-routines.sh has the addresses).
 set AFFINE=
@@ -31,7 +31,7 @@ cmake --build %2 || exit /b 1
 exit /b 0
 
 :affine
-for /f "tokens=2-11" %%a in ('findstr /c:"%GAME_ID%) " tools\module-routines.sh') do (
+for /f "tokens=2-20" %%a in ('findstr /c:"%GAME_ID%) " tools\module-routines.sh') do (
   set "%%a"
   set "%%b"
   set "%%c"
@@ -42,14 +42,25 @@ for /f "tokens=2-11" %%a in ('findstr /c:"%GAME_ID%) " tools\module-routines.sh'
   set "%%h"
   set "%%i"
   set "%%j"
+  set "%%k"
+  set "%%l"
+  set "%%m"
+  set "%%n"
+  set "%%o"
+  set "%%p"
+  set "%%q"
+  set "%%r"
+  set "%%s"
 )
-if "%COSINE_PART%"=="" echo no matrix routine known for %GAME_ID% & exit /b 1
+if "%WEIGHTS_TOP%"=="" echo no matrix routine known for %GAME_ID% & exit /b 1
 if not exist "%~2\affine" mkdir "%~2\affine"
 clang++ -std=c++20 -O3 -Wall -Wextra -Werror -D_CRT_SECURE_NO_WARNINGS -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH -fms-runtime-lib=dll -fno-exceptions -fno-rtti -fno-threadsafe-statics -ffp-contract=off -DSKIES_AFFINE_ENTRY=0x%ENTRY%u -DSKIES_AFFINE_CONSTANT=0x%CONSTANT%u -DSKIES_VECTOR_ENTRY=0x%VECTOR%u -DSKIES_MATRIX_COPY_ENTRY=0x%MATRIX_COPY%u -Ilib\ModernGekko\include -c standalone\module\affine.cpp -o "%~2\affine\affine.o" || exit /b 1
 clang++ -std=c++20 -O3 -Wall -Wextra -Werror -D_CRT_SECURE_NO_WARNINGS -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH -fms-runtime-lib=dll -fno-exceptions -fno-rtti -fno-threadsafe-statics -ffp-contract=off -DSKIES_SINE_ENTRY=0x%SINE%u -DSKIES_COSINE_ENTRY=0x%COSINE%u -DSKIES_SINE_PART=func_%SINE_PART%_budget -DSKIES_COSINE_PART=func_%COSINE_PART%_budget -Ilib\ModernGekko\include -c standalone\module\sine.cpp -o "%~2\affine\sine.o" || exit /b 1
-set OBJECTS=%~2\affine\affine.o %~2\affine\sine.o
+clang++ -std=c++20 -O3 -Wall -Wextra -Werror -D_CRT_SECURE_NO_WARNINGS -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH -fms-runtime-lib=dll -fno-exceptions -fno-rtti -fno-threadsafe-statics -ffp-contract=off -DSKIES_PLAIN_ENTRY=0x%PLAIN%u -DSKIES_WORD_ENTRY=0x%WORD%u -DSKIES_WEIGHTS_ENTRY=0x%WEIGHTS%u -DSKIES_PLAIN_PART=func_%PLAIN_PART%_budget -DSKIES_WORD_PART=func_%WORD_PART%_budget -DSKIES_WEIGHTS_PART=func_%WEIGHTS_PART%_budget -DSKIES_PLAIN_TOP_PART=func_%PLAIN_TOP%_budget -DSKIES_WORD_TOP_PART=func_%WORD_TOP%_budget -DSKIES_WEIGHTS_TOP_PART=func_%WEIGHTS_TOP%_budget -Ilib\ModernGekko\include -c standalone\module\vertices.cpp -o "%~2\affine\vertices.o" || exit /b 1
+set OBJECTS=%~2\affine\affine.o %~2\affine\sine.o %~2\affine\vertices.o
 for %%p in (%PART% %VECTOR_PART%) do call :entry "%~1" "%~2" %%p SkiesTryAffine || exit /b 1
 for %%p in (%SINE_PART% %COSINE_PART%) do call :entry "%~1" "%~2" %%p SkiesTrySine || exit /b 1
+for %%p in (%PLAIN_PART% %WORD_PART% %WEIGHTS_PART%) do call :entry "%~1" "%~2" %%p SkiesTryVertices || exit /b 1
 set AFFINE="-DCMAKE_SHARED_LINKER_FLAGS=%OBJECTS:\=/%"
 exit /b 0
 

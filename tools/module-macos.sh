@@ -25,6 +25,9 @@ rm -rf "$OUT/affine"; mkdir -p "$OUT/affine"
 "${CXX:-c++}" "${SDK[@]}" -std=c++20 -O3 -Wall -Wextra -Werror -fPIC -fvisibility=hidden -fno-exceptions -fno-rtti \
   -fno-threadsafe-statics -ffp-contract=off "${ROUTINES[@]}" \
   -I"$PWD/lib/ModernGekko/include" -c standalone/module/sine.cpp -o "$OUT/affine/sine.o"
+"${CXX:-c++}" "${SDK[@]}" -std=c++20 -O3 -Wall -Wextra -Werror -fPIC -fvisibility=hidden -fno-exceptions -fno-rtti \
+  -fno-threadsafe-statics -ffp-contract=off "${ROUTINES[@]}" \
+  -I"$PWD/lib/ModernGekko/include" -c standalone/module/vertices.cpp -o "$OUT/affine/vertices.o"
 for part in $PART $VECTOR_PART; do
   "${CC:-cc}" "${SDK[@]}" -DSKIES_AFFINE_PART=func_${part}_budget -c standalone/module/affine.S -o "$OUT/affine/entry-$part.o"
 done
@@ -32,8 +35,13 @@ for part in $SINE_PART $COSINE_PART; do
   "${CC:-cc}" "${SDK[@]}" -DSKIES_AFFINE_PART=func_${part}_budget -DSKIES_TRY=SkiesTrySine -c standalone/module/affine.S \
     -o "$OUT/affine/entry-$part.o"
 done
+for part in $PLAIN_PART $WORD_PART $WEIGHTS_PART; do
+  "${CC:-cc}" "${SDK[@]}" -DSKIES_AFFINE_PART=func_${part}_budget -DSKIES_TRY=SkiesTryVertices -c standalone/module/affine.S \
+    -o "$OUT/affine/entry-$part.o"
+done
 python3 -I - "$GEN" "$OUT/affine/generated" "_func_${PART}_budget" "_func_${VECTOR_PART}_budget" \
-  "_func_${SINE_PART}_budget" "_func_${COSINE_PART}_budget" <<'P'
+  "_func_${SINE_PART}_budget" "_func_${COSINE_PART}_budget" \
+  "_func_${PLAIN_PART}_budget" "_func_${WORD_PART}_budget" "_func_${WEIGHTS_PART}_budget" <<'P'
 import os, struct, sys
 source, target, *names = sys.argv[1:]
 
@@ -89,7 +97,7 @@ assert not missing, f"no object defines {missing}"
 print("renamed:", ", ".join(f"{n.decode()} in {f}" for n, f in defined.items()))
 P
 GEN=$OUT/affine/generated
-TABLES+=("-DCMAKE_SHARED_LINKER_FLAGS=$OUT/affine/entry-$PART.o $OUT/affine/entry-$VECTOR_PART.o $OUT/affine/entry-$SINE_PART.o $OUT/affine/entry-$COSINE_PART.o $OUT/affine/affine.o $OUT/affine/sine.o")
+TABLES+=("-DCMAKE_SHARED_LINKER_FLAGS=$OUT/affine/entry-$PART.o $OUT/affine/entry-$VECTOR_PART.o $OUT/affine/entry-$SINE_PART.o $OUT/affine/entry-$COSINE_PART.o $OUT/affine/affine.o $OUT/affine/sine.o $OUT/affine/entry-$PLAIN_PART.o $OUT/affine/entry-$WORD_PART.o $OUT/affine/entry-$WEIGHTS_PART.o $OUT/affine/vertices.o")
 # thousands of chunk objects: the link line doesn't fit in ARG_MAX without a response file
 export CMAKE_NINJA_FORCE_RESPONSE_FILE=1
 cmake -S "$D/module-template" -B "$OUT" -G Ninja -DCMAKE_BUILD_TYPE=Release \

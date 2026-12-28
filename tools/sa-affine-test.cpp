@@ -193,8 +193,9 @@ bool halfway(){
 }
 int CopyTest();  // sa-copy-test.cpp
 int SineTest();  // sa-sine-test.cpp
+int VerticesTest();  // sa-vertices-test.cpp
 int main(){
- if(CopyTest()||SineTest())return 1;
+ if(CopyTest()||SineTest()||VerticesTest())return 1;
  std::vector<B> mem(24*1024*1024);
  host::g_ram=mem.data();
  save32(ptr(SKIES_AFFINE_CONSTANT+4),0x3f800000);

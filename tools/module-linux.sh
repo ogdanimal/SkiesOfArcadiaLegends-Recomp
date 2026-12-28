@@ -11,13 +11,13 @@ OUT=$(realpath -m "${2:?usage: tools/module-linux.sh GENERATED_DIR BUILD_DIR}")
 D=$PWD/lib/ModernGekko/vendor/dolphin
 TABLES=()
 [ -n "${MODULE_TABLES_INC:-}" ] && TABLES=("-DMODULE_TABLES_INC=$(realpath "$MODULE_TABLES_INC")")
-# The module's matrix routines, sine and memcpy have a faster path beside them (standalone/module/affine.cpp, sine.cpp, copy.cpp), the
-# first two on unless SKIES_AFFINE=0, SKIES_SINE=0, the other with SKIES_COPY=1. The link needs the routines' symbols, so a changed code generator fails here,
+# The module's matrix routines, sine and memcpy have a faster path beside them (standalone/module/affine.cpp, sine.cpp, copy.cpp), and so has a
+# vertex routine's start (vertices.cpp); all but memcpy on unless SKIES_AFFINE=0, SKIES_SINE=0, SKIES_VERTEX_LOOP=0, the other with SKIES_COPY=1. The link needs the routines' symbols, so a changed code generator fails here,
 # not in the game. The matrix routines' addresses differ per disc (tools/module-routines.sh); memcpy is at the same place on all three.
 if [ "$(uname -m)" = x86_64 ]; then
   . tools/module-routines.sh
   mkdir -p "$OUT/affine"
-  for part in affine sine copy; do
+  for part in affine sine copy vertices; do
     "${CXX:-c++}" -std=c++20 -O3 -Wall -Wextra -Werror -fPIC -fvisibility=hidden -fno-exceptions -fno-rtti \
       -fno-threadsafe-statics -ffp-contract=off "${ROUTINES[@]}" \
       -I"$PWD/lib/ModernGekko/include" -c standalone/module/$part.cpp -o "$OUT/affine/$part.o"
@@ -28,7 +28,12 @@ if [ "$(uname -m)" = x86_64 ]; then
   for part in $SINE_PART $COSINE_PART; do
     "${CC:-cc}" -DSKIES_AFFINE_PART=func_${part}_budget -DSKIES_TRY=SkiesTrySine -c standalone/module/affine.S -o "$OUT/affine/entry-$part.o"
   done
-  TABLES+=("-DCMAKE_SHARED_LINKER_FLAGS=-Wl,--wrap=func_${PART}_budget -Wl,--wrap=func_${VECTOR_PART}_budget -Wl,--wrap=func_${SINE_PART}_budget -Wl,--wrap=func_${COSINE_PART}_budget -Wl,--wrap=func_80005500_budget -Wl,--wrap=func_80005500 -Wl,-z,defs $OUT/affine/entry-$PART.o $OUT/affine/entry-$VECTOR_PART.o $OUT/affine/entry-$SINE_PART.o $OUT/affine/entry-$COSINE_PART.o $OUT/affine/affine.o $OUT/affine/sine.o $OUT/affine/copy.o")
+  VERTICES=
+  for part in $PLAIN_PART $WORD_PART $WEIGHTS_PART; do
+    "${CC:-cc}" -DSKIES_AFFINE_PART=func_${part}_budget -DSKIES_TRY=SkiesTryVertices -c standalone/module/affine.S -o "$OUT/affine/entry-$part.o"
+    VERTICES+=" -Wl,--wrap=func_${part}_budget $OUT/affine/entry-$part.o"
+  done
+  TABLES+=("-DCMAKE_SHARED_LINKER_FLAGS=-Wl,--wrap=func_${PART}_budget -Wl,--wrap=func_${VECTOR_PART}_budget -Wl,--wrap=func_${SINE_PART}_budget -Wl,--wrap=func_${COSINE_PART}_budget -Wl,--wrap=func_80005500_budget -Wl,--wrap=func_80005500 -Wl,-z,defs $OUT/affine/entry-$PART.o $OUT/affine/entry-$VECTOR_PART.o $OUT/affine/entry-$SINE_PART.o $OUT/affine/entry-$COSINE_PART.o $OUT/affine/affine.o $OUT/affine/sine.o $OUT/affine/copy.o$VERTICES $OUT/affine/vertices.o")
 fi
 # thousands of chunk objects: the link line doesn't fit in ARG_MAX without a response file
 export CMAKE_NINJA_FORCE_RESPONSE_FILE=1

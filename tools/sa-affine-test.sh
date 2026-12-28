@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# The module's faster matrix path, sine and memcpy against the recompiled routines (tools/sa-affine-test.cpp, sa-sine-test.cpp, sa-copy-test.cpp), linked with the
+# The module's faster matrix path, sine, vertex routines and memcpy against the recompiled ones (tools/sa-affine-test.cpp, sa-sine-test.cpp,
+# sa-vertices-test.cpp, sa-copy-test.cpp), linked with the
 # objects a tools/module-linux.sh build used. Needs clang (they are called with LLVM's fastcc).
 #   tools/sa-affine-test.sh [MODULE_BUILD_DIR]    (default build/module-linux; GAME_ID=GEAP8P for the European one)
 # On Android: NDK=... and the module's build folder of tools/android-ws-build.sh (build/android/module-NAME-GEAE8P). Runs on
@@ -20,7 +21,7 @@ rules = json.loads(subprocess.check_output(["ninja", "-t", "compdb", "-x"], cwd=
 link = next(r["command"] for r in rules if r["output"] in (f"g{game}_recomp.so", f"g{game}_recomp.dylib"))
 mac = ".dylib" in link
 # On macOS our entries stay in: the module's other objects call them
-objects = [a for a in shlex.split(link) if a.endswith(".o") and ("affine/" not in a or mac and not a.endswith(("affine/affine.o", "affine/sine.o")))]
+objects = [a for a in shlex.split(link) if a.endswith(".o") and ("affine/" not in a or mac and not a.endswith(("affine/affine.o", "affine/sine.o", "affine/vertices.o")))]
 assert len(objects) > 5000, len(objects)
 open(out, "w").write(shlex.join(objects))
 P
@@ -73,7 +74,8 @@ if [ -n "${NDK:-}" ]; then
   "$CLANG++" "${FLAGS[@]}" -c tools/sa-affine-test.cpp -o "$T/unit.o"
   "$CLANG++" "${FLAGS[@]}" -c tools/sa-copy-test.cpp -o "$T/copy.o"
   "$CLANG++" "${FLAGS[@]}" -c tools/sa-sine-test.cpp -o "$T/sine.o"
-  (cd "$B" && "$CLANG++" --target=aarch64-linux-android24 -flto=thin -static-libstdc++ "$T/unit.o" "$T/copy.o" "$T/sine.o" "$T/original.o" \
+  "$CLANG++" "${FLAGS[@]}" -c tools/sa-vertices-test.cpp -o "$T/vertices.o"
+  (cd "$B" && "$CLANG++" --target=aarch64-linux-android24 -flto=thin -static-libstdc++ "$T/unit.o" "$T/copy.o" "$T/sine.o" "$T/vertices.o" "$T/original.o" \
     "@$T/objects.rsp" -ldl -lm -o "$T/test")
   read -ra ADB <<< "${ADB:-adb}"
   "${ADB[@]}" push "$T/test" /data/local/tmp/sa-affine-test > /dev/null
@@ -87,8 +89,9 @@ SAN=("${ROUTINES[@]}" -fsanitize=address,undefined -fno-sanitize-recover=all -fn
 "${CXX:-c++}" -std=c++20 -O1 -g "${SAN[@]}" -Ilib/ModernGekko/include -c tools/sa-copy-test.cpp -o "$T/copy.o"
 wait $!
 "${CXX:-c++}" -std=c++20 -O1 -g "${SAN[@]}" -Ilib/ModernGekko/include -c tools/sa-sine-test.cpp -o "$T/sine.o"
+"${CXX:-c++}" -std=c++20 -O1 -g "${SAN[@]}" -ffp-contract=off -Ilib/ModernGekko/include -c tools/sa-vertices-test.cpp -o "$T/vertices.o"
 NO_PIE=(-no-pie); [ "$(uname -s)" != Darwin ] || NO_PIE=()
-(cd "$B" && "${CXX:-c++}" "${SAN[@]}" ${NO_PIE[@]+"${NO_PIE[@]}"} "$T/unit.o" "$T/copy.o" "$T/sine.o" "$T/original.o" "@$T/objects.rsp" -ldl -lm -o "$T/test")
+(cd "$B" && "${CXX:-c++}" "${SAN[@]}" ${NO_PIE[@]+"${NO_PIE[@]}"} "$T/unit.o" "$T/copy.o" "$T/sine.o" "$T/vertices.o" "$T/original.o" "@$T/objects.rsp" -ldl -lm -o "$T/test")
 "$T/test"
 # Again as on a processor without FMA: the steps of the recompiled routines and the way the faster ones take
 if [ "$(uname -m)" = x86_64 ]; then MODERNGEKKO_NO_FMA3=1 "$T/test"; fi
