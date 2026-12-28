@@ -964,6 +964,25 @@ static void GamescopeWindowSize(unsigned& width, unsigned& height)
 }
 #endif
 
+// Every pad still, whatever the game wants
+static void PadsStill()
+{
+  for (u32 channel = 0; channel < 4; ++channel)
+    VideoPadMotor(channel, 2);
+}
+
+#ifdef SKIES_STANDALONE_AURORA
+// To the background (only Android sends it): SDL calls this from its event pump, then blocks there with the
+// input lock held, so the game's own stop would wait until the app comes back. SiPollDevices starts a rumble
+// that goes on again.
+static bool SDLCALL StillInBackground(void*, SDL_Event* event)
+{
+  if (event->type == SDL_EVENT_WILL_ENTER_BACKGROUND)
+    PadsStill();
+  return true;
+}
+#endif
+
 #if defined(SKIES_STANDALONE_AURORA) && defined(_WIN32)
 // Aurora opens the window with its picture at the screen's 0,0, which leaves the title bar above the screen:
 // nothing to move it by. In the middle of the free area, and no larger than that (a small or scaled-up screen).
@@ -1122,6 +1141,7 @@ bool VideoInit(bool headless)
   dol_platform_pad_init();
   dol_platform_audio_set_sample_rate(32000);
   s_active = true;
+  SDL_AddEventWatch(StillInBackground, nullptr);
   const char* threaded = std::getenv("SKIES_VIDEO_THREAD");
   s_threaded = !threaded || std::atoi(threaded) != 0;
   if (s_threaded)
@@ -1172,6 +1192,7 @@ void VideoShutdown()
 #ifdef SKIES_STANDALONE_AURORA
   PictureLogWrite();
 #endif
+  PadsStill();  // before the graphics close, which can take a while or fail
   AudioResetPacket();
   WavClose();
 #ifdef SKIES_STANDALONE_AURORA

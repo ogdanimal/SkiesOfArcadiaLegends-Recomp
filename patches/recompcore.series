@@ -103,3 +103,4 @@ aurora-vsync-fifo
 module-sine-counters
 aurora-msaa-at-start
 aurora-one-sample-count
+aurora-rumble-ends

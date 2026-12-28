@@ -27,6 +27,9 @@ u8 s_buffer[128];
 // save states: a loaded state starts still and the game's next command sets it.
 u8 s_motor[4];
 u8 s_motor_sent[4];
+// Aurora lets a rumble end by itself after 3 seconds; one that goes on is sent again every 60 polls (about 1)
+constexpr u32 MOTOR_AGAIN = 60;
+u32 s_motor_polls[4];
 
 constexpr u32 COMCSR_TSTART = 1u;
 constexpr u32 COMCSR_RDSTINTMSK = 1u << 27;
@@ -265,9 +268,10 @@ void SiPollDevices()
   for (u32 i = 0; i < 4; ++i)
   {
     const u8 motor = rumble ? s_motor[i] : 0;
-    if (motor != s_motor_sent[i])
+    if (motor != s_motor_sent[i] || (motor == 1 && ++s_motor_polls[i] >= MOTOR_AGAIN))
     {
       s_motor_sent[i] = motor;
+      s_motor_polls[i] = 0;
       static bool s_logged = false;
       if (motor == 1 && !s_logged)
       {
