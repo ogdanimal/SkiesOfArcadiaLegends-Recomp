@@ -3134,9 +3134,18 @@ void TouchModeSet(int mode, int opacity_percent, int size_percent)
 {
   s_touch_mode.store(mode | opacity_percent << 8 | size_percent << 16, std::memory_order_relaxed);
 }
+static std::atomic<bool> s_touch_fade{false};
+void TouchFade(bool on)
+{
+  s_touch_fade.store(on, std::memory_order_relaxed);
+}
 int TouchMode()
 {
-  return s_touch_mode.load(std::memory_order_relaxed);
+  constexpr int FADED = 20;  // percent: the menu's text reads through them, and they can still be found
+  const int mode = s_touch_mode.load(std::memory_order_relaxed);
+  if (!s_touch_fade.load(std::memory_order_relaxed) || ((mode >> 8) & 0xFF) <= FADED)
+    return mode;
+  return (mode & ~0xFF00) | FADED << 8;
 }
 
 // Port 1 with the touch controls added: their buttons to the controller's, their sticks over its own while

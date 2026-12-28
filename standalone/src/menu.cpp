@@ -3112,6 +3112,17 @@ void MenuFilterPad(PadStatus& pad)
     }
     break;
   }
+#if defined(__ANDROID__)
+  // The touch controls lie over the open menu: faint there, but as they are on the rows that set their look
+  bool fade = s_mode == Mode::Open;
+  if (fade && s_selected != TAB_BAR)
+  {
+    const std::span<const Option> rows = TabRows(s_tab);
+    if (s_selected < static_cast<int>(rows.size()))
+      fade = rows[s_selected] != Option::TouchOpacity && rows[s_selected] != Option::TouchSize;
+  }
+  TouchFade(fade);
+#endif
 }
 
 #ifdef SKIES_STANDALONE_AURORA

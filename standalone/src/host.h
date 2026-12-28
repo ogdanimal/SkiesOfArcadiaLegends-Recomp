@@ -405,6 +405,7 @@ void TouchPadSet(u16 buttons, s8 stick_x, s8 stick_y, s8 c_x, s8 c_y, u8 trigger
 // [Skies] TouchControls (the menu, any thread): 0 Auto, 1 Always, 2 Off; the touch controls read it
 void TouchModeSet(int mode, int opacity_percent, int size_percent);
 int TouchMode();  // mode | opacity << 8 | size << 16, for the view
+void TouchFade(bool on);  // faint while the menu is open, which they lie over; they work as before
 
 // Cheat codes (cheats.cpp): the enabled Action Replay / Gecko memory writes of Cheats/<disc ID>.ini (then GameSettings/)
 void CheatsApply();  // every frame end, while [Skies] Cheats is on
