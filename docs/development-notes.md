@@ -199,6 +199,7 @@ in the decomp's `docs/camera.md`. B + X + Start held for half a second is the ga
 | `ControllerLight` | new engine: 1 = a colour light follows the game (field / world map / battle), 0 = left alone (1) | `menu.cpp` `ControllerLight` -> Aurora's `PADSetColor` |
 | `Encounters` | percent of the encounter chance: 0, 25, 50, 100, 200, 400 (100) | `SkiesMenu.cpp` -> `qol_input` (0x80002EA0) |
 | `Exp`, `Gold`, `MagicExp` | percent of what battles give: 0, 50, 100, 200, 300, 400 (100) | same |
+| `ItemDrops` | percent of the chance that a beaten enemy leaves an item: 100, 500 = more often, 10000 = always (100); the new engine only | `menu.cpp` `qol::WriteDrops` (*Item drops*, at the end) |
 | `BattleSpeed` | 1-4 (1) | same |
 | `FieldSpeed` | percent: 100, 150, 200, 300 (100) | same (ws26: `QOL_SPEED_FIELD` and the speed in quarters in the speed word) |
 | `Invincible` | 0 / 1 (0) | same |
@@ -224,7 +225,7 @@ every boot, so a change in game is written back there too. Any key can be set fr
 windows: a rounded navy window over the dimmed game, **tabs** Saves (Save state, Load state, Auto-save),
 Graphics (Picture, HUD, Frame rate, Resolution 1 / 2 / 3 / 4 / 6x, Anti-aliasing = the backend's MSAA modes,
 Texture filtering, Anisotropic filtering, Scaling (since 2026-10-21, *Texture filtering, anisotropic
-filtering, scaling*), HD textures (since 2026-10-17; Off with a hint until a pack is imported), V-Sync, Show FPS), Gameplay (Camera, Battle speed, Field speed, Encounters, Hold B, EXP, Gold, Magic EXP, Invincible),
+filtering, scaling*), HD textures (since 2026-10-17; Off with a hint until a pack is imported), V-Sync, Show FPS), Gameplay (Camera, Battle speed, Field speed, Encounters, Hold B, EXP, Gold, Magic EXP, Item drops, Invincible),
 Language (since 2026-10-18; the European disc's four, a second A restarts the game in a new one), Sound (Volume), Dreamcast (since 2026-10-20: Music once a Dreamcast disc is imported, Uncensored once the game has converted files), Controls
 (Stick dead zone, Rumble, Button mapping since 0.10); each row a label, a value box (the selected one gold-edged
 with arrows) and the launchers' one-line description; a hint line for the selected row. **L / R** (digital,
@@ -546,7 +547,7 @@ SDL's own environment is case-sensitive, Windows spells it `windir`). **Settings
 window over the dimmed home screen, tabs **Graphics** (Picture, Frame rate, Anti-aliasing, V-Sync; since 2026-10-21 also Texture
 filtering, Anisotropic filtering, Scaling),
 **Display** (Screen windowed / fullscreen, Resolution, Show FPS, FPS in title bar, Graphics backend),
-**Gameplay** (Camera, Battle speed, Field speed, Encounters, Hold B, EXP, Gold, Magic EXP, Invincible), **Language** (since
+**Gameplay** (Camera, Battle speed, Field speed, Encounters, Hold B, EXP, Gold, Magic EXP, Item drops, Invincible), **Language** (since
 2026-10-18: English / Deutsch / Français / Español with the European disc, else a line saying the USA disc
 is English only), **Sound** (Volume), **Dreamcast** (since 2026-10-20: Music, Import a Dreamcast disc..., Remove, Intro music, Uncensored with its conversion state: *Dreamcast music*, *Uncensored*),
 **Controls** (Controller: picking one moves controller 1 to it and keeps the bindings; a table of
@@ -6016,3 +6017,115 @@ imitated there: `MODERNGEKKO_NO_FMA3=1`, and FMA and AVX2 off in glibc. Medians.
 - When the names don't fit, the tabs lose padding first. Their letters get smaller only where that isn't enough.
   Never below half their size: the first try had no limit, and a window under 380 pixels wide ended the launcher (ImGui stops at a font size below 0).
 - **[run]**, Linux with the built-in letters: all nine names whole at 80, 120, 150 and 160 %, and at 160 % in a window of 900x700. At 80, 100 and 160 % it lives in windows down to 250x150.
+
+## The game update after v0.95.5: what is in it (2026-12-28)
+- The first new game patch since v0.95.1: **ws61**, on three discs. 177 words differ from ws60. Rows with the SHA-1s: `patches/game/README.md`.
+- Every part has a section below. **[not run]** = nobody has seen it in a running game yet.
+- A new game patch means new modules (they are made for one DOL) and a new `.dolpatch` for each disc.
+
+## Six more story shots without a black strip (ws61, 2026-12-28)
+- Six shots in three scenes showed the end of the scenery at the side in widescreen: the throne hall (me230a, four shots), the ship's bridge (me017e) and the
+  falling throne hall (me250a). They get a frame of their own now, like the others in `cutscene_shots.c`.
+- The list there is full. The new lines stand in `shots.S`, in the fifth code area, and are asked first.
+- **[run]**, Linux, USA, the values put into the running game by hand: all six look right. **[not run]:** the new game files.
+
+## The black floor in the Temple of Pyrynn (ws61, issue 19, 2026-12-28)
+- In one shot of me109a a large part of the floor is black. The Moon Crystal's glow is a flat sheet just above the floor. The game places a sheet among the late draws by the
+  depth of its middle, and here the middle is behind the camera. So the sheet is drawn before the map, writes depth, and the floor behind it is thrown away.
+- By code and data the original does the same. Nobody has looked at it on a console or in Dolphin.
+- `behind.S`: such a sheet counts as just as far in front, and is drawn late as in every other shot.
+- **Only a sheet that writes depth, and never in ship battles.** The others are simply painted over by the map. Drawn late they would show up where the game never showed them.
+- Calculated: 6,000 cases a disc, 0 wrong. 161 shots had such a sheet at some time; 9 starts are left to look at. **[not run]**
+
+## Less work for the game in ship battles (ws61, 2026-12-28)
+- `search.c`: the game looks for one joint of a model (where a beam starts, where a hand is) by building every joint on the way. Now a branch that can't hold the joint is
+  counted and passed over. Same joint, same counter, same place in the motion.
+  - Calculated with moments of a ship battle's close-up: 20 to 27 % fewer cycles a picture on three discs.
+- `late_tasks.S`: the place of a late draw in the sorted list is found by halving, not from the start. 11,650 places on three discs, 0 differ. Ship battle about 2 % fewer
+  cycles, world map 0.5 %.
+- `cutscene_light.S`: in the very first picture of a scene with a camera cut, an actor's shadow took a light direction of 0, 0, 0. It takes the record's now.
+- Cycles aren't time. The speed on a phone is **[not run]**.
+
+## A game update without the disc on PC and Mac (2026-12-28)
+- Until now a new game patch asked for the disc again on Windows, Linux and macOS (Android keeps the original).
+- `KeepOriginalDol`: an import keeps the disc's own `main.dol` as `sys/main.dol.orig`, with its SHA-256 beside it. A damaged one isn't used.
+- `FromEarlierRelease`: for imports made before that. The new patch's runs are laid over the old release's `main.dol`. `earlier-call` lines in the `.dolpatch` turn calls that only
+  an old release had changed back. `output-sha256` decides: if one byte is wrong, the launcher asks for the disc.
+- `tools/mkdolpatch.py --earlier` checks each old release while the patch is made: without the disc from 0.10.0 to 0.95.5, but **not from 0.92.0**, which had changed 11 places that are no calls.
+- **[run]:** `dol_patch_test` and that check, three discs. **[not run]:** the update in the launcher on Windows and on a Mac.
+- If the disk is full, the launcher says so and keeps the old file.
+
+## A release takes only its own game module (2026-12-28)
+- The program compares the module with the game in memory, piece by piece. It let 2 % be different, for tests. But two releases differ in only 80 to 90 of 5,460 pieces, so
+  an old module beside a new program passed, and wrong code ran in those places.
+- A release's own game file now needs every piece (`VerifyModule(exact)`). A wrong copy in `v3/` is swapped for the one beside the program. If that is wrong too, a message says to extract
+  the download again.
+- `--module`, `--dol` and local builds keep the 2 %.
+- All 18 module files of the releases fit their own game file by 100 %. **[not run]:** the message.
+
+## The vertex loop inside the module (2026-12-28)
+- Three of the game's routines turn a model's points; the program has faster ones of its own (`vertexloop.h`). Until now they were used only when a slice of the game's
+  time began at the loop's top.
+- Now also anywhere inside the three routines (the program alone), and from their first step (`standalone/module/vertices.cpp`, linked into the module like the sine).
+- Slices end where they did, so the game's time doesn't change.
+- **In a test program only**, a PC with FMA: 2 to 5 % less work a picture (town, map, fight, dungeon). In the game: **[not run]**.
+- Checked: all 13 places that call them, three discs, 0 differ. The ARM version is only compiled **[not run]**.
+- `SKIES_VERTEX_LOOP=verify` runs both ways and counts differences: the first run with new modules. `SKIES_VERTEX_LOOP=0`: the game's own code, the older small loop too.
+- **When a speed profile is recorded:** `SKIES_AFFINE=0 SKIES_SINE=0 SKIES_VERTEX_LOOP=0 SKIES_COPY_LOOP=0`, or the game's own routines are missing from it.
+- **`recompcore-module-sine-counters.patch` changed:** in a working tree take the old one out before the new one goes in (`module-template/module.exports`).
+
+## The status lines have a thread of their own (2026-12-28)
+- On a Steam Deck writing the log's three lines every 5 seconds could stop the game for a moment, when the disk was busy.
+- `LogLater` puts them in a queue and another thread writes them. After a crash the crash handler writes the waiting ones first, so a line can stand there twice; none is lost.
+- A status line can stand a little later in the log than a line written after it.
+- **[run]**, a test program with a disk that takes 80 ms: held up 0 ms. **[not run]:** a crash, the Deck.
+- `SKIES_LOG_THREAD=0`: as before.
+
+## 60 fps comes back sooner after a single stop (2026-12-28)
+- After a sound gap the in-between pictures stay off for 12 pictures. If the last stop is more than 10 seconds ago, it is 4 now. About 0.2 s less at 30 fps for each.
+- In 60 logs from Decks 78 stops had none before them; the next one after such a stop came after 0.27 s at the earliest. So none would have fallen into the shorter time.
+- A second stop gets the full 12. `SKIES_INTERP_LONE_HOLD=12`: as before.
+- **[run]**: `sa-audio-pressure-test`. **[not run]:** the Deck.
+
+## A line for each stop of the game (2026-12-28)
+- `[wait] 112 ms at 24.036 s: disc, 16384 bytes of e9901000.mld`: from 50 ms on, at most 60 a run. It names what the game's thread waited for: the disc, the graphics
+  thread, a line to the log, the system (woken late; not on Windows), or none of these.
+- `SKIES_WAIT_LOG=0`: none.
+
+## A fight's files are read ahead (2026-12-28)
+- A Pocket 5 stood still for 112 ms on the way into a fight: one 16 KB read of `e9901000.mld`, on the game's own thread. Its neighbours took 0.04 to 2.5 ms.
+  The file wasn't in the phone's memory.
+- Now another thread reads the fight's files first, into a buffer it throws away. After that the system has them in memory. **The game still reads everything itself, the same bytes at the same time of the
+  game** (hw_di.cpp `FightAhead`, disc.cpp `ReadAhead`).
+- How it knows them:
+  - the fight's music (`m0458` to `m0461.samp`) is the first file. The arena's number is in memory by then;
+  - the 417 to 420 small files every fight may use are 4.1 MB. They are listed at the start and read each time;
+  - `m?###0.std` names its large `m?###.mld`, at least 1.3 s before the game wants it;
+  - Cupil has 16 shapes: all of them before the first fight, then the last one seen.
+- At most 12.5 MB for a fight, on each disc; 6.5 MB in a usual one. If the files are in memory already, nothing is read from the storage.
+- Not reached: the music itself, the voices, the files of an attack later in the fight, and files of our own (Uncensored, Dreamcast).
+- **[run]**, this code outside the game with 46 fights and a made-up slow disk: 1,325 of 2,281 reads weren't in memory, with it 107. **[not run]:** a phone.
+- Log: `[ahead] 112 ms for e9901000.mld` from 20 ms on, at most 40 lines: what the game was spared. A `[wait]` line with `disc` in the same place means that it didn't help.
+- `SKIES_FIGHT_AHEAD=0`: off.
+
+## Anti-aliasing changed while playing (2026-12-28)
+- It always worked without a new start. But a shader program is made for one number of samples, and the ones prepared at the start fit only the old setting. So for a while parts were
+  missing at every new place.
+- Now the list is prepared again in the background after a change (`pipeline_cache_new_sample_count`), what is on the screen first.
+- After each one the thread rests as long as it took, so it needs at most half a core: 40 to 80 s on a phone, about 7 s on a Deck (calculated).
+- **[run]:** the threads' test, 12 orders of changes, the thread checker without a warning. **[not run]:** the game, a phone.
+- `AURORA_MSAA_PREPARE=0`: off.
+
+## Item drops (issue 5, 2026-12-28)
+- Menu, launcher and Android settings, **Gameplay**, row **Item drops**: Normal, More often (5 times), Always. `[Skies] ItemDrops` = 100, 500, 10000. A number in between works as typed (300 = 3 times) and
+  shows as More often; above 10000 is Always, below 100 is Normal.
+- No game patch. When an enemy falls, `8002BA8C` (USA; EU `8002BCDC`, JP `8002BA8C`) goes through the four entries of its record (+0x72: chance in percent, count, item) and
+  takes the first whose roll succeeds. `qol::WriteDrops` (menu.cpp) changes these chances in memory while the fight runs.
+- **Trap:** 100 % for the first entry would take the rare second one away. So each entry keeps its share: 3 % and 1 % become 76 % and 24 %.
+- The game uses only the chance's low byte. The high one keeps the game's own number, so Normal puts everything back, also in a save state. An older version that loads a state from
+  the middle of such a fight keeps the raised chances until the area's files are loaded anew.
+- The results screen has room for three different items; a fourth is lost, as in the game. Ship battles have a table of their own and stay as they are.
+- The game's four entries were read from three discs: 664 records, the same on each. `ScaleDrops` was tried with all of them: no item gets rarer. **[not run]:** a fight.
+- Log, once a fight while it isn't Normal: `[drops] Always: unit 4: item 240 3% > 76%, item 258 1% > 100%`. The second number counts only when the first roll fails, so 100 % there means 24 %.
+  Enemies of one kind share a record and stand there once.
+- Android 7 and 8 use the older engine and have no such row.

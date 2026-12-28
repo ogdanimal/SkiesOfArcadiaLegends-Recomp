@@ -98,7 +98,7 @@ Japanese).
   outside battle. A desktop PC holds 2x everywhere; 3x needs a fast one. Where a device can't keep
   up, it steps down by itself to what that device holds (a Retroid Pocket 5: about 1.25x-1.5x).
 - **Options:** random encounter rate (off to 4x), Hold B for no random battles, EXP / gold / magic
-  EXP (off to 4x), and Invincible (press L3 or R3 to toggle).
+  EXP (off to 4x), item drops (normal, more often, always), and Invincible (press L3 or R3 to toggle).
 - **Romhacks** that change the game's data, such as Maeson's rebalance: see below.
 - **Steam Deck tuning** (USA, European and Japanese discs, on by itself on a Steam Deck): steadier sound and
   shorter waits around battles. In heavy scenes 60 fps can drop to 30 for a while. To turn it off: in-game
