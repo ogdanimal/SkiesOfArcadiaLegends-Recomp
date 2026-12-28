@@ -1448,6 +1448,16 @@ const FrameLists& ListsFor(const Frame& frame)
   return lists;
 }
 
+// SKIES_INTERP_CUT_SWING=0: a fast swing of the world map's camera can be a cut, as in v0.95.3
+bool CountsSwings()
+{
+  static const bool on = [] {
+    const char* env = std::getenv("SKIES_INTERP_CUT_SWING");
+    return !env || env[0] != '0';
+  }();
+  return on;
+}
+
 // [Skies] A piece that just came into the picture has no place in the picture before. When its object is large it follows
 // the object (move_with_object); of a small or new object (a rock in the sky, a puff of smoke) it stood where the NEXT
 // picture has it, half a step ahead of all else while the camera turns. Such a piece takes the motion between the game's
@@ -1457,6 +1467,10 @@ const FrameLists& ListsFor(const Frame& frame)
 // - it is no weather (IsWeather) and no sheet that may hang on the camera: smaller than a quarter of its distance;
 // - what is known doesn't speak against it: most paired draws of its object, else of its kind (in this picture or the last
 //   one that had any), went with the camera. Nothing known: it is taken.
+// A fast swing of the world map's camera around the ship (SwingsAround) is known to be no other shot. There a turn of up to
+// 60 degrees counts, and large sheets too when most of their object or kind went with the camera: the cloud wall's sections
+// stood where the next picture has them, and a strip of the wall was missing at the picture's edge.
+bool SwingsAround(const Frame& cur_frame, const Frame& prev_frame);
 void MoveNewcomers(const Frame& cur_frame, const Frame& prev_frame, const std::vector<const Prim*>& partner,
                    std::vector<u8>* moved_prim, BlendPlan* plan)
 {
@@ -1482,7 +1496,9 @@ void MoveNewcomers(const Frame& cur_frame, const Frame& prev_frame, const std::v
     return;
   // (nothing is moved back over a turn of more than 20 degrees in one step: it can be another shot that the cut rules miss,
   // as most draws found a partner. Turns with new pieces to move, measured outside fights: up to 17 a step)
-  if (camera.r[0] + camera.r[4] + camera.r[8] < 2.8794f)
+  const float trace = camera.r[0] + camera.r[4] + camera.r[8];
+  const bool swing = CountsSwings() && trace < 2.99239f && trace > 2.0f && SwingsAround(cur_frame, prev_frame);  // 5 to 60 degrees
+  if (!swing && trace < 2.8794f)
     return;
   const auto length = [](float x, float y, float z) { return std::sqrt(x * x + y * y + z * z); };
   const auto point = [](const Frame& frame, const Prim& prim, u32 v) -> std::array<float, 3> {
@@ -1492,6 +1508,9 @@ void MoveNewcomers(const Frame& cur_frame, const Frame& prev_frame, const std::v
   const auto known_shape = [](const Prim& prim) {
     return prim.task != 0 && prim.in_view && prim.pos_format == FORMAT_FLOAT && prim.pos_count == 3 && prim.num_vertices != 0;
   };
+  constexpr float EYE[3] = {0.0f, 0.0f, 0.0f};
+  const std::array<float, 3> eye_before = MoveBack(camera, EYE);
+  const float eye_step = length(eye_before[0], eye_before[1], eye_before[2]);
   objects.clear();
   kinds.clear();
   for (size_t i = 0; i < cur_frame.prims.size(); ++i)
@@ -1545,7 +1564,9 @@ void MoveNewcomers(const Frame& cur_frame, const Frame& prev_frame, const std::v
       if (votes.all == 0)
         votes = votes_of(kinds_before, prim.func);
       first = votes.all == 0;
-      if (!(size < 0.25f * distance) || !(shift < 0.35f * distance))  // (or as far as a jump of the camera's place)
+      // (a sheet, or as far as a jump of the camera's place; in a swing the turn alone makes it far)
+      const bool with_camera = !first && votes.with * 2 > votes.all;
+      if (!(size < 0.25f * distance || (swing && with_camera)) || !((swing ? eye_step : shift) < 0.35f * distance))
         what = NEW_SHEET;
       else if (!first && votes.with * 2 <= votes.all)
         what = NEW_AGAINST;
@@ -3424,11 +3445,7 @@ void BuildPlan(const Frame& cur_frame, const Frame& prev_frame, BlendPlan* plan)
       // On the world map the player swings the camera around the ship, from rest by far more than 5 degrees a step. As long
       // as it keeps its distance to the ship that is a turn, not a cut. (Taken for one, the next step counted as from rest
       // too: no in-between for the first 3 or 4 steps of every quick turn, 144 pictures a second down to 98, issue 24.)
-      static const bool swings = [] {
-        const char* env = std::getenv("SKIES_INTERP_CUT_SWING");
-        return !env || env[0] != '0';
-      }();
-      if (swings && plan->cut && before && turn < 60.0 && SwingsAround(cur_frame, prev_frame))
+      if (CountsSwings() && plan->cut && before && turn < 60.0 && SwingsAround(cur_frame, prev_frame))
         plan->cut = false;
       const bool flip = far_cuts && !plan->cut && turn > 0.1 && cur_frame.view_known && prev_frame.view_known && have && cos_angle < -0.5f;
       plan->cut |= flip;
