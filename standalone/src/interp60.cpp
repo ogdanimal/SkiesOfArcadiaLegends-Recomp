@@ -1158,6 +1158,9 @@ struct BlendPlan
   // picture that always faces the camera (its middle)
   Turn turn;
   std::vector<u8> turn_prims, turn_loads, turn_moved;
+  // Position matrices without a partner that follow it too, by place in Frame::loads (the world map's cloud wall: the one
+  // thing there whose points aren't in the view already, so MoveNewcomers can't move its new sections)
+  std::vector<u32> turn_new;
   size_t total = 0;
   size_t before = 0;  // the same of the picture before
   bool cut = false;  // [Skies] the camera cut to another shot: no in-between (ApplyPlan's false)
@@ -3554,6 +3557,7 @@ void DecideTurn(const Frame& cur_frame, const Frame& prev_frame, BlendPlan* plan
     return !env || env[0] != '0';
   }();
   plan->turn = Turn{};
+  plan->turn_new.clear();
   if (!on || plan->cut || !cur_frame.view_known || !prev_frame.view_known || cur_frame.camera_mode != prev_frame.camera_mode)
     return;
   plan->turn = MakeTurn(ViewMotion(cur_frame.view, prev_frame.view));
@@ -3625,6 +3629,45 @@ void DecideTurn(const Frame& cur_frame, const Frame& prev_frame, BlendPlan* plan
     Way& sum = ways[own(load.task, 2, i)];
     sum.miss += way.miss, sum.move += way.move;
   }
+  // In a swing around the ship: a matrix that isn't blended (a new section's, or one too far from its place before for
+  // Blendable) goes along when the picture before has one of its kind that the camera's turn takes to a place of this kind
+  if (NewcomersMode() != 0 && NewcomersMode() != 3 && CountsSwings() && turn.angle * 57.29578 < 60.0 && SwingsAround(cur_frame, prev_frame))
+  {
+    const auto place = [](const Frame& frame, const Load& load) -> std::array<double, 3> {
+      const u8* q = frame.stream.data() + load.data_offset;
+      return {ReadFloat(q + 12), ReadFloat(q + 28), ReadFloat(q + 44)};
+    };
+    const auto of_object = [](const Frame& frame, const Load& load) {
+      return load.task != 0 && load.count == 12 && load.address % 4 == 0 && load.address < XFMEM_POSMATRICES_END &&
+             !IdentityMatrix(frame.stream.data() + load.data_offset, 12);
+    };
+    static std::vector<u8> known;
+    static std::unordered_map<u32, bool> kinds;  // by the object's function
+    known.assign(cur_frame.loads.size(), 0);
+    kinds.clear();
+    for (const auto& pair : plan->loads)
+      known[static_cast<size_t>(pair.first - cur_frame.loads.data())] = 1;
+    for (size_t i = 0; i < cur_frame.loads.size(); ++i)
+      if (!known[i] && of_object(cur_frame, cur_frame.loads[i]))
+        plan->turn_new.push_back(static_cast<u32>(i)), kinds[cur_frame.loads[i].func] = false;
+    for (const Load& old : prev_frame.loads)
+    {
+      const auto kind = kinds.find(old.func);
+      if (kind == kinds.end() || kind->second || !of_object(prev_frame, old))
+        continue;
+      const std::array<double, 3> p = place(prev_frame, old), f = TurnForward(turn, p);
+      for (size_t i = 0; i < cur_frame.loads.size() && !kind->second; ++i)
+      {
+        const Load& load = cur_frame.loads[i];
+        if (load.func != old.func || !of_object(cur_frame, load))
+          continue;
+        const std::array<double, 3> c = place(cur_frame, load);
+        const double miss = std::hypot(f[0] - c[0], f[1] - c[1], f[2] - c[2]), move = std::hypot(p[0] - c[0], p[1] - c[1], p[2] - c[2]);
+        kind->second = move > 0.1 * std::hypot(c[0], c[1], c[2]) && miss < 0.05 * move;
+      }
+    }
+    std::erase_if(plan->turn_new, [&](u32 i) { return !kinds[cur_frame.loads[i].func]; });
+  }
   plan->turn_moved.assign(plan->moved.size(), 0);
   for (size_t i = 0; i < plan->moved.size(); ++i)
   {
@@ -3692,8 +3735,9 @@ void DecideTurn(const Frame& cur_frame, const Frame& prev_frame, BlendPlan* plan
     plan->cut = true;
   static const bool cut_log = std::getenv("SKIES_INTERP_CUT_LOG") != nullptr;
   if (cut_log)
-    Log("[cutlog] %llu turn %.1f degrees: %u draws and matrices with it, %u not%s\n", static_cast<unsigned long long>(cur_frame.serial),
-        turn.angle * 57.29578, with, without, through ? ", through somebody" : "");
+    Log("[cutlog] %llu turn %.1f degrees: %u draws and matrices with it, %u not, %zu new matrices%s\n",
+        static_cast<unsigned long long>(cur_frame.serial), turn.angle * 57.29578, with, without, plan->turn_new.size(),
+        through ? ", through somebody" : "");
 }
 
 // [Skies] Somebody who turns round in one step: every point goes a straight way, so in the middle all of them meet on the
@@ -4437,6 +4481,19 @@ bool ApplyPlan(const Frame& cur_frame, const Frame& prev_frame, const BlendPlan&
     if (light_move != plan.light_moves.end() && light_move->index == pair_index)
       BlendLightVectors(load, cur, prev, *light_move, t, out->data() + load.data_offset);
   }
+  // (a new section stands still in the world: only the camera's part of the way back)
+  if (plan.turn.on)
+    for (const u32 i : plan.turn_new)
+    {
+      const u32 at = cur_frame.loads[i].data_offset;
+      for (u32 col = 0; col < 4; ++col)
+      {
+        const u8* q = cur_frame.stream.data() + at + col * 4;
+        const std::array<double, 3> w = seen({ReadFloat(q), ReadFloat(q + 16), ReadFloat(q + 32)});
+        for (u32 k = 0; k < 3; ++k)
+          WriteFloat(out->data() + at + (col + k * 4) * 4, static_cast<float>(w[k] - (col < 3 ? part[k * 4 + 3] : 0.0)));
+      }
+    }
   const std::vector<u32>& colours_off = t < 0.5f ? d.colours_off_before : d.colours_off_after;
   for (size_t i = 0; i < plan.prims.size(); ++i)
   {
