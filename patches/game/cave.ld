@@ -97,6 +97,8 @@ SECTIONS
     *(.trkcave5_light)
     /* late_tasks.S */
     *(.trkcave5_tasks)
+    /* behind.S, ws61 */
+    *(.trkcave4_ws61_behind)
   }
   ASSERT(. <= 0x802537EC, "code doesn't fit in the sixth area (0x80253560-0x802537EC)")
   /* ws49: a fourth code area, 0x802537EC-0x80254228 (0xA3C bytes): MetroTRK's buffer, packet and memory-access helpers

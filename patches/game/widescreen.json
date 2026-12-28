@@ -23,7 +23,8 @@
     "turn.c",
     "wide56.c", "uv_scroll.S",
     "skin.c", "pieces.c", "shards.S", "search.c",
-    "late_tasks.S"
+    "late_tasks.S",
+    "behind.S"
   ],
   "symbols": {
     "FontIsReady": "0x801E34AC",
@@ -411,6 +412,12 @@
     }
   ],
   "replace_words": [
+    {
+      "site": "0x800BCCA8",
+      "word": "D0190020",
+      "to": "ws_behind",
+      "why": "stfs f0, 0x20(r25) in eff_putmodel3's task: a sheet of an effect whose middle is behind the camera draws late like every other, not before the map (behind.S)"
+    },
     {
       "site": "0x80211344",
       "word": "80A40000",
