@@ -3133,7 +3133,8 @@ void VideoPadColor(u8 red, u8 green, u8 blue)
 void VideoPadMotor(u32 channel, u32 command)
 {
 #ifdef SKIES_STANDALONE_AURORA
-  if (s_active)
+  // A press script's run leaves the host's pads out (ScriptedButtons), so it doesn't shake them either
+  if (s_active && !s_script_active)
   {
     const auto input = VideoInputLock();
     dol_platform_pad_control_motor(channel, command);
