@@ -22,7 +22,8 @@
     "unpack.c",
     "turn.c",
     "wide56.c", "uv_scroll.S",
-    "skin.c", "pieces.c", "shards.S", "search.c"
+    "skin.c", "pieces.c", "shards.S", "search.c",
+    "late_tasks.S"
   ],
   "symbols": {
     "FontIsReady": "0x801E34AC",
@@ -501,6 +502,18 @@
       "word": "807F0030",
       "to": "ws_search_sibling",
       "why": "the same search, lwz r3, 0x30(r31): on to a sibling"
+    },
+    {
+      "site": "0x802264D0",
+      "word": "4800000C",
+      "to": "ws_task_place",
+      "why": "TaskRunAll, b to the test of the walk for a late task's place in the list: found by halving (late_tasks.S)"
+    },
+    {
+      "site": "0x802264D4",
+      "word": "38840004",
+      "value": "48000024",
+      "why": "the walk's first word: b 0x802264F8, past the walk"
     }
   ],
   "redirect_calls": [
