@@ -155,6 +155,8 @@ struct Prim
   TexAttr tex[4];
   // [Skies] In perspective and under the unit matrix: its positions are the view's (noted for NewcomersMode only)
   bool in_view = false;
+  // [Skies] In the flat projection: its positions are the screen's
+  bool on_screen = false;
 };
 
 // Vertex array data a draw reads by index, copied when it was drawn.
@@ -2396,6 +2398,38 @@ void BuildPlan(const Frame& cur_frame, const Frame& prev_frame, BlendPlan* plan)
   // a jump, which snapped the pair and every draw with its texture to the new frame while the rest of the
   // picture moved halfway (a jump forward at every in-between, more often seen at the display's rate).
   // A released draw that finds no partner below snaps its texture's group as before.
+  // A flat picture that hangs on a place of the world map (the name sign beside a harbour) jumps far in a fast swing of
+  // the camera around the ship. VertexJumps lets a coordinate move by half its own value, on the screen that is its way
+  // from the left edge: the sign's right letters moved halfway, its left ones stood, some were paired with another letter.
+  // There all that moves by more than 50 (below that nothing jumps) has no partner, so it stands as a whole. Its middle
+  // decides: the compass turns where it is.
+  static std::vector<u8> flat_jumps;  // by cur_frame.prims index
+  flat_jumps.assign(cur_frame.prims.size(), 0);
+  if (CountsSwings() && cur_frame.view_known && prev_frame.view_known && cur_frame.camera_mode == prev_frame.camera_mode &&
+      SwingsAround(cur_frame, prev_frame))
+  {
+    const BlendPlan::Moved camera = ViewMotion(cur_frame.view, prev_frame.view);
+    const bool swing = camera.r[0] + camera.r[4] + camera.r[8] < 2.99239f;  // over 5 degrees
+    for (size_t index = 0; index < cur_frame.prims.size() && swing; ++index)
+    {
+      const Prim& prim = cur_frame.prims[index];
+      const Prim* old = partner[index];
+      if (!old || !prim.on_screen || !old->on_screen || prim.pos_format != FORMAT_FLOAT || old->pos_format != FORMAT_FLOAT ||
+          prim.pos_count != old->pos_count || prim.num_vertices != old->num_vertices)
+        continue;
+      float move[2] = {};
+      for (u32 v = 0; v < prim.num_vertices; ++v)
+        for (u32 k = 0; k < 2; ++k)
+          move[k] += ReadFloat(first_position(cur_frame, prim) + v * prim.vertex_size + k * 4) -
+                     ReadFloat(first_position(prev_frame, *old) + v * old->vertex_size + k * 4);
+      const float most = 50.0f * static_cast<float>(prim.num_vertices);
+      if (!(std::fabs(move[0]) <= most && std::fabs(move[1]) <= most))
+        flat_jumps[index] = 1, partner[index] = nullptr;
+    }
+    static const bool cut_log = std::getenv("SKIES_INTERP_CUT_LOG") != nullptr;
+    if (const auto stand = std::count(flat_jumps.begin(), flat_jumps.end(), u8{1}); cut_log && stand != 0)
+      Log("[cutlog] %llu flat: %d draws on the screen stand\n", static_cast<unsigned long long>(cur_frame.serial), static_cast<int>(stand));
+  }
   static std::vector<u8> cur_released, prev_released;
   cur_released.assign(cur_frame.prims.size(), 0);
   prev_released.assign(prev_frame.prims.size(), 0);
@@ -2442,7 +2476,7 @@ void BuildPlan(const Frame& cur_frame, const Frame& prev_frame, BlendPlan* plan)
     for (u32 i = 0; i < cur_frame.prims.size(); ++i)
     {
       const Prim& prim = cur_frame.prims[i];
-      if (!partner[i] && prim.pos_format == FORMAT_FLOAT && !cur_identity[i])
+      if (!partner[i] && prim.pos_format == FORMAT_FLOAT && !cur_identity[i] && !flat_jumps[i])
         lone_cur.emplace_back(shape(prim), i);
     }
     std::sort(lone_prev.begin(), lone_prev.end());
@@ -2795,6 +2829,8 @@ void BuildPlan(const Frame& cur_frame, const Frame& prev_frame, BlendPlan* plan)
     return true;
   };
   const auto move_with_object = [&](size_t index) {
+    if (flat_jumps[index])
+      return false;
     const Prim& prim = cur_frame.prims[index];
     if (!rigid_moves || prim.task == 0 || prim.pos_format != FORMAT_FLOAT || prim.pos_count != 3)
       return false;
@@ -4942,6 +4978,7 @@ void NoteDraw(const u8* p, u32 len)
     frame.prims.back().draw = static_cast<u32>(frame.draws.size() - 1);
     frame.prims.back().part = object.part;
     frame.prims.back().model = object.model;
+    frame.prims.back().on_screen = DffXfRegs()[0x26] != 0;
     if (NewcomersMode() != 0 && !(vcd_lo & 1) && DffXfRegs()[0x26] == 0)
     {
       // (the position matrix of the draw: CP 0x30's low six bits, in rows of four words)
