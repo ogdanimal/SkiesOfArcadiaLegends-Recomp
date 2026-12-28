@@ -27,6 +27,11 @@ constexpr u32 TIMER_RATIO = 12;    // core cycles per time base tick (40.5 MHz)
 // ---- logging -----------------------------------------------------------------------------------
 extern bool g_log_mmio;
 void Log(const char* fmt, ...);
+// The regular status lines, written by a thread of their own (cpu.cpp): a busy disk doesn't hold up the game's thread
+void LogLaterStart();
+void LogLater(const char* fmt, ...);
+void LogLaterFinish();
+void LogLaterCrash(void (*out)(const char* text, size_t size));
 // From now on the log also goes to this file (the data folder's Logs/skies-standalone.log), as well as stderr
 void LogAlsoToFile(const std::string& path);
 int LogFileFd();  // the log file's descriptor (-1: none; stderr is 2)

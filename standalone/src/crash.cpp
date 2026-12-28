@@ -48,9 +48,8 @@ int s_log_fd = -1;          // the log file (beside stderr), kept open by cpu.cp
 std::string s_logs_dir;     // USER/Logs (the minidump's folder)
 std::atomic<int> s_crashed{0};
 
-void Out(const char* text)
+void Out(const char* text, size_t n)
 {
-  const size_t n = std::strlen(text);
 #if defined(_WIN32)
   _write(2, text, static_cast<unsigned>(n));
   if (s_log_fd >= 0 && s_log_fd != 2)
@@ -61,6 +60,11 @@ void Out(const char* text)
     ignored = write(s_log_fd, text, n);
   (void)ignored;
 #endif
+}
+
+void Out(const char* text)
+{
+  Out(text, std::strlen(text));
 }
 
 void OutGuest()
@@ -144,6 +148,7 @@ LONG WINAPI Filter(EXCEPTION_POINTERS* info)
 {
   if (s_crashed.exchange(1) != 0)
     return EXCEPTION_CONTINUE_SEARCH;
+  LogLaterCrash(Out);
   const EXCEPTION_RECORD& record = *info->ExceptionRecord;
   char line[256];
   if (record.ExceptionCode == ABORT_CODE)
@@ -285,6 +290,7 @@ void Handler(int sig, siginfo_t* info, void* context)
       const ssize_t ignored = write(mark, "crash", 5);
       (void)ignored;
     }
+    LogLaterCrash(Out);
     char line[160];
     std::snprintf(line, sizeof(line), "[crash] %s (code %d) at address %p\n", SignalName(sig), info ? info->si_code : 0,
                   info ? info->si_addr : nullptr);

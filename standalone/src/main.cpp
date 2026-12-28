@@ -138,7 +138,7 @@ void Report()
   u64 frames, draw_dones, tokens, reads, bytes;
   GpuStats(&frames, &draw_dones, &tokens);
   DiStats(&reads, &bytes);
-  Log("[host] %.1f s guest: %llu frames, %llu draw-dones, %llu tokens, %llu disc reads (%.1f MB), "
+  LogLater("[host] %.1f s guest: %llu frames, %llu draw-dones, %llu tokens, %llu disc reads (%.1f MB), "
       "pc %08x, DSP ucode %08x\n",
       static_cast<double>(g_cycles) / CPU_HZ, static_cast<unsigned long long>(frames),
       static_cast<unsigned long long>(draw_dones), static_cast<unsigned long long>(tokens),
@@ -161,7 +161,7 @@ void ReportTime(double wall)
     part[i] = wall > 0 ? 100.0 * (now[i] - s_last[i]).count() / wall : 0.0;
     s_last[i] = now[i];
   }
-  Log("[time] game %.0f%%, waits for pictures %.0f%%, spare %.0f%%; pictures %.0f%%, present %.0f%%\n",
+  LogLater("[time] game %.0f%%, waits for pictures %.0f%%, spare %.0f%%; pictures %.0f%%, present %.0f%%\n",
       std::max(0.0, 100.0 - part[0] - part[1]), part[1], part[0], part[2], part[3]);
 }
 
@@ -434,7 +434,7 @@ void Throttle()
     const double wall = std::chrono::duration<double>(now - s_last_report_wall).count();
     const double guest = static_cast<double>(g_cycles - s_last_report_cycles) / CPU_HZ;
     Report();
-    Log("[host] speed %.2fx\n", wall > 0 ? guest / wall : 0.0);
+    LogLater("[host] speed %.2fx\n", wall > 0 ? guest / wall : 0.0);
     ReportTime(wall);
     s_last_report_cycles = g_cycles;
     s_last_report_wall = now;
@@ -1263,6 +1263,7 @@ int main(int argc, char** argv)
     LogAlsoToFile((logs / "skies-standalone.log").string());
   }
   CrashHandlerInstall(logs.string());
+  LogLaterStart();
   ExiSetUserDir(user);
   SettingsInit(user);
 #if defined(__ANDROID__)
@@ -1397,6 +1398,7 @@ int main(int argc, char** argv)
   });
   StateFinishWrites();
   Report();
+  LogLaterFinish();
 #ifdef SKIES_STANDALONE_AURORA
   DreamcastShutdown();
 #endif

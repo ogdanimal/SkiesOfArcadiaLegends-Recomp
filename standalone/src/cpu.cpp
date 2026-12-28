@@ -12,6 +12,9 @@
 #include "interp/interp.h"
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
 #include <cstdarg>
 #include <cstddef>
 #include <cstdio>
@@ -19,7 +22,10 @@
 #include "music_wait.h"
 #include <cstring>
 #include <iterator>
+#include <mutex>
 #include <string>
+#include <system_error>
+#include <thread>
 #include <type_traits>
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
@@ -128,7 +134,8 @@ void WriteLog(const std::string& text)
     std::fwrite(text.data(), 1, text.size(), s_log_file);
 }
 
-void VLog(const char* fmt, va_list args)
+// The log line fmt makes; empty if it can't be made
+std::string Line(const char* fmt, va_list args)
 {
   char small[1024];
   va_list copy;
@@ -136,7 +143,7 @@ void VLog(const char* fmt, va_list args)
   const int n = std::vsnprintf(small, sizeof(small), fmt, copy);
   va_end(copy);
   if (n < 0)
-    return;
+    return {};
   std::string text;
   if (static_cast<size_t>(n) < sizeof(small))
   {
@@ -148,9 +155,101 @@ void VLog(const char* fmt, va_list args)
     std::vsnprintf(text.data(), text.size(), fmt, args);
     text.resize(static_cast<size_t>(n));
   }
-  WriteLog(Redact(std::move(text)));
+  return Redact(std::move(text));
+}
+
+void VLog(const char* fmt, va_list args)
+{
+  WriteLog(Line(fmt, args));
+}
+
+// Lines the game's thread doesn't write itself (LogLater). A write can take 20 ms and more while the disk is busy
+// (Steam Deck), and the sound's queue is hardly longer. In plain memory, so the crash handler can still write them:
+// s_later waits for the thread, s_writing is what it writes just now. The lock is held for copies only, never for a
+// write. It and the signal are never destroyed: the thread waits on them until the process ends.
+struct LaterSignal
+{
+  std::mutex mutex;
+  std::condition_variable ready;
+};
+LaterSignal& s_later_signal = *new LaterSignal;
+char s_later[4096], s_writing[4096];
+std::atomic<size_t> s_later_size{0}, s_writing_size{0};
+bool s_later_on = false;  // set before the game's thread starts
+
+void WriteLater()
+{
+  for (;;)
+  {
+    {
+      std::unique_lock lock(s_later_signal.mutex);
+      s_later_signal.ready.wait(lock, [] { return s_later_size.load() != 0; });
+      const size_t size = s_later_size.load();
+      std::memcpy(s_writing, s_later, size);
+      s_writing_size.store(size);
+      s_later_size.store(0);
+    }
+    WriteLog(std::string(s_writing, s_writing_size.load()));
+    s_writing_size.store(0);
+  }
 }
 }  // namespace
+
+// Before the game's thread pins itself to a core: a thread it starts would share that core. SKIES_LOG_THREAD=0: every
+// line is written where it is made, as up to v0.95.5.
+void LogLaterStart()
+{
+  const char* v = std::getenv("SKIES_LOG_THREAD");
+  if (s_later_on || (v && std::atoi(v) == 0))
+    return;
+  try
+  {
+    std::thread(WriteLater).detach();
+    s_later_on = true;
+  }
+  catch (const std::system_error&)
+  {
+  }
+}
+
+// For the regular status lines. Everything else goes through Log: written before it returns.
+void LogLater(const char* fmt, ...)
+{
+  va_list args;
+  va_start(args, fmt);
+  const std::string text = Line(fmt, args);
+  va_end(args);
+  if (!s_later_on)
+  {
+    WriteLog(text);
+    return;
+  }
+  {
+    std::lock_guard lock(s_later_signal.mutex);
+    const size_t size = s_later_size.load();
+    if (text.size() > sizeof(s_later) - size)
+      return;  // the disk has stood still for a minute: this line is lost, the game goes on
+    std::memcpy(s_later + size, text.data(), text.size());
+    s_later_size.store(size + text.size());
+  }
+  s_later_signal.ready.notify_one();
+}
+
+// At the end of the program: what still waits is written first. A disk that doesn't answer holds it up for half a second.
+void LogLaterFinish()
+{
+  for (int i = 0; i < 100 && (s_later_size.load() || s_writing_size.load()); ++i)
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+}
+
+// For the crash handler: no lock, no memory. A line the thread was writing just then may stand in the log twice.
+void LogLaterCrash(void (*out)(const char* text, size_t size))
+{
+  if (const size_t size = s_writing_size.load())
+    out(s_writing, size);
+  if (const size_t size = s_later_size.load())
+    out(s_later, size);
+}
 
 void LogAlsoToFile(const std::string& path)
 {
@@ -182,6 +281,7 @@ void Fatal(const char* fmt, ...)
 {
   va_list args;
   va_start(args, fmt);
+  LogLaterFinish();
   WriteLog("[fatal] ");
   VLog(fmt, args);
   va_end(args);
