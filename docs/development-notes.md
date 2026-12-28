@@ -6014,4 +6014,5 @@ imitated there: `MODERNGEKKO_NO_FMA3=1`, and FMA and AVX2 off in glibc. Medians.
 ## The launcher's tabs at large text sizes (v0.95.5, 2026-12-28)
 - The built-in letters are wider than ImGui's pixel font. At 160 % four of the nine tab names in the settings were cut ("Graph...").
 - When the names don't fit, the tabs lose padding first. Their letters get smaller only where that isn't enough.
-- **[run]**, Linux with the built-in letters: all nine names whole at 80, 120, 150 and 160 %, and at 160 % in a window of 900x700.
+  Never below half their size: the first try had no limit, and a window under 380 pixels wide ended the launcher (ImGui stops at a font size below 0).
+- **[run]**, Linux with the built-in letters: all nine names whole at 80, 120, 150 and 160 %, and at 160 % in a window of 900x700. At 80, 100 and 160 % it lives in windows down to 250x150.

@@ -11,7 +11,7 @@ index dc6f572..6f29c65 100644
          vendor/dolphin/Externals/imgui/imgui/backends/imgui_impl_sdl3.cpp
          vendor/dolphin/Externals/imgui/imgui/backends/imgui_impl_sdlrenderer3.cpp)
 diff --git a/tools/moderngekko_launcher.cpp b/tools/moderngekko_launcher.cpp
-index 0bc2c1e..27dcc5f 100644
+index 0bc2c1e..1610fc8 100644
 --- a/tools/moderngekko_launcher.cpp
 +++ b/tools/moderngekko_launcher.cpp
 @@ -7,6 +7,7 @@
@@ -41,7 +41,7 @@ index 0bc2c1e..27dcc5f 100644
      if (ui_font)
      {
        io.FontDefault = ui_font;
-@@ -3805,6 +3818,31 @@ int RunLauncher(int argc, char** argv, LauncherRestart* restart)
+@@ -3805,6 +3818,42 @@ int RunLauncher(int argc, char** argv, LauncherRestart* restart)
            ImGui::CloseCurrentPopup();
          }
          ImGui::Spacing();
@@ -53,27 +53,38 @@ index 0bc2c1e..27dcc5f 100644
 +#else
 +            false;
 +#endif
-+        float tab_names = 0.0f;
 +        int tab_count = 0;
-+        for (const char* name : {"Graphics", "Display", "Gameplay", "Language", "Sound", "Dreamcast", "Controls",
-+                                 "Saves", "Disc"})
++        const auto tab_names = [&](float font_size)
 +        {
-+          if (!dreamcast_tab && std::strcmp(name, "Dreamcast") == 0)
-+            continue;
-+          tab_names += std::ceil(ImGui::CalcTextSize(name).x);
-+          ++tab_count;
-+        }
-+        const float tab_room = ImGui::GetContentRegionAvail().x -
-+                               static_cast<float>(tab_count) * (style.ItemInnerSpacing.x + 2.0f);
-+        const float tab_padding = std::clamp((tab_room - tab_names) / static_cast<float>(2 * tab_count),
-+                                             std::min(4.0f * scale, style.FramePadding.x), style.FramePadding.x);
-+        const float tab_font = ImGui::GetStyle().FontSizeBase *
-+                               std::min(1.0f, (tab_room - tab_padding * static_cast<float>(2 * tab_count)) / tab_names);
-+        const ImVec2 tab_frame{std::floor(tab_padding), style.FramePadding.y};
++          ImGui::PushFont(nullptr, font_size);
++          float width = 0.0f;
++          tab_count = 0;
++          for (const char* name : {"Graphics", "Display", "Gameplay", "Language", "Sound", "Dreamcast",
++                                   "Controls", "Saves", "Disc"})
++          {
++            if (!dreamcast_tab && std::strcmp(name, "Dreamcast") == 0)
++              continue;
++            width += std::ceil(ImGui::CalcTextSize(name).x) + style.ItemInnerSpacing.x + 2.0f;
++            ++tab_count;
++          }
++          ImGui::PopFont();
++          return width;
++        };
++        const float tab_room = ImGui::GetContentRegionAvail().x;
++        const float full_font = style.FontSizeBase;
++        const float tab_padding =
++            std::floor(std::clamp((tab_room - tab_names(full_font)) / static_cast<float>(2 * tab_count),
++                                  std::min(4.0f * scale, style.FramePadding.x), style.FramePadding.x));
++        // Never below half: in a window that narrow the tab bar shortens the names and shows its arrows
++        float tab_font = full_font;
++        while (tab_font > full_font * 0.5f &&
++               tab_names(tab_font) + tab_padding * static_cast<float>(2 * tab_count) > tab_room)
++          tab_font = std::max(tab_font - full_font * 0.05f, full_font * 0.5f);
++        const ImVec2 tab_frame{tab_padding, style.FramePadding.y};
          const auto tab = [&](const char* label, const auto& draw, ImGuiTabItemFlags flags = 0)
          {
            if (open_settings_tab && std::strcmp(open_settings_tab, label) == 0)
-@@ -3812,7 +3850,12 @@ int RunLauncher(int argc, char** argv, LauncherRestart* restart)
+@@ -3812,7 +3861,12 @@ int RunLauncher(int argc, char** argv, LauncherRestart* restart)
              flags |= ImGuiTabItemFlags_SetSelected;
              open_settings_tab = nullptr;
            }
@@ -87,7 +98,7 @@ index 0bc2c1e..27dcc5f 100644
            {
              ImGui::BeginChild("##tab", ImVec2(0, -ImGui::GetTextLineHeightWithSpacing()));
              draw();
-@@ -3822,7 +3865,12 @@ int RunLauncher(int argc, char** argv, LauncherRestart* restart)
+@@ -3822,7 +3876,12 @@ int RunLauncher(int argc, char** argv, LauncherRestart* restart)
          };
          // The same settings as the in-game menu (hold Z, press Start), written to the same keys,
          // so a change on either side shows on the other.
@@ -101,7 +112,7 @@ index 0bc2c1e..27dcc5f 100644
          {
            ImGui::PushItemWidth(440.0f * ui_scale);
            tab("Graphics", [&]
-@@ -3912,7 +3960,7 @@ int RunLauncher(int argc, char** argv, LauncherRestart* restart)
+@@ -3912,7 +3971,7 @@ int RunLauncher(int argc, char** argv, LauncherRestart* restart)
                });
  #ifdef HAVE_DCMUSIC
            // The Dreamcast disc imports and what they give: its music and the uncensored models
