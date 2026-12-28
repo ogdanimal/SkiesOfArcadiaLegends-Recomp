@@ -1,0 +1,288 @@
+diff --git a/tests/dol_patch_test.cpp b/tests/dol_patch_test.cpp
+index 7375d81..538ddad 100644
+--- a/tests/dol_patch_test.cpp
++++ b/tests/dol_patch_test.cpp
+@@ -40,25 +40,33 @@ std::vector<std::uint8_t> Read(const fs::path &path) {
+ }
+ 
+ // A whole-file patch from original that puts value into the first word of the code
++// (second_word: into the second one too; extra: more lines before the run)
+ std::vector<std::uint8_t> WriteFilePatch(const fs::path &path,
+                                          const std::vector<std::uint8_t> &original,
+-                                         std::uint32_t value) {
++                                         std::uint32_t value, std::uint32_t second_word = 0,
++                                         const std::string &extra = {}) {
+   using moderngekko::frontend::DolCodeSha256;
+   std::vector<std::uint8_t> patched = original;
+   WriteBE32(patched.data() + 0x100, value);
+   char run[32];
+   std::snprintf(run, sizeof(run), "100 %08x\n", static_cast<unsigned>(value));
++  if (second_word) {
++    WriteBE32(patched.data() + 0x104, second_word);
++    std::snprintf(run, sizeof(run), "100 %08x%08x\n", static_cast<unsigned>(value),
++                  static_cast<unsigned>(second_word));
++  }
+   std::ofstream output(path);
+   output << "moderngekko-dol-file-patch 1\ninput-sha256 " << moderngekko::Sha256(original)
+          << "\noutput-sha256 " << moderngekko::Sha256(patched) << "\noutput-size "
+          << patched.size() << "\ninput-size " << original.size() << "\ninput-code-sha256 "
+          << *DolCodeSha256(original) << "\noutput-code-sha256 " << *DolCodeSha256(patched) << '\n'
+-         << run;
++         << extra << run;
+   return patched;
+ }
+ 
+-// An import, then the next release's patch: with a good kept original, without one, with a damaged
+-// one, and for a romhack (other data, the same code). Returns 0 or the number of what failed.
++// An import, then the next release's patch: with a good kept original, without one (made from the
++// earlier release's build, if that can be), with a damaged one, and for a romhack (other data, the
++// same code). Returns 0 or the number of what failed.
+ int KeptOriginal(const fs::path &root) {
+   using namespace moderngekko::frontend;
+   std::vector<std::uint8_t> original(0x180);
+@@ -83,37 +91,89 @@ int KeptOriginal(const fs::path &root) {
+            ApplyDolPatchOrKept(dol, first, &changed, &error, &notes) && !notes.from_kept &&
+            Read(kept) == disc;
+   };
+-  const auto update = [&] { return ApplyDolPatchOrKept(dol, second, &changed, &error, &notes); };
++  const auto update = [&] {
++    notes = {};
++    changed = false;
++    error.clear();
++    return ApplyDolPatchOrKept(dol, second, &changed, &error, &notes);
++  };
+ 
+   if (!import_disc(original))
+     return 1;
+-  if (!update() || !changed || !notes.from_kept || Read(dol) != wanted)
++  if (!update() || !changed || notes.from_kept || Read(dol) != wanted)
+     return 2;
+   if (!update() || changed || notes.from_kept) // the second start: nothing to do
+     return 3;
+-  if (!ApplyDolPatchOrKept(dol, first, &changed, &error, &notes) || !notes.from_kept)
++  if (!ApplyDolPatchOrKept(dol, first, &changed, &error, &notes) || !changed)
+     return 4; // back to the release before
+ 
+-  // Imported by an older release: no kept original
++  // Imported by an older release, no kept original: its one change is a run of the new patch too,
++  // so no disc is needed
+   fs::remove(kept);
+   fs::remove(hash);
+-  const std::vector<std::uint8_t> before = Read(dol);
+-  if (update() || changed || error.empty() || notes.cant_write || Read(dol) != before)
++  const std::vector<std::uint8_t> earlier = Read(dol);
++  if (!update() || !changed || notes.from_kept || notes.modified_data || Read(dol) != wanted)
+     return 5;
+-
+-  // Damaged in its data (the code hash alone wouldn't see it), then cut off
++  const auto refused = [&](const std::vector<std::uint8_t> &bytes) {
++    return Write(dol, bytes) && !update() && !changed && !error.empty() && !notes.cant_write &&
++           Read(dol) == bytes;
++  };
++  // Damaged where the patch writes nothing (code, then data), cut off, or no DOL at all
++  std::vector<std::uint8_t> bad = earlier;
++  bad[0x120] ^= 1;
++  if (!refused(bad))
++    return 12;
++  bad = earlier;
++  bad[0x150] ^= 1;
++  if (!refused(bad))
++    return 13;
++  bad = earlier;
++  bad.resize(0x160);
++  bad[0x150] ^= 1;
++  if (!refused(bad) || !refused(std::vector<std::uint8_t>(0x180, 0x5A)) || !refused({}))
++    return 14;
++  // An older release that called its own routine where this one leaves the original's call
++  // (80004004: bl 80004020): refused, until the patch names the address it calls
++  std::vector<std::uint8_t> with_call = original;
++  WriteBE32(with_call.data() + 0x104, 0x4800001D);
++  const fs::path third = root / "third.dolpatch", fourth = root / "fourth.dolpatch",
++                 fifth = root / "fifth.dolpatch";
++  const std::vector<std::uint8_t> own_call =
++      WriteFilePatch(third, with_call, 0x11111111, 0x48000031);
++  const std::vector<std::uint8_t> back = WriteFilePatch(fourth, with_call, 0x22222222);
++  if (!Write(dol, own_call) || ApplyDolPatchOrKept(dol, fourth, &changed, &error, &notes) ||
++      Read(dol) != own_call)
++    return 15;
++  WriteFilePatch(fifth, with_call, 0x22222222, 0, "earlier-call 104 80004020\n");
++  if (!ApplyDolPatchOrKept(dol, fifth, &changed, &error, &notes) || !changed || Read(dol) != back)
++    return 16;
++  // Can't be saved (as on a full disk): the old file stays whole, and it isn't the disc's fault
++  const fs::path blocked = root / "main.dol.patching";
++  if (!Write(dol, earlier) || !fs::create_directory(blocked) || !Write(blocked / "x", bad))
++    return 17;
++  if (update() || !notes.cant_write || Read(dol) != earlier)
++    return 18;
++  fs::remove_all(blocked);
++  if (!update() || Read(dol) != wanted)
++    return 19;
++
++  // The kept original damaged in its data (the code hash alone wouldn't see it), then cut off, and
++  // a damaged main.dol, or it wouldn't be asked for
+   if (!import_disc(original))
+     return 6;
++  bad = earlier;
++  bad[0x150] ^= 1;
+   std::vector<std::uint8_t> damaged = original;
+   damaged[0x150] ^= 1;
+-  if (!Write(kept, damaged) || update() || Read(kept) != damaged)
++  if (!Write(kept, damaged) || !refused(bad) || Read(kept) != damaged)
+     return 7;
+   damaged.resize(0x120);
+-  if (!Write(kept, damaged) || update())
++  if (!Write(kept, damaged) || !refused(bad))
+     return 8;
+ 
+   // A damaged main.dol with a good original
+-  if (!import_disc(original) || !Write(dol, damaged) || !update() || Read(dol) != wanted)
++  if (!import_disc(original) || !Write(dol, bad) || !update() || !notes.from_kept ||
++      Read(dol) != wanted)
+     return 9;
+ 
+   // A romhack: by the hash written at its import; without that file it isn't used
+diff --git a/tools/dol_patch.cpp b/tools/dol_patch.cpp
+index 12578e2..99d67aa 100644
+--- a/tools/dol_patch.cpp
++++ b/tools/dol_patch.cpp
+@@ -188,13 +188,18 @@ bool ReplaceFile(const fs::path &path, const std::vector<std::uint8_t> &bytes,
+ //                                 a romhack's code change the release undoes (it has an option of
+ //                                 its own instead); every line of a name has to match, or none
+ //                                 of that name is undone
++//   earlier-call <hex file offset> <hex address>
++//                                 optional: where an earlier release called a routine of its own and
++//                                 this one leaves the original's call; the address it calls
+ //   <hex file offset> <hex bytes>   one run per line, ascending
+ // It applies to that exact input and checks its output, so the result is byte for byte the DOL the
+ // module expects; a DOL that already is the output is left alone. With the code hashes it also
+ // takes a DOL whose code is the original's but whose data sections differ (a romhack that changes
+ // only data, e.g. the item tables): the runs then touch only the header, code and the new sections
+ // past the original's end (tools/mkdolpatch.py checks), so the result has the module's code and
+-// the romhack's data.
++// the romhack's data. And it takes an earlier release's build of the same disc, whose main.dol an
++// update finds: with the runs laid over it, output-sha256 says whether that is this release's build
++// (FromEarlierRelease; tools/mkdolpatch.py --earlier tells it when the patch is made).
+ constexpr std::string_view FILE_PATCH_HEADER = "moderngekko-dol-file-patch 1";
+ 
+ bool ParseHexBytes(std::string_view text, std::vector<std::uint8_t> *bytes) {
+@@ -227,11 +232,16 @@ struct FilePatch {
+     std::vector<std::uint8_t> found;
+     std::vector<std::uint8_t> original;
+   };
++  struct Call {
++    std::uint64_t offset;
++    std::uint64_t address;
++  };
+   std::string input_sha, output_sha, input_code_sha, output_code_sha, input_data_sha, input_fst_sha;
+   std::uint64_t output_size = 0, input_size = 0;
+   std::vector<Run> runs;
+   std::vector<DataOriginal> data_originals;
+   std::vector<KnownChange> known_changes;
++  std::vector<Call> earlier_calls;
+ };
+ 
+ bool ParseSize(std::string_view value, std::uint64_t *size) {
+@@ -286,6 +296,15 @@ bool ParseFilePatch(std::istream &input, FilePatch *patch, std::string *error) {
+               ParseHexBytes(value.substr(space2 + 1), &original.bytes);
+       if (valid)
+         patch->data_originals.push_back(std::move(original));
++    } else if (key == "earlier-call") {
++      const std::size_t space2 = value.find(' ');
++      FilePatch::Call call{};
++      valid = space2 != std::string_view::npos &&
++              ParseOffset(value.substr(0, space2), &call.offset) &&
++              ParseOffset(value.substr(space2 + 1), &call.address) && call.offset % 4 == 0 &&
++              call.address % 4 == 0;
++      if (valid)
++        patch->earlier_calls.push_back(call);
+     } else if (key == "known-change") {
+       // <name> <offset> <found> <original>
+       std::array<std::string_view, 4> fields;
+@@ -413,6 +432,39 @@ std::vector<std::string> UndoKnownChanges(const FilePatch &patch,
+   return names;
+ }
+ 
++// The address the code at a file offset is loaded to; nothing outside the text sections
++std::optional<std::uint32_t> CodeAddress(const std::vector<std::uint8_t> &bytes,
++                                         std::uint64_t offset) {
++  for (unsigned index = 0; index < 7 && bytes.size() >= 0x100; ++index) {
++    const std::uint32_t start = ReadBE32(bytes.data() + index * 4);
++    const std::uint32_t size = ReadBE32(bytes.data() + 0x90 + index * 4);
++    if (offset >= start && offset - start + 4 <= size && offset + 4 <= bytes.size())
++      return ReadBE32(bytes.data() + 0x48 + index * 4) + static_cast<std::uint32_t>(offset - start);
++  }
++  return std::nullopt;
++}
++
++// An earlier release's build of the same disc, made into this one's without the disc: every place it
++// changed is a run of this patch too, or a call that goes back to the original's routine. Only the
++// checksum decides: anything else (a damaged file, a romhack, a release that changed more) is left.
++bool FromEarlierRelease(const FilePatch &patch, std::vector<std::uint8_t> *bytes) {
++  std::vector<std::uint8_t> made = *bytes;
++  made.resize(static_cast<std::size_t>(patch.output_size), 0);
++  for (const FilePatch::Run &run : patch.runs)
++    std::ranges::copy(run.bytes, made.begin() + static_cast<std::ptrdiff_t>(run.offset));
++  for (const FilePatch::Call &call : patch.earlier_calls) {
++    const std::optional<std::uint32_t> site = CodeAddress(made, call.offset);
++    if (!site)
++      return false;
++    const std::uint32_t distance = static_cast<std::uint32_t>(call.address) - *site;
++    WriteBE32(made.data() + call.offset, 0x48000001 | (distance & 0x03FFFFFC)); // bl
++  }
++  if (moderngekko::Sha256(made) != patch.output_sha)
++    return false;
++  *bytes = std::move(made);
++  return true;
++}
++
+ enum class PatchResult { Patched, AlreadyPatched, Failed };
+ 
+ // Patches a DOL's bytes in memory into the build the patch makes (or the same build with a
+@@ -423,6 +475,8 @@ PatchResult PatchDolBytes(const FilePatch &patch, std::vector<std::uint8_t> *byt
+   if (actual == patch.output_sha)
+     return PatchResult::AlreadyPatched;
+   if (actual != patch.input_sha) {
++    if (FromEarlierRelease(patch, bytes))
++      return PatchResult::Patched;
+     if (patch.input_code_sha.empty()) {
+       *error = "main.dol isn't the one this release patches (SHA-256 " + actual + ", expected " +
+                patch.input_sha + ")";
+diff --git a/tools/moderngekko_launcher.cpp b/tools/moderngekko_launcher.cpp
+index 24d119f..69ef9c8 100644
+--- a/tools/moderngekko_launcher.cpp
++++ b/tools/moderngekko_launcher.cpp
+@@ -1279,13 +1279,20 @@ int RunLauncher(int argc, char** argv, LauncherRestart* restart)
+       std::error_code ec;
+       bool changed = false;
+       std::string error;
++      moderngekko::frontend::DolPatchNotes notes;
+       const bool ready =
+           !game.empty() && fs::is_directory(game, ec) &&
+-          ApplyBundledDolPatch(game, release_directory, &changed, &error) && [&]
++          ApplyBundledDolPatch(game, release_directory, &changed, &error, &notes) && [&]
+       {
+         const auto inspected = InspectForLauncher(game);
+         return inspected && RequiredGameError(*inspected.metadata, game, release_directory).empty();
+       }();
++      if (!ready && notes.cant_write)
++      {
++        std::cout << "The update can't be saved. Is the disk full? Make room, then start again."
++                  << std::endl;
++        return 1;
++      }
+       if (!ready)
+       {
+         std::cout << "wrong-input game The game needs your disc image again to be set up."
+@@ -1591,9 +1598,9 @@ int RunLauncher(int argc, char** argv, LauncherRestart* restart)
+         !error.empty())
+       current_metadata = {{}, std::move(error)};
+   }
+-  // A game imported by an earlier release: its main.dol is that release's patched build, which this
+-  // release's patch doesn't take, and there is no good original beside it (KeepOriginalDol),
+-  // so the disc is needed once more. Said on the home screen, or it looks like a first run
++  // A game imported by an earlier release whose build this release's patch can't bring up to date
++  // (another version of the code, a romhack, a damaged file), with no good original beside it
++  // (KeepOriginalDol), so the disc is needed once more. Said on the home screen, or it looks like a first run
+   // with the saves gone.
+   const bool earlier_import = !current_dol_error.empty();
+   // A disc image to offer, only while there is no playable game yet

@@ -247,8 +247,8 @@ int FrontendPrepare(const char* argv0, LaunchOptions& o)
                       "Your saves and settings stay.");
         return frontend::RUNNER_EXIT_EXPLAINED;
       }
-      // Almost always a game imported by an earlier release without its original main.dol
-      // (KeepOriginalDol); the launcher's Select Disc updates it
+      // A game imported by a release this patch can't bring up to date by itself, or a damaged
+      // main.dol, without a good original beside it; the launcher's Select Disc updates it
       FrontendError("The game needs updating",
                     "This game was imported by an earlier version. Open the launcher and choose "
                     "Select Disc with the same disc image to update it. Your saves and settings "
