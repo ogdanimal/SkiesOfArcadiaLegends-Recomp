@@ -5641,6 +5641,13 @@ InterpHandoff InterpFrameEndGame()
       return n > 0 ? static_cast<unsigned>(n) : AudioPressure{}.first_wait;
     }();
     s_audio_pressure.first_wait = first_wait;
+    // SKIES_INTERP_LONE_HOLD=N: frames without them at least after a lone stop (12: as up to v0.95.5)
+    static const unsigned lone_hold = [] {
+      const char* env = std::getenv("SKIES_INTERP_LONE_HOLD");
+      const int n = env ? std::atoi(env) : 0;
+      return n > 0 ? static_cast<unsigned>(n) : AudioPressure{}.lone_hold;
+    }();
+    s_audio_pressure.lone_hold = lone_hold;
     limited = s_audio_pressure.Frame(now, std::chrono::duration_cast<std::chrono::microseconds>(
                                                ThrottleIdle()).count());
     static bool was_limited = false;

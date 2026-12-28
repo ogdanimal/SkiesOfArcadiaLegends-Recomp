@@ -27,12 +27,21 @@ struct AudioPressure
   unsigned first_wait = 30;
   unsigned wait = FULL_WAIT;
   std::int64_t try_us = 0;  // the last try
+  // Frames without in-betweens at least. A lone stop (none in the ten seconds before) is made up within two frames
+  // where there is time to spare, so it gets the short hold; a second one soon after gets the full one.
+  static constexpr unsigned FULL_HOLD = 12;
+  static constexpr unsigned SAME_STOP = 3;  // still the same stop this many frames later
+  unsigned lone_hold = 4;
+  bool lone = false;
+  std::int64_t stop_us = 0;  // the last frame with pressure
 
   void Reset()
   {
     AudioPressure next;
     next.first_wait = first_wait;
     next.try_us = try_us;
+    next.lone_hold = lone_hold;
+    next.stop_us = stop_us;
     *this = next;
   }
 
@@ -78,9 +87,13 @@ struct AudioPressure
         spare_us = 0;
         age = 0;
         wait = try_us && now_us - try_us < AGAIN_US ? FULL_WAIT : first_wait;
+        lone = !stop_us || now_us - stop_us >= AGAIN_US;
       }
+      else if (age > SAME_STOP)
+        lone = false;
       limited = true;
-      hold = 12;
+      stop_us = now_us;
+      hold = lone && lone_hold < FULL_HOLD ? lone_hold : FULL_HOLD;
       healthy = 0;
     }
     else if (limited)

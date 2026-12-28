@@ -61,6 +61,33 @@ int main()
   Good();
   Expect("off again after a hitch", Miss(), 1);
   Expect("the full wait after a hitch", FramesOff(), 90);
+  // The hold: short after a lone stop with time to spare, full after a second one within ten seconds
+  g = {};
+  for (int i = 0; i < 10; ++i)
+    Good(12000);
+  Expect("a lone stop", Miss(), 1);
+  Expect("the short hold", FramesOff(12000), 5);
+  for (int i = 0; i < 150; ++i)
+    Good(12000);
+  Expect("a second stop after five seconds", Miss(), 1);
+  Expect("the full hold", FramesOff(12000), 12);
+  for (int i = 0; i < 310; ++i)
+    Good(12000);
+  Miss();
+  Expect("the same stop, one frame on", Miss(), 1);
+  Expect("still the short hold", FramesOff(12000), 5);
+  for (int i = 0; i < 310; ++i)
+    Good(12000);
+  Miss();
+  for (int i = 0; i < 4; ++i)
+    Good(12000);
+  Expect("a second stop while they are off", Miss(), 1);
+  Expect("the full hold then", FramesOff(12000), 12);
+  g = {};
+  g.lone_hold = 12;
+  Good(12000);
+  Miss();
+  Expect("SKIES_INTERP_LONE_HOLD=12", FramesOff(12000), 12);
   g = {};
   g.first_wait = 90;
   Good();
