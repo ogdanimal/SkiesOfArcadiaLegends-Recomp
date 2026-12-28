@@ -1024,13 +1024,17 @@ void SkipTo(CPUState& c, u64 when)
 // system's start, the frame-end wait on a packed file, and MusyX's full queue. They only look: a trip that leaves every
 // register as it was and takes as long as the one before is the same again until the next event, so whole trips are
 // skipped up to just before it. Not while Start + B + X are held: 0x801DBF94 times those for the reset.
+// And the loops that wait for the memory card (0x801A2564 and two more). They read the clock too, for the reset button
+// (OSGetResetButtonState), but with the button up nothing of it is left at a trip's end; with it down or just let go the time
+// since stays in r7, so no two trips are the same. Their place is the return from the look at the button: only a function that
+// turns interrupts on comes back through the main loop. SKIES_CARD_WAIT=0: these run as they are.
 // SKIES_LOAD_WAIT=0 turns it off.
 u64 g_processor_cycles = 0;  // run, not skipped
 
 struct LoadWait
 {
   CPUState state;
-  u64 tick = 0, end = 0, runs = 0, step = 0, trips = 0;
+  u64 tick = 0, end = 0, runs = 0, step = 0, trips = 0, card_trips = 0;
   u32 site = 0;
   bool known = false;  // state is this place's
 
@@ -1086,9 +1090,9 @@ struct LoadWait
 // Its places: a 64-bit filter first, as the main loop asks at every return of a function
 struct LoadWaits
 {
-  u32 places[13] = {};
+  u32 places[16] = {};
   u64 filter = 0;
-  u32 asks[2] = {}, queue = 0;
+  u32 asks[2] = {}, queue = 0, card = 0;
 
   // The game patch's unpack_wait (unpack.c): it moves with the patch, so from the game's call to it (USA 0x801C6DF0) to the
   // return from its first question. 0: not there. (A number here went stale once, and nothing said so.)
@@ -1118,12 +1122,16 @@ struct LoadWaits
       places[n++] = pc;
     for (const u32 pc : disc.waits)
       places[n++] = pc;
+    for (const u32 pc : disc.card_wait)
+      places[n++] = pc;
     // By type: to clang the size of a reference parameter's member is no constant
     static_assert(1 + std::extent_v<decltype(TuningDisc::load_wait)> + std::extent_v<decltype(TuningDisc::music_wait)> +
-                      std::extent_v<decltype(TuningDisc::waits)> ==
+                      std::extent_v<decltype(TuningDisc::waits)> + std::extent_v<decltype(TuningDisc::card_wait)> ==
                   std::extent_v<decltype(LoadWaits::places)>);
     asks[0] = disc.drive_state;
     asks[1] = disc.read_state;
+    const char* option = std::getenv("SKIES_CARD_WAIT");
+    card = option && std::string_view(option) == "0" ? 0 : disc.reset_look;
     queue = disc.sound_queue;
     filter = 1ull << (queue >> 2 & 63);
     for (const u32 pc : places)
@@ -1137,11 +1145,18 @@ struct LoadWaits
       return false;
     if (pc == queue)
       return true;
-    if (c.gpr[3] == 0 || std::find(std::begin(places), std::end(places), pc) == std::end(places))
+    if (std::find(std::begin(places), std::end(places), pc) == std::end(places))
       return false;
     const u32 call = Read32(pc - 4);  // bl
     const u32 to = pc - 4 + (static_cast<s32>(call << 6) >> 6 & ~3);
-    return (call & 0xfc000003) == 0x48000001 && (to == asks[0] || to == asks[1]);
+    if ((call & 0xfc000003) != 0x48000001)
+      return false;
+    // The card: only with the button up (0), and not after a reset that asked for one of the games on a disc (the low six
+    // bits): then the button counts as pressed for a moment at a time on the clock, which no register tells before. That the
+    // card is still busy needs no look: its answer comes with an event, and then no trip counts as the same
+    if (to == card)
+      return c.gpr[3] == 0 && (Read8(0x800030e3) & 0x3f) == 0;
+    return c.gpr[3] != 0 && (to == asks[0] || to == asks[1]);
   }
 };
 
@@ -1164,7 +1179,8 @@ void LogPlaces(const TuningDisc& disc, const LoadWaits& waits)
     return (word & 0xfc000003) == 0x48000001 ? back - 4 + static_cast<u32>(static_cast<s32>(word << 6) >> 6 & ~3) : 0;
   };
   for (const u32 pc : waits.places)
-    check("a wait for the drive", pc, called(pc) == disc.drive_state || called(pc) == disc.read_state);
+    check("a wait for the drive or the memory card", pc,
+          called(pc) == disc.drive_state || called(pc) == disc.read_state || called(pc) == disc.reset_look);
   for (u32 i = 0; i < 3; ++i)
     check("a music wait", disc.music_wait[i], Read32(disc.music_wait[i] - 4) == disc.music_call[i]);
   for (u32 i = 0; i < 2; ++i)
@@ -1399,7 +1415,12 @@ void RunCpu()
     {
       const u32 pads = Read32(disc.pad_now);
       if (!pads || Read32(pads) != RESET_BUTTONS)
-        s_load_wait.Skip(c, pc, dispatches);
+      {
+        const u64 before = s_load_wait.trips;
+        if (s_load_wait.Skip(c, pc, dispatches) &&
+            std::find(std::begin(disc.card_wait), std::end(disc.card_wait), pc) != std::end(disc.card_wait))
+          s_load_wait.card_trips += s_load_wait.trips - before;
+      }
     }
 
     // Fold whole repeat trips and stop strictly before the next event.
@@ -1560,7 +1581,8 @@ void RunCpu()
   Log("[places] in use: the edge %llu by the patch, %llu by us; cuts held %llu in scenes, %llu in battles\n",
       static_cast<unsigned long long>(g_in_use.edge_patch), static_cast<unsigned long long>(g_in_use.edge_own),
       static_cast<unsigned long long>(g_in_use.held_scene), static_cast<unsigned long long>(g_in_use.held_battle));
-  Log("[loadwait] %llu trips\n", static_cast<unsigned long long>(s_load_wait.trips));
+  Log("[loadwait] %llu trips, %llu of them at the memory card\n", static_cast<unsigned long long>(s_load_wait.trips),
+      static_cast<unsigned long long>(s_load_wait.card_trips));
   Log("[entrywait] %llu skips\n", static_cast<unsigned long long>(musicwait::entry_skips));
   Log("[tuning] acted: music on return %llu, music on entry %llu, voices %llu, headers %llu, %s, %s\n",
       static_cast<unsigned long long>(musicwait::return_skips),
