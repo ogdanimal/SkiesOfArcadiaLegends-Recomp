@@ -17,7 +17,6 @@ and quality-of-life improvements.
 
 | Release | Target Date | Focus | Planned Improvements |
 |---------|-------------|-------|----------------------|
-| **v0.95.2-beta** | Soon | Loading and Saves | Shorter waits in new places, safer saves, and Android fixes |
 | **Future Release** | TBD | Features and Quality of Life | World map and discovery minimaps, controller lighting customization, and community-requested improvements |
 
 📋 **[View the full development roadmap and track progress →](https://github.com/ogdanimal/SkiesOfArcadiaLegends-Recomp/discussions/52)**
