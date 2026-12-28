@@ -56,6 +56,9 @@ struct TuningDisc
   // at, and the title's and the save menu's list. Where they come back from their look at the reset button, and that function:
   // the return from the card's result never comes to the main loop, the module goes on by itself there
   std::uint32_t card_wait[3], reset_look;
+  // The next fight, set in the picture that starts it (BtlEncounterTick, USA 800c1d08): +0 a script's fight or -1, +2 the
+  // enemies' group, +4 the arena (s###.sml; read at USA 8000cb70)
+  std::uint32_t fight_setup;
 };
 
 inline constexpr TuningDisc TUNING_DISCS[] = {
@@ -66,7 +69,7 @@ inline constexpr TuningDisc TUNING_DISCS[] = {
      0x80309ec8, 0x8034737c, 0x80347eb0, 0x80345850,
      {0x8021a018, 0x80216cec, 0x802180dc, 0x8021811c, 0x80218768, 0x802187a0, 0x801c6d10},
      0x801d168c, 0x8023cd10, 0x80284ba8, 0x801fa25c, 0x80219378,
-     {0x801a2568, 0x801a2704, 0x801a29f8}, 0x801dc214},
+     {0x801a2568, 0x801a2704, 0x801a29f8}, 0x801dc214, 0x803097f0},
     {"GEAP8P", 0x8034acec, 0x80315154, 0x8034aa54, 0x803150e0, {0x801c871c, 0x801c9044},
      {0x8021b610, 0x8021bc08, 0x8021bdac}, {0x4bfb7731, 0x4bfb7139, 0x4bfb6f95},
      {0x802185ec, 0x80218658}, {0x4bfba755, 0x4bfba6e9}, -28368, -27912, -27888, -27896, 0x8031b6a0,
@@ -74,7 +77,7 @@ inline constexpr TuningDisc TUNING_DISCS[] = {
      0x8030d548, 0x8034aa94, 0x8034b590, 0x80348e10,
      {0x8021c88c, 0x80219560, 0x8021a950, 0x8021a990, 0x8021afdc, 0x8021b014, 0x801c8e90},
      0x801d2d3c, 0x8023f364, 0x80287394, 0x801fc87c, 0x8021bbec,
-     {0x801a382c, 0x801a39c8, 0x801a3cbc}, 0x801dde28},
+     {0x801a382c, 0x801a39c8, 0x801a3cbc}, 0x801dde28, 0x8030ce70},
     {"GEAJ8P", 0x80347048, 0x80311544, 0x80346dbc, 0x803114e0, {0x801c668c, 0x801c6fb4},
      {0x80218b14, 0x8021910c, 0x802192b0}, {0x4bfb8d2d, 0x4bfb8735, 0x4bfb8591},
      {0x80215af0, 0x80215b5c}, {0x4bfbbd51, 0x4bfbbce5}, -28472, -27944, -27920, -27928, 0x80317b60,
@@ -82,7 +85,7 @@ inline constexpr TuningDisc TUNING_DISCS[] = {
      0x80309948, 0x80346dfc, 0x80347930, 0x803452d0,
      {0x80219d90, 0x80216a64, 0x80217e54, 0x80217e94, 0x802184e0, 0x80218518, 0x801c6e00},
      0x801d183c, 0x8023c894, 0x80284658, 0x801f9fd4, 0x802190f0,
-     {0x801a2614, 0x801a27b0, 0x801a2aa4}, 0x801dc050},
+     {0x801a2614, 0x801a27b0, 0x801a2aa4}, 0x801dc050, 0x80309270},
 };
 
 constexpr const TuningDisc* FindTuningDisc(std::string_view id)

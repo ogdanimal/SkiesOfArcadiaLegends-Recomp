@@ -317,6 +317,54 @@ bool NameMatches(std::string_view name, std::string_view pattern)
   });
 }
 
+// The way into a fight: its files are read by a thread of their own before the game asks for them, so that a slow card or a
+// phone's storage doesn't hold up the game's thread. Nothing changes for the game: it reads the same bytes itself, at the same
+// time. The fight's music comes first of all, 1.6 s before the arena; then the arena's number is known. Each figure's
+// m?###0.std names its big m?###.mld (at least 1.3 s later). SKIES_FIGHT_AHEAD=0: as up to v0.95.5.
+void FightAhead(u64 offset)
+{
+  static const bool enabled = [] {
+    const char* value = std::getenv("SKIES_FIGHT_AHEAD");
+    return (!value || std::string_view(value) != "0") && FindTuningDisc(ModuleGameId());
+  }();
+  static std::string s_cupil;
+  if (!enabled)
+    return;
+  const u32 mode = Read32(Tuning().mode);
+  if (mode != 6 && mode != 7)
+    return;
+  u64 at = 0;
+  const std::string name = DiscPathAt(offset, &at);
+  if (at != 0)
+    return;
+  if (mode == 6)
+  {
+    const bool music = NameMatches(name, "m04##.samp") && name >= "m0458.samp" && name <= "m0465.samp";
+    if (music)
+      DiscFightAhead(Read16(Tuning().fight_setup + 4));
+    if (music || NameMatches(name, "stv##.samp"))
+      DiscAhead({name.substr(0, name.size() - 5) + ".info"}, true);
+  }
+  else if (NameMatches(name, "m?###0.std"))
+  {
+    // Vyse, Aika and Fina are in memory from the field. With Fina comes Cupil, ma010 to ma025 by its form: the one of the
+    // last fight, and before the first one all sixteen (2.6 MB), after everything else
+    const std::string who = name.substr(0, 5);
+    if (who == "ma002")
+    {
+      std::vector<std::string> forms;
+      for (int form = 10; form <= 25; ++form)
+        if (const std::string cupil = "ma0" + std::to_string(form); s_cupil.empty() || s_cupil == cupil)
+          forms.insert(forms.end(), {cupil + ".mld", cupil + ".std"});
+      DiscAhead(forms, !s_cupil.empty());
+    }
+    else if (who != "ma000" && who != "ma001")
+      DiscAhead({who + ".mld", who + ".std"}, true);
+  }
+  else if (name >= "ma010.mld" && name <= "ma025.mld" && NameMatches(name, "ma0##.mld"))
+    s_cupil = name.substr(0, 5);
+}
+
 // On every platform (SKIES_MAP_RETURN=0: the drive's own timing): from a fight or a ship battle back to the world map the picture is
 // black while the game waits for the drive, up to 1 s before the EXP screen (its paper, then the map's script, camera, entry and sky
 // files) and 0.5 s after it (the sound banks the script asks for); 2.4 s more after a ship battle (the map's pieces). It does nothing
@@ -817,6 +865,7 @@ void Execute()
                took < std::chrono::milliseconds(50) ? "" : DiscPathAt(static_cast<u64>(s_cmd[1]) << 2).c_str());
       if (PictureLogOn())
         PictureLogRead(begun, length);
+      FightAhead(static_cast<u64>(s_cmd[1]) << 2);
       static const bool s_trace = std::getenv("SKIES_DI_TRACE") != nullptr;
       if (s_trace)
         Log("[di] read %llx +%x to %08x (%.3f s) %s\n", static_cast<unsigned long long>(s_cmd[1]) << 2,

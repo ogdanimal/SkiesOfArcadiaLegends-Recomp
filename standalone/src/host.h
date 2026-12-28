@@ -193,6 +193,10 @@ struct DiscReadStats
 };
 bool DiscRead(u64 offset, void* out, u32 length, DiscReadStats* stats = nullptr);
 void DiscPrefetchReturn();
+// Files that a fight will want, read by another thread into nothing, so that they are in memory when the game asks
+// (hw_di.cpp FightAhead). A new fight drops what still waits; `first` goes before what waits.
+void DiscFightAhead(u32 arena);
+void DiscAhead(const std::vector<std::string>& names, bool first);
 std::string DiscPathAt(u64 offset, u64* place = nullptr);  // the file at a disc offset, relative to the game folder (traces)
 const u8* DiscHeader();  // boot.bin (0x440 bytes)
 // The console region the game boots on: the disc's, except the European game, which runs as an NTSC-U

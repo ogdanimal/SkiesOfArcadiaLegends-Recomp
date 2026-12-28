@@ -9,16 +9,23 @@
 
 #include <algorithm>
 #include <chrono>
+#include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <deque>
 #include <filesystem>
 #include <fstream>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <string_view>
 #include <thread>
+#include <unordered_map>
 #include <vector>
+#if defined(__linux__)
+#include <sys/resource.h>
+#endif
 #if defined(__linux__) && !defined(__ANDROID__)
 #include <fcntl.h>
 #include <future>
@@ -271,6 +278,12 @@ void OpenAhead()
 }  // namespace
 #endif
 
+namespace
+{
+struct Ahead;
+Ahead& TheAhead();
+}  // namespace
+
 bool DiscOpen(const std::string& game_dir, const std::string& dol_path)
 {
   namespace fs = std::filesystem;
@@ -363,6 +376,7 @@ bool DiscOpen(const std::string& game_dir, const std::string& dol_path)
 #if defined(_WIN32)
   OpenAhead();
 #endif
+  TheAhead();  // its lists take some milliseconds: here, not in the first fight
   return true;
 }
 
@@ -536,6 +550,140 @@ void DiscPrefetchReturn()
     // Worker unavailable. The ordinary read will still run.
   }
 #endif
+}
+
+namespace
+{
+// The files wait here for the thread that reads them. Never destroyed, and the thread never joined: at the end of the program
+// it may hang in a read on a card that is gone.
+struct Ahead
+{
+  std::mutex mutex;
+  std::condition_variable ready;
+  std::deque<std::string> paths;
+  bool running = false;
+  // Only the game's thread uses these: the fight's files by name, and the small ones that come in any fight
+  std::unordered_map<std::string, std::string> files;
+  std::vector<std::string> any_fight;
+};
+
+void ReadAhead(Ahead& a)
+{
+  skies::worker_cores::LeaveGameCores();
+#if defined(_WIN32)
+  // Not THREAD_MODE_BACKGROUND_BEGIN: the game would wait for a slow read of the same page
+  SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_LOWEST);
+#elif defined(__linux__)
+  setpriority(PRIO_PROCESS, 0, 10);  // on Linux this thread only; its disk reads come later than the game's too
+#endif
+  using Clock = std::chrono::steady_clock;
+  std::vector<char> scratch(64 * 1024);
+  int lines = 40;  // a slow card must not fill a player's log
+  for (;;)
+  {
+    std::string path;
+    {
+      std::unique_lock lock(a.mutex);
+      a.ready.wait(lock, [&a] { return !a.paths.empty(); });
+      path = std::move(a.paths.front());
+      a.paths.pop_front();
+    }
+    const auto start = Clock::now();
+    std::ifstream f(path, std::ios::binary);
+    // The largest of these files has 2.8 MB
+    for (size_t left = 4 * 1024 * 1024; left && f.read(scratch.data(), static_cast<std::streamsize>(scratch.size()));)
+      left -= scratch.size();
+    const double ms = std::chrono::duration<double, std::milli>(Clock::now() - start).count();
+    if (ms >= 20.0 && lines > 0)
+    {
+      --lines;
+      LogLater("[ahead] %.0f ms for %s\n", ms, std::filesystem::path(path).filename().string().c_str());
+    }
+  }
+}
+
+Ahead& TheAhead()
+{
+  static Ahead& a = *[] {
+    auto* made = new Ahead;
+    std::vector<std::string> small[6];
+    for (const Extent& e : s_extents)
+    {
+      if (e.path.empty() || !e.data.empty())
+        continue;
+      const std::filesystem::path path(e.path);
+      const std::string dir = path.parent_path().filename().string(), name = path.filename().string();
+      const auto is = [&name](const char* head, const char* tail) { return name.starts_with(head) && name.ends_with(tail); };
+      if (dir != "battle" && dir != "bchara" && dir != "beff" && !(dir == "sound" && (is("m04", ".info") || is("stv", ".info"))))
+        continue;
+      made->files.emplace(name, e.path);
+      // m?###0.std: who fights; the game reads it more than a second before the figure itself. e99: the first files that stood
+      // still on a phone (a Pocket 5: 112 ms for 16 KB). f05, pcp: the effects at the start.
+      const int at = is("epevent", ".evp") || is("stsicon", ".mld")                                          ? 0 :
+                     name.size() == 10 && (is("ma", "0.std") || is("mg", "0.std") || is("mb", "0.std"))      ? 1 :
+                     is("e99", ".mld")                                                                       ? 2 :
+                     is("f05", ".mlk")                                                                       ? 3 :
+                     is("pcp", ".mlk") || name == "common.std" || name == "damage.std"                       ? 4 :
+                                                                                                               -1;
+      if (at >= 0)
+        small[at].push_back(e.path);
+    }
+    for (const auto& part : small)
+      made->any_fight.insert(made->any_fight.end(), part.begin(), part.end());
+    return made;
+  }();
+  return a;
+}
+
+// With the lock held
+void WakeAhead(Ahead& a)
+{
+  if (!a.running)
+  {
+    try
+    {
+      std::thread([&a] { ReadAhead(a); }).detach();
+      a.running = true;
+    }
+    catch (const std::system_error&)
+    {
+      a.paths.clear();  // no thread: the game reads for itself, as ever
+    }
+  }
+  a.ready.notify_one();
+}
+}  // namespace
+
+void DiscFightAhead(u32 arena)
+{
+  Ahead& a = TheAhead();
+  std::lock_guard lock(a.mutex);
+  a.paths.clear();
+  char name[16];
+  for (const char* form : {"s%03u.sml", "s%03u.sst"})
+  {
+    std::snprintf(name, sizeof(name), form, arena % 1000);
+    if (const auto it = a.files.find(name); it != a.files.end())
+      a.paths.push_back(it->second);
+  }
+  a.paths.insert(a.paths.end(), a.any_fight.begin(), a.any_fight.end());
+  WakeAhead(a);
+}
+
+void DiscAhead(const std::vector<std::string>& names, bool first)
+{
+  Ahead& a = TheAhead();
+  std::lock_guard lock(a.mutex);
+  size_t place = 0;
+  for (const std::string& name : names)
+  {
+    const auto it = a.files.find(name);
+    if (it == a.files.end())
+      continue;
+    std::erase(a.paths, it->second);
+    a.paths.insert(first ? a.paths.begin() + static_cast<std::ptrdiff_t>(place++) : a.paths.end(), it->second);
+  }
+  WakeAhead(a);
 }
 
 bool DiscRead(u64 offset, void* out, u32 length, DiscReadStats* stats)
