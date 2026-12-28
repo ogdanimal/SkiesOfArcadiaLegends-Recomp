@@ -1,0 +1,30 @@
+diff --git a/GXRuntime/graphics/aurora/lib/webgpu/gpu.cpp b/GXRuntime/graphics/aurora/lib/webgpu/gpu.cpp
+--- a/GXRuntime/graphics/aurora/lib/webgpu/gpu.cpp
++++ b/GXRuntime/graphics/aurora/lib/webgpu/gpu.cpp
+@@ -1098,7 +1098,7 @@
+         .functionUserdata = nullptr,
+     });
+ 
+-    constexpr std::array enableToggles{
++    std::vector<const char*> enableToggles{
+ #if _WIN32
+         "use_dxc",
+ #ifndef NDEBUG
+@@ -1117,6 +1117,17 @@
+         "enable_immediate_error_handling",
+         "gl_allow_context_on_multi_threads",
+     };
++    // Local (fork): Intel's Direct3D 12 driver for its Xe-LP graphics (Iris Xe, UHD of the 11th to 14th generation) can leave old memory in
++    // the 4x4 blocks of a new texture whose texels are all zero (gfx-rs/wgpu issues 3552 and 10651). Textures there get
++    // memory of their own, zeroed, as Dawn does for the generation before (PhysicalDeviceD3D12.cpp, Gen11).
++    if (g_backendType == wgpu::BackendType::D3D12 && g_adapterInfo.vendorID == 0x8086) {
++      const uint32_t family = g_adapterInfo.deviceID & 0xFF00;  // Dawn's gpu_info.json, "Gen 12 LP"
++      if (family == 0x4600 || family == 0x4C00 || family == 0x4900 || family == 0x9A00 || family == 0xA700) {
++        enableToggles.push_back("disable_sub_allocation_for_2d_texture_with_copy_dst_or_render_attachment");
++        enableToggles.push_back("d3d12_dont_use_not_zeroed_heap_flag_on_textures_as_commited_resources");
++        Log.info("Intel graphics: every texture gets its own zeroed memory");
++      }
++    }
+     constexpr std::array disableToggles{
+         "timestamp_quantization",
+     };
