@@ -273,6 +273,9 @@ const StaticRecompModuleDesc* s_module = nullptr;
 // standalone/module/sine.cpp's, in a module that has them: mode, calls, from the table, kept, too late in the slice, left to the
 // routine, differ; and the first difference's kind, angle and entry
 const u64* s_sine = nullptr;
+// standalone/module/vertices.cpp's: mode, calls, the whole call at once, to a slice's end, to one that the module finds, left to the
+// routine, differ; and the first difference's kind, entry and vertices
+const u64* s_vertices = nullptr;
 u32 s_spr[1024];
 u8 s_locked_cache[0x4000];
 constexpr u32 LC_BASE = 0xE0000000u;
@@ -556,6 +559,7 @@ bool LoadModule(const char* path)
   auto get = reinterpret_cast<StaticRecompGetModuleFn>(
       reinterpret_cast<void*>(GetProcAddress(handle, STATICRECOMP_GET_MODULE_SYMBOL)));
   const auto* sine = reinterpret_cast<const u64*>(reinterpret_cast<void*>(GetProcAddress(handle, "skies_sine_counters")));
+  const auto* vertices = reinterpret_cast<const u64*>(reinterpret_cast<void*>(GetProcAddress(handle, "skies_vertices_counters")));
 #else
   void* handle = dlopen(path, RTLD_NOW | RTLD_LOCAL);
   if (!handle)
@@ -565,6 +569,7 @@ bool LoadModule(const char* path)
   }
   auto get = reinterpret_cast<StaticRecompGetModuleFn>(dlsym(handle, STATICRECOMP_GET_MODULE_SYMBOL));
   const auto* sine = static_cast<const u64*>(dlsym(handle, "skies_sine_counters"));
+  const auto* vertices = static_cast<const u64*>(dlsym(handle, "skies_vertices_counters"));
 #endif
   if (!get)
   {
@@ -587,6 +592,7 @@ bool LoadModule(const char* path)
 #endif
   s_module = desc;
   s_sine = sine;
+  s_vertices = vertices;
   Log("[cpu] module %s for %s: %u code ranges, %u chunks, entry %08x\n", path, desc->game_id,
       desc->num_code_ranges, desc->num_chunk_ranges, desc->entry_point);
   return true;
@@ -1267,24 +1273,6 @@ struct CopyCheck
     copyloop::search_dispatches += armed;
     at = count = 0;
   }
-  void PredictVertices(const CPUState& c)
-  {
-    vertexloop::Matrix matrix;
-    if (!vertexloop::Usable(c) || !vertexloop::Take(c, matrix))
-      return;
-    std::memcpy(&want, &c, sizeof(want));
-    at = c.gpr[4] & 0x01FFFFFFu;
-    count = std::min(c.ctr, vertexloop::TURNS) * vertexloop::STRIDE;
-    std::array<u8, 4096> before;
-    std::memcpy(before.data(), g_ram + at, count);
-    const u32 cycles = vertexloop::Once(want, matrix, g_ram);
-    armed = cycles != 0;
-    want.downcount = c.downcount - static_cast<s64>(cycles);
-    vertexloop::ends += armed && want.pc != vertexloop::top;
-    std::memcpy(bytes.data(), g_ram + at, count);
-    std::memcpy(g_ram + at, before.data(), count);
-    vertexloop::checked += armed;
-  }
   void Compare(u32 pc, const CPUState& c)
   {
     if (!armed)
@@ -1292,7 +1280,6 @@ struct CopyCheck
     ++copyloop::checked;
     if (!std::memcmp(&want, &c, sizeof(want)) && !std::memcmp(bytes.data(), g_ram + at, count))
       return;
-    vertexloop::errors += pc == vertexloop::top;
     if (++copyloop::errors > 4)
       return;
     size_t k = 0;
@@ -1303,7 +1290,7 @@ struct CopyCheck
   }
 };
 
-// A dispatch at one of copyloop.h's or vertexloop.h's loops that the module does itself: the first one of a loop (how much it does), the
+// A dispatch at one of copyloop.h's loops that the module does itself: the first one of a loop (how much it does), the
 // last one, and all of them with verify. In a function of its own to keep all this out of RunCpu's loop.
 #if defined(_MSC_VER) && !defined(__clang__)
 __declspec(noinline)
@@ -1314,9 +1301,7 @@ void DispatchCopy(CPUState& c, u32 pc, copyloop::Loop* copy)
 {
   const copyloop::Before before{c.gpr[4], c.gpr[6], c.gpr[5]};
   CopyCheck check;
-  if (pc == vertexloop::top)
-    check.PredictVertices(c);
-  else if (copyloop::mode == 2)
+  if (copyloop::mode == 2)
   {
     if (pc == copyloop::SEARCH)
       check.PredictSearch(c);
@@ -1329,6 +1314,26 @@ void DispatchCopy(CPUState& c, u32 pc, copyloop::Loop* copy)
   if (copy)
     copyloop::Learn(*copy, before, c, charge);
   check.Compare(pc, c);
+  c.downcount = 0;
+  Charge(c, charge > 0 ? static_cast<u64>(charge) : 1);
+  c.exception = 0;
+  c.program_exception = 0;
+}
+
+// SKIES_VERTEX_LOOP=verify: a dispatch where vertexloop.h could take over
+#if defined(_MSC_VER) && !defined(__clang__)
+__declspec(noinline)
+#else
+__attribute__((noinline))
+#endif
+void CheckVertices(CPUState& c, u32 pc)
+{
+  vertexloop::Check check;
+  check.Predict(c, g_ram);
+  if (!s_module->dispatch(&c, pc))
+    Fatal("no recompiled code at %08x\n", pc);
+  check.Compare(c, g_ram);
+  const s64 charge = -c.downcount;
   c.downcount = 0;
   Charge(c, charge > 0 ? static_cast<u64>(charge) : 1);
   c.exception = 0;
@@ -1512,29 +1517,26 @@ void RunCpu()
       continue;
     }
 
-    // [vertexloop.h] The model vertices' loop, the same way
-    if (pc == vertexloop::top && !s_watch_address)
+    // [vertexloop.h] The model vertices' loops, the same way
+    if (vertexloop::Here(pc) && !s_watch_address)
     {
-      vertexloop::Matrix matrix;
-      if (vertexloop::mode == 1 && g_next_event > g_cycles && g_next_event != ~0ull && vertexloop::Usable(c) &&
-          vertexloop::Take(c, matrix))
+      if (vertexloop::mode == 1 && g_next_event > g_cycles && g_next_event != ~0ull)
       {
         u64 done = 0;
-        for (u32 cycles; c.pc == vertexloop::top && g_cycles < g_next_event && (cycles = vertexloop::Once(c, matrix, g_ram)) != 0;
-             ++done)
+        for (u32 cycles; vertexloop::Here(c.pc) && g_cycles < g_next_event && (cycles = vertexloop::Once(c, g_ram)) != 0; ++done)
           Charge(c, cycles);
         if (done)
         {
           dispatches += done;
           ++vertexloop::goes;
           vertexloop::dispatches += done;
-          vertexloop::ends += c.pc != vertexloop::top;
+          vertexloop::ends += !vertexloop::Here(c.pc);
           continue;
         }
       }
       if (vertexloop::mode == 2)
       {
-        DispatchCopy(c, pc, nullptr);
+        CheckVertices(c, pc);
         ++dispatches;
         continue;
       }
@@ -1565,7 +1567,7 @@ void RunCpu()
       copyloop::loops[0].bytes, copyloop::loops[1].bytes, static_cast<unsigned long long>(copyloop::dispatches),
       static_cast<unsigned long long>(copyloop::folds), static_cast<unsigned long long>(copyloop::checked),
       static_cast<unsigned long long>(copyloop::errors));
-  Log("[vertexloop] mode %d at %08x: %llu dispatches in %llu goes, %llu to the end; %llu checked, %llu differ\n", vertexloop::mode, vertexloop::top,
+  Log("[vertexloop] mode %d at %08x: %llu dispatches in %llu goes, %llu to the end; %llu checked, %llu differ\n", vertexloop::mode, vertexloop::tops[vertices::PLAIN],
       static_cast<unsigned long long>(vertexloop::dispatches), static_cast<unsigned long long>(vertexloop::goes), static_cast<unsigned long long>(vertexloop::ends),
       static_cast<unsigned long long>(vertexloop::checked), static_cast<unsigned long long>(vertexloop::errors));
   if (s_sine)
@@ -1576,6 +1578,15 @@ void RunCpu()
         n[4], n[5], n[6]);
     if (n[6])
       Log("[sine] the first difference: kind %llu, angle %016llx, routine %08llx\n", n[7], n[8], n[9]);
+  }
+  if (s_vertices)
+  {
+    unsigned long long n[10];
+    std::copy(s_vertices, s_vertices + 10, n);
+    Log("[vertices] mode %llu: %llu calls, %llu whole, %llu to a slice's end, %llu handed on, %llu left; %llu differ\n", n[0], n[1], n[2], n[3],
+        n[4], n[5], n[6]);
+    if (n[6])
+      Log("[vertices] the first difference: kind %llu, routine %08llx, %llu vertices\n", n[7], n[8], n[9]);
   }
   Log("[copyloop] heap search: %llu dispatches in %llu goes\n", static_cast<unsigned long long>(copyloop::search_dispatches),
       static_cast<unsigned long long>(copyloop::search_goes));
