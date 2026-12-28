@@ -59,6 +59,14 @@ void Snapshot()
 {
   // The menu's filter reads controllers through Aurora and SDL too
   const auto input = VideoInputLock();
+  auto pads = VideoPadsUnlessBusy();
+  if (!pads.owns_lock())
+  {
+    // SDL looks for controllers: the game goes on with what the last field read (a held button stays held)
+    if (s_polled)
+      return;
+    pads.lock();
+  }
   u16 buttons[4];
   s8 sticks[4][4];
   u8 triggers[4][2];
@@ -270,6 +278,8 @@ void SiPollDevices()
     const u8 motor = rumble ? s_motor[i] : 0;
     if (motor != s_motor_sent[i] || (motor == 1 && ++s_motor_polls[i] >= MOTOR_AGAIN))
     {
+      if (!VideoPadMotor(i, motor, false))
+        continue;  // the next field tries again
       s_motor_sent[i] = motor;
       s_motor_polls[i] = 0;
       static bool s_logged = false;
@@ -278,7 +288,6 @@ void SiPollDevices()
         s_logged = true;
         Log("[si] controller %u: the game's first rumble\n", i + 1);
       }
-      VideoPadMotor(i, motor);
     }
   }
   for (u32 i = 0; i < 4; ++i)

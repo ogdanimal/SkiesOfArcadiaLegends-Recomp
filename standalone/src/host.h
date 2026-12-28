@@ -386,6 +386,9 @@ void VideoFenceArrays(u32 begin, u32 end);
 // Held while the game's side reads controllers and the keyboard through Aurora and SDL (the video
 // thread holds it while it handles the window's events, which change them)
 std::unique_lock<std::recursive_mutex> VideoInputLock();
+// For whatever asks SDL for a controller, after VideoInputLock: owns_lock() is false while SDL looks for controllers (100 to
+// 200 ms on some Windows PCs). Then leave them alone and try again at the next poll
+std::unique_lock<std::recursive_timed_mutex> VideoPadsUnlessBusy();
 bool VideoGamescope();  // the Steam Deck's Gaming Mode
 void VideoFrameEnd();                         // the game's display copy (EFB to XFB)
 void VideoRetrace();                          // a VI field
@@ -410,7 +413,8 @@ int CheatsEnabledCount();
 int CheatsSkippedCount();
 std::string CheatsFileName();
 // A controller's motor: 0 stop, 1 rumble, 2 hard stop (the SDK's PAD_MOTOR_*)
-void VideoPadMotor(u32 channel, u32 command);
+// False: not sent, as SDL looks for controllers just now (only without `wait`)
+bool VideoPadMotor(u32 channel, u32 command, bool wait = true);
 void VideoPadColor(u8 red, u8 green, u8 blue);  // every controller with a colour light (Aurora's PADSetColor)
 // HD textures (video.cpp): USER/Load/Textures/ with its separator ("" without --user), where the
 // imported packs are (texture_pack.h); turning them on or off, live (Aurora's texture replacement).

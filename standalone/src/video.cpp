@@ -36,6 +36,7 @@ extern "C" int restore_disposable(const void*, unsigned, void*, unsigned);
 #include "gxruntime/platform.h"
 
 #include <SDL3/SDL_gamepad.h>
+#include <SDL3/SDL_hints.h>
 #include <SDL3/SDL_init.h>
 #include <SDL3/SDL_keyboard.h>
 #include <SDL3/SDL_thread.h>
@@ -152,6 +153,21 @@ std::atomic<s64> s_busy_ns{0};  // the video thread's work so far (VideoBusy)
 std::atomic<bool> s_quit{false};             // the window asked to close (from the video thread)
 std::atomic<u32> s_surface_width{0}, s_surface_height{0};
 std::recursive_mutex s_input_mutex;
+// Held while anybody asks SDL for a controller. SDL looks for controllers under its own lock whenever one comes or goes
+// (at once, and 0.3 and 2 s later), and on Windows that takes 100 to 200 ms where another device has to wake up first.
+// The pad thread below holds this one meanwhile, so that the game and the pictures can leave the controllers alone
+// (PadsUnlessBusy). After s_input_mutex where both are taken
+std::recursive_timed_mutex s_pad_mutex;
+
+// s_pad_mutex, or nothing (owns_lock() is false) while SDL looks for controllers. An ordinary update takes less than a
+// millisecond, so the first try waits for it, the next ones don't
+std::unique_lock<std::recursive_timed_mutex> PadsUnlessBusy()
+{
+  thread_local bool busy = false;
+  std::unique_lock lock(s_pad_mutex, std::defer_lock);
+  busy = busy ? !lock.try_lock() : !lock.try_lock_for(std::chrono::milliseconds(4));
+  return lock;
+}
 
 // Phones clock a cluster by its cores' load, and the video thread alone, busy a quarter of the time, left
 // the Pocket 5's gold cores at 1.3 of 2.4 GHz: it parsed at half the game thread's speed and the game
@@ -272,14 +288,75 @@ void UpdateSurfaceSize()
 
 // The window's events, polled by the present where it would (fork 0046), under the input lock. Not waited for:
 // the game's thread can hold it while it waits for room in this thread's queue (VideoFrameEnd's menu), so a busy
-// lock skips this poll and the next present's takes them
+// lock skips this poll and the next present's takes them. The same while SDL looks for controllers: a new one is
+// opened here, which would wait for it
 void PollEvents()
 {
   std::unique_lock lock(s_input_mutex, std::try_to_lock);
   if (!lock.owns_lock())
     return;
+  const auto pads = PadsUnlessBusy();
+  if (!pads.owns_lock())
+    return;
   aurora_backend_poll_events();
   s_quit.store(aurora_backend_should_quit(), std::memory_order_relaxed);
+}
+
+// SDL's controllers on a thread of their own, in place of SDL_PollEvent: their search then holds up neither the game nor
+// the pictures. Only on Windows, where it takes long (Linux 9 ms on a Steam Deck, macOS 2 ms, Android a list in memory; and
+// macOS tells only the thread that set SDL up). Not in a press script's run, which stays the same from run to run.
+// SKIES_PAD_THREAD=0: as before, 1: on Linux and with a press script too (tests)
+std::atomic<bool> s_pad_thread_stop{false};
+std::thread* s_pad_thread = nullptr;  // (a pointer: an exit without VideoShutdown leaves it running)
+
+void PadThread()
+{
+  while (!s_pad_thread_stop.load(std::memory_order_acquire))
+  {
+    {
+      std::lock_guard lock(s_pad_mutex);
+      const auto start = std::chrono::steady_clock::now();
+      SDL_UpdateGamepads();
+      const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+      if (ms >= 20.0)
+        Log("[input] SDL looked for controllers for %.0f ms (the game goes on)\n", ms);
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(4));
+  }
+}
+
+void StartPadThread()
+{
+#if defined(__APPLE__) || defined(__ANDROID__)
+  constexpr bool possible = false;
+#else
+  constexpr bool possible = true;
+#endif
+#if defined(_WIN32)
+  constexpr bool usual = true;
+#else
+  constexpr bool usual = false;
+#endif
+  const char* const option = std::getenv("SKIES_PAD_THREAD");
+  const bool scripted = std::getenv("SKIES_PRESS") || std::getenv("SKIES_PRESS_FILE");
+  const bool wanted = option && *option ? option[0] != '0' : usual && !scripted;
+  if (!possible || !wanted || s_pad_thread || !s_threaded)
+    return;
+  SDL_SetHint(SDL_HINT_AUTO_UPDATE_JOYSTICKS, "0");
+  s_pad_thread_stop.store(false, std::memory_order_release);
+  s_pad_thread = new std::thread(PadThread);
+  Log("[input] controllers on a thread of their own\n");
+}
+
+void StopPadThread()
+{
+  if (!s_pad_thread)
+    return;
+  s_pad_thread_stop.store(true, std::memory_order_release);
+  s_pad_thread->join();
+  delete s_pad_thread;
+  s_pad_thread = nullptr;
+  SDL_SetHint(SDL_HINT_AUTO_UPDATE_JOYSTICKS, "1");
 }
 #endif
 
@@ -1133,6 +1210,7 @@ bool VideoInit(bool headless)
   s_threaded = !threaded || std::atoi(threaded) != 0;
   if (s_threaded)
     aurora_backend_set_event_poller(PollEvents);
+  StartPadThread();
   Log("[video] Aurora on %s\n", s_threaded ? "the video thread" : "the game's thread");
   UpdateSurfaceSize();
   MenuApplyGame();
@@ -1180,6 +1258,9 @@ void VideoShutdown()
   PictureLogWrite();
 #endif
   PadsStill();  // before the graphics close, which can take a while or fail
+#ifdef SKIES_STANDALONE_AURORA
+  StopPadThread();
+#endif
   AudioResetPacket();
   WavClose();
 #ifdef SKIES_STANDALONE_AURORA
@@ -1327,6 +1408,11 @@ void VideoSync(const std::function<void()>& work)
 std::unique_lock<std::recursive_mutex> VideoInputLock()
 {
   return std::unique_lock(s_input_mutex);
+}
+
+std::unique_lock<std::recursive_timed_mutex> VideoPadsUnlessBusy()
+{
+  return PadsUnlessBusy();
 }
 
 bool VideoThreaded()
@@ -2489,7 +2575,9 @@ void VideoFrameEnd()
   {
     const auto input = VideoInputLock();
     MenuApplyGame();
-    MenuFrame();
+    // (the open menu names the controller's buttons; without them the last picture of it stays)
+    if (const auto pads = PadsUnlessBusy(); pads.owns_lock())
+      MenuFrame();
   }
   ApplyPresentRect();
   // The previous frame's replay first, if no token or retrace came since
@@ -3090,6 +3178,7 @@ void VideoPadRead(u16 buttons[4], s8 sticks[4][4], u8 triggers[4][2], bool conne
   if (!s_active || s_script_active)
     return;
   const auto input = VideoInputLock();
+  std::lock_guard pads(s_pad_mutex);
   DolPadState state[4];
   dol_platform_pad_read(state);
   state[0].button &= static_cast<u16>(~InputAltEnterButtons());
@@ -3120,6 +3209,7 @@ void VideoPadColor(u8 red, u8 green, u8 blue)
   if (s_active)
   {
     const auto input = VideoInputLock();
+    std::lock_guard pads(s_pad_mutex);
     int lit = 0;
     for (u32 port = 0; port < 4; ++port)
     {
@@ -3138,19 +3228,28 @@ void VideoPadColor(u8 red, u8 green, u8 blue)
 #endif
 }
 
-void VideoPadMotor(u32 channel, u32 command)
+bool VideoPadMotor(u32 channel, u32 command, bool wait)
 {
 #ifdef SKIES_STANDALONE_AURORA
   // A press script's run leaves the host's pads out (ScriptedButtons), so it doesn't shake them either
   if (s_active && !s_script_active)
   {
     const auto input = VideoInputLock();
+    auto pads = PadsUnlessBusy();
+    if (!pads.owns_lock())
+    {
+      if (!wait)
+        return false;
+      pads.lock();
+    }
     dol_platform_pad_control_motor(channel, command);
   }
 #else
   (void)channel;
   (void)command;
+  (void)wait;
 #endif
+  return true;
 }
 
 // SKIES_WAV=FILE: the audio DMA's output (32 kHz stereo, left first) as a WAV file, muted or not.
