@@ -46,6 +46,7 @@
 // SKIES_INTERP_RIGID (an object that moved as one rigid body, the map with the camera: its draws without a partner of
 // their shape, or that jumped, follow that motion, and a draw that doesn't follow it finds its partner by it).
 // SKIES_INTERP_TURN (a fast camera turn along its arc, DecideTurn),
+// SKIES_INTERP_CUT_SWING (the world map's camera around the ship is no cut; =0: it can be, as in v0.95.3),
 // SKIES_INTERP_CUT_FAR (a jump too far for any swing is a cut in battle, whatever came before; =0: not, as in v0.95.2),
 // SKIES_INTERP_FLAT (=1: no in-between that squashes somebody who turned round in one step, =2 only counted),
 // SKIES_INTERP_CUT_ANGLE (degrees, default 18, 0 off: a camera cut has no in-between) and _CUT_MOVE (percent, 30). SKIES_INTERP_GAME_CAMERA (cuts in the field by the
@@ -210,6 +211,8 @@ struct Frame
   u32 camera_mode = 0, shot = 0;
   float eye[3] = {};
   double look[3] = {};
+  bool around = false;  // the world map's camera behind the ship, which turns around it: `pivot`
+  float pivot[3] = {};
   bool view_known = false;  // and its whole view: 3 rows of 4, world to view
   double view[12] = {};
 
@@ -230,7 +233,7 @@ struct Frame
     has_start = false;
     texture_frame = 0;
     camera_mode = 0, shot = 0;
-    view_known = false;
+    around = view_known = false;
   }
 };
 
@@ -1413,6 +1416,23 @@ const FrameLists& ListsFor(const Frame& frame)
 
 void DecideTurn(const Frame& cur_frame, const Frame& prev_frame, BlendPlan* plan);
 void FindFlat(const Frame& cur_frame, const Frame& prev_frame, BlendPlan* plan);
+
+// The world map's camera went around the ship from one picture to the next: about as far from it as before (a tenth; the
+// zoom takes far less a step), and the ship itself didn't jump (a quarter of that distance)
+bool SwingsAround(const Frame& cur_frame, const Frame& prev_frame)
+{
+  if (!cur_frame.around || !prev_frame.around)
+    return false;
+  double now = 0.0, then = 0.0, ship = 0.0;
+  for (int k = 0; k < 3; ++k)
+  {
+    const double a = cur_frame.eye[k] - cur_frame.pivot[k], b = prev_frame.eye[k] - prev_frame.pivot[k],
+                 c = cur_frame.pivot[k] - prev_frame.pivot[k];
+    now += a * a, then += b * b, ship += c * c;
+  }
+  now = std::sqrt(now), then = std::sqrt(then), ship = std::sqrt(ship);
+  return now > 1.0 && std::fabs(now - then) < 0.1 * now && ship < 0.25 * now;
+}
 
 void BuildPlan(const Frame& cur_frame, const Frame& prev_frame, BlendPlan* plan)
 {
@@ -3232,6 +3252,15 @@ void BuildPlan(const Frame& cur_frame, const Frame& prev_frame, BlendPlan* plan)
       // In every mode, by the game's own two views only (a fit can be wrong). Where the look didn't turn at all the view
       // read was another one (the last picture before a fight): not this. The camera goes on through it, so the step
       // counts as movement for the next picture's rule, not as a cut (the field's would take the rest of a swing for cuts).
+      // On the world map the player swings the camera around the ship, from rest by far more than 5 degrees a step. As long
+      // as it keeps its distance to the ship that is a turn, not a cut. (Taken for one, the next step counted as from rest
+      // too: no in-between for the first 3 or 4 steps of every quick turn, 144 pictures a second down to 98, issue 24.)
+      static const bool swings = [] {
+        const char* env = std::getenv("SKIES_INTERP_CUT_SWING");
+        return !env || env[0] != '0';
+      }();
+      if (swings && plan->cut && before && turn < 60.0 && SwingsAround(cur_frame, prev_frame))
+        plan->cut = false;
       const bool flip = far_cuts && !plan->cut && turn > 0.1 && cur_frame.view_known && prev_frame.view_known && have && cos_angle < -0.5f;
       plan->cut |= flip;
       static const bool off = [] {
@@ -4440,6 +4469,16 @@ void NoteCamera(Frame* frame)
       return;
   }
   frame->camera_mode = game;
+  // The world map's follow camera (camera.c's too): the manager copies the eye from the field camera's object, and the ship
+  // stands 0x58 before it there
+  constexpr u32 WORLD_MAP = 0x63, FOLLOWS = 2;
+  if (const u32 from = Read32(disc->camera + 8);
+      game == 6 && Read32(disc->map) == WORLD_MAP && Read32(disc->camera) == FOLLOWS && from >= 0x80003058u && from < 0x817FFF00u && from % 4 == 0)
+  {
+    frame->around = true;
+    for (u32 k = 0; k < 3; ++k)
+      frame->pivot[k] = read(from - 0x58 + 4 * k), frame->around &= std::isfinite(frame->pivot[k]);
+  }
   const u32 view = game == 7 ? disc->battle_camera : Read32(disc->view_pointer);
   if (view < 0x80003000u || view >= 0x817FFF00u || view % 4)
     return;
