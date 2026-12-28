@@ -5445,6 +5445,7 @@ standing or black picture waits for now come without the jump (`WithoutSeek` in 
 |---|---|---|
 | Sound banks a scene's script waits for (command 0x45) | `SKIES_SCRIPT_BANKS` | `script banks` |
 | Files of the save menu, the chart, a shop, the discoveries, the bounties | `SKIES_MENU_FILES` | `menu files` |
+| The memory card in the save menu, four times as fast; not at the start, in Continue or for writes **[not run]** | `SKIES_CARD_READS` | `quick reads` in the `[card] saves written` line |
 | A new map's script and tables | `SKIES_MAP_ENTRY` | `map change` |
 | The player's and the map's models | `SKIES_MAP_MODELS` | `map models` |
 | The same two for the scenes from 200 up | `SKIES_MAP_SCENES` | the same two |

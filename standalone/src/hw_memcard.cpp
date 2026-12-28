@@ -11,6 +11,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "host.h"
 #include "state.h"
+#include "tuning_disc.h"
 
 #include <algorithm>
 #include <chrono>
@@ -21,6 +22,7 @@
 #include <fstream>
 #include <map>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace host
@@ -81,6 +83,7 @@ u8 s_interrupt_switch = 0;
 bool s_interrupt_set = false;
 u8 s_program[128];
 u64 s_last_access = 0;  // guest cycles at the last chip select
+u64 s_quick_reads = 0;  // reads the save menu got faster than the card gives them (QuickRead)
 u64 s_last_write = 0;   // and at the last write (not in a state: only looked at after a write of this run)
 
 // Saves known to be on disk: identity (game code, maker, file name) -> file and its contents.
@@ -930,8 +933,8 @@ void CardShutdown()
     s_unsaved = result == Result::Failed || (result == Result::Middle && s_unsaved);
   }
   if (s_present)
-    Log("[card] saves written %u, failed %u, tried again %u, still missing %d\n", s_written, s_failed,
-        s_retried, s_unsaved ? 1 : 0);
+    Log("[card] saves written %u, failed %u, tried again %u, still missing %d; quick reads %llu\n", s_written, s_failed,
+        s_retried, s_unsaved ? 1 : 0, static_cast<unsigned long long>(s_quick_reads));
 }
 
 bool CardUnsaved()
@@ -1113,12 +1116,28 @@ void CardTransferByte(u8& byte)
   ++s_position;
 }
 
+// The save menu reads the card's directory and then every save, 40 KB each, and the picture stands meanwhile: a tenth of a second and
+// 80 ms a save. There the card answers four times as fast (SKIES_CARD_READS=0: at the card's own speed everywhere). Only there, in a
+// field that runs (mode 6, state 8): starting, Continue and the title's list keep their time, and so does every write.
+constexpr u32 FIELD_STATE = 0x28, FIELD_RUNS = 8;  // as in hw_di.cpp
+static bool QuickRead()
+{
+  static const bool enabled = [] {
+    const char* value = std::getenv("SKIES_CARD_READS");
+    return !value || std::string_view(value) != "0";
+  }();
+  if (!enabled || Read32(Tuning().mode) != 6 || Read32(Tuning().map + FIELD_STATE) != FIELD_RUNS)
+    return false;
+  ++s_quick_reads;
+  return true;
+}
+
 // DMA reads and writes move the whole length at s_address (set up by the immediate command
 // bytes); the transfer-complete interrupt comes later at the card's read / write speed.
 void CardDmaRead(u8* ram, u32 length)
 {
   CardRead(s_address, length, ram);
-  Schedule(EV_CARD_XFER, u64(length) * READ_CYCLES_PER_BYTE, TransferDone);
+  Schedule(EV_CARD_XFER, u64(length) * READ_CYCLES_PER_BYTE / (QuickRead() ? 4 : 1), TransferDone);
 }
 
 void CardDmaWrite(const u8* ram, u32 length)
