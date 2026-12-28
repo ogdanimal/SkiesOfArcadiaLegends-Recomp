@@ -654,7 +654,7 @@ u64 DriveLatency(u64 offset, u32 length)
 
 u64 ReadLatency(u64 offset, u32 length)
 {
-  const u64 quick = CPU_HZ / 10000 + static_cast<u64>(length) * (CPU_HZ / 1000000) / 16;
+  u64 quick = CPU_HZ / 10000 + static_cast<u64>(length) * (CPU_HZ / 1000000) / 16;
   if (Fast())
     return quick;
   s_keep_place = false;
@@ -662,6 +662,14 @@ u64 ReadLatency(u64 offset, u32 length)
     return DriveLatency(offset, length);
   if (s_keep_place)
   {
+    // Files a dark or standing picture waits for (map changes, the world map, menus, a script's banks). A trial: SKIES_MAP_RATE=32
+    // (MB/s, as fast as the drive's own buffer): two pieces of a model in each picture instead of three in two
+    static const u64 rate = [] {
+      const char* value = std::getenv("SKIES_MAP_RATE");
+      const int chosen = value ? std::atoi(value) : 0;
+      return static_cast<u64>(chosen >= 8 && chosen <= 128 ? chosen : 16);
+    }();
+    quick = CPU_HZ / 10000 + static_cast<u64>(length) * (CPU_HZ / 1000000) / rate;
     // The drive is at the file afterwards, as with its own timing. A streamed sound's first piece, which the picture
     // doesn't wait for, comes as soon after the header as ever. Else it pays for the jump, and an attack's sound
     // starts about 0.1 s later against the picture. And the model after a script's sound bank pays for its own jump.
