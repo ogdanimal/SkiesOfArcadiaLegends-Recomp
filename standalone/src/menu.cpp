@@ -103,6 +103,7 @@ enum class Option
   Exp,
   Gold,
   MagicExp,
+  ItemDrops,
   Invincible,
   Cheats,
   Volume,
@@ -140,13 +141,13 @@ constexpr std::array GRAPHICS_ROWS{
 #if defined(__ANDROID__)
 constexpr std::array GAMEPLAY_ROWS{Option::Camera,     Option::BattleSpeed, Option::FieldSpeed,
                                    Option::Encounters, Option::HoldB,       Option::Exp,
-                                   Option::Gold,       Option::MagicExp,    Option::Invincible,
-                                   Option::Cheats};
+                                   Option::Gold,       Option::MagicExp,    Option::ItemDrops,
+                                   Option::Invincible, Option::Cheats};
 #else
 constexpr std::array GAMEPLAY_ROWS{Option::Camera,     Option::MouseCamera, Option::BattleSpeed,
                                    Option::FieldSpeed, Option::Encounters,  Option::HoldB,
                                    Option::Exp,        Option::Gold,        Option::MagicExp,
-                                   Option::Invincible, Option::Cheats};
+                                   Option::ItemDrops,  Option::Invincible,  Option::Cheats};
 #endif
 constexpr std::array LANGUAGE_ROWS{Option::Language};
 constexpr std::array SOUND_ROWS{Option::Volume};
@@ -190,6 +191,9 @@ constexpr std::array AUTO_SAVE_MINUTES{0, 5, 10, 15, 30};
 // Quality-of-life choices, in percent of the game's (patches/game/qol.c).
 constexpr std::array ENCOUNTER_RATES{0, 25, 50, 100, 200, 400};
 constexpr std::array REWARD_RATES{0, 50, 100, 200, 300, 400};
+// Item drops: five times as often, and always (what a hand-edited setting above it means too)
+constexpr int DROPS_ALWAYS = 10000;
+constexpr std::array DROP_RATES{100, 500, DROPS_ALWAYS};
 constexpr std::array BATTLE_SPEEDS{1, 2, 3, 4};
 constexpr std::array FIELD_SPEEDS{100, 150, 200, 300};
 constexpr std::array DEAD_ZONES{0, 5, 10, 15, 20, 25, 30};
@@ -236,6 +240,7 @@ constexpr Key ENCOUNTERS{SettingFile::Main, "Skies", "Encounters", 100};
 constexpr Key EXP{SettingFile::Main, "Skies", "Exp", 100};
 constexpr Key GOLD{SettingFile::Main, "Skies", "Gold", 100};
 constexpr Key MAGIC_EXP{SettingFile::Main, "Skies", "MagicExp", 100};
+constexpr Key ITEM_DROPS{SettingFile::Main, "Skies", "ItemDrops", 100};
 constexpr Key BATTLE_SPEED{SettingFile::Main, "Skies", "BattleSpeed", 1};
 constexpr Key FIELD_SPEED{SettingFile::Main, "Skies", "FieldSpeed", 100};
 constexpr Key INVINCIBLE{SettingFile::Main, "Skies", "Invincible", 0};
@@ -342,6 +347,7 @@ struct Values
   int exp = 100;
   int gold = 100;
   int magic_exp = 100;
+  int item_drops = 100;
   int battle_speed = 1;
   int field_speed = 100;
   int invincible = 0;
@@ -649,6 +655,7 @@ Values ReadValues()
   values.exp = Get(EXP);
   values.gold = Get(GOLD);
   values.magic_exp = Get(MAGIC_EXP);
+  values.item_drops = Get(ITEM_DROPS);
   values.battle_speed = Get(BATTLE_SPEED);
   values.field_speed = std::clamp(Get(FIELD_SPEED), 100, FIELD_SPEEDS.back());
   values.invincible = Get(INVINCIBLE) != 0 ? 1 : 0;
@@ -714,6 +721,7 @@ void Apply(const Values& values, const Values& before)
   set(EXP, values.exp, before.exp);
   set(GOLD, values.gold, before.gold);
   set(MAGIC_EXP, values.magic_exp, before.magic_exp);
+  set(ITEM_DROPS, values.item_drops, before.item_drops);
   set(BATTLE_SPEED, values.battle_speed, before.battle_speed);
   set(FIELD_SPEED, values.field_speed, before.field_speed);
   set(INVINCIBLE, values.invincible, before.invincible);
@@ -1035,6 +1043,9 @@ void Change(Option option, int direction, bool wrap)
     break;
   case Option::MagicExp:
     v.magic_exp = Step(REWARD_RATES, v.magic_exp, direction, wrap);
+    break;
+  case Option::ItemDrops:
+    v.item_drops = Step(DROP_RATES, v.item_drops, direction, wrap);
     break;
   case Option::BattleSpeed:
     v.battle_speed = Step(BATTLE_SPEEDS, v.battle_speed, direction, wrap);
@@ -1534,6 +1545,78 @@ bool Present()
 {
   const u32 site = Read32(HOOK_SITE);
   return site != HOOK_ORIGINAL && site >> 26 == 18;  // a bl, to qol.c
+}
+
+// Item drops, without the game patch. When an enemy falls the game goes through the four entries of its record (+0x72, 6
+// bytes each: chance in percent, count, item) and takes the first whose roll succeeds (USA 8002ba8c). It uses only the
+// chance's low byte, so the high one keeps the game's own chance: a fight in a save state, or the next one with the same
+// record, is known as changed already, and Normal puts everything back. An entry's share of what falls stays the game's:
+// only raising the first ones would take the rare last one away.
+const RegionAddress BATTLE_UNITS{0x80309DE4, 0x8030D464, 0x80309864};  // 12 records, the enemies' from 4 on
+const RegionAddress BATTLE_STATE{0x8034737C, 0x8034AA94, 0x80346DFC};  // 4 to 7: the units are this battle's
+
+void ScaleDrops(std::array<u16, 4>& chances, int percent)
+{
+  std::array<int, 4> own{};
+  double left = 1.0, all = 0.0;
+  std::array<double, 4> share{};  // how often the game takes this one
+  int last = -1;
+  for (int i = 0; i < 4; ++i)
+  {
+    const int high = chances[i] >> 8, low = chances[i] & 0xFF;
+    own[i] = high >= 1 && high <= 100 && low <= 100 ? high : low;
+    if (chances[i] == 0xFFFF || own[i] == 0 || own[i] > 100)
+    {
+      own[i] = 0;  // none, never, or a rule of its own (101 to 104; no enemy has one): left alone
+      continue;
+    }
+    share[i] = left * own[i] / 100.0;
+    left -= share[i];
+    all += share[i];
+    last = i;
+  }
+  if (last < 0)
+    return;
+  const double more = percent >= DROPS_ALWAYS ? 1.0 / all : std::min(percent / 100.0, 1.0 / all);
+  left = 1.0;
+  for (int i = 0; i <= last; ++i)
+  {
+    if (own[i] == 0)
+      continue;
+    int chance = own[i];
+    if (more > 1.0)
+    {
+      const double wanted = share[i] * more;
+      chance = left > wanted ? static_cast<int>(std::lround(100.0 * wanted / left)) : 100;
+      chance = std::clamp(chance, own[i], i < last ? std::max(own[i], 99) : 100);
+      left -= wanted;
+    }
+    chances[i] = static_cast<u16>(chance == own[i] ? own[i] : own[i] << 8 | chance);
+  }
+}
+
+void WriteDrops()
+{
+  const u32 state = Read32(BATTLE_STATE);
+  if (Read32(GAME_MODE) != 7 || state < 4 || state > 7)
+    return;
+  const auto in_ram = [](u32 p) { return p >= 0x80000000 && p < 0x817FF000 && p % 4 == 0; };
+  const int percent = std::clamp(Get(ITEM_DROPS), 100, DROPS_ALWAYS);
+  for (u32 unit = 4; unit < 12; ++unit)
+  {
+    const u32 record = Read32(BATTLE_UNITS + unit * 4);
+    const u32 enemy = in_ram(record) ? Read32(record + 0x110) : 0;
+    if (!in_ram(enemy))
+      continue;
+    std::array<u16, 4> before{};
+    for (u32 i = 0; i < 4; ++i)
+      before[i] = Read16(enemy + 0x72 + i * 6);
+    std::array<u16, 4> after = before;
+    ScaleDrops(after, percent);
+    for (u32 i = 0; i < 4; ++i)
+      if (after[i] != before[i])
+        Write16(enemy + 0x72 + i * 6, after[i]);
+  }
 }
 
 bool InBattle()
@@ -2045,6 +2128,7 @@ PadStatus FilterClosed(const PadStatus& raw)
                        std::clamp(static_cast<float>(guest - camera::s_last_poll) / CPU_HZ, 0.0f, 0.1f);
   camera::s_last_poll = guest;
 
+  qol::WriteDrops();
   const bool qol_present = qol::Present();
   if (qol_present)
     qol::Write();
@@ -3468,6 +3552,10 @@ void Draw(float scale)
       return {"Gold", RateText(v.gold), "Gold won from battles."};
     case Option::MagicExp:
       return {"Magic EXP", RateText(v.magic_exp), "Magic experience from battles, for learning new spells."};
+    case Option::ItemDrops:
+      return {"Item drops", v.item_drops >= DROPS_ALWAYS ? "Always" : v.item_drops > 100 ? "More often" : "Normal",
+              "How often beaten enemies leave an item. Always: each enemy that has one. Rare items stay the rarer "
+              "ones. Not for ship battles."};
     case Option::Invincible:
       return {"Invincible", v.invincible ? "On" : "Off",
               "Keeps HP and MP full. Change or clear its shortcut in Controls > Button mapping."};
