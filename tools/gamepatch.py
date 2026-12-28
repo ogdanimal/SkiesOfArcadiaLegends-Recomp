@@ -48,6 +48,10 @@ TRK_CAVE3 = (0x802537EC, 0x80254228)
 # ws54: MetroTRK's exception handlers, context swap and target requests, up to TRKAccessFile, reached only from
 # MetroTRK and from the vectors it would install. The fifth code area (".trkcave4").
 TRK_CAVE4 = (0x80257C00, 0x80259480)
+# ws61: MetroTRK's event queue, welcome, end and start, right before the fourth area, called only from TRKNubMainLoop and
+# TRK_main, which run only with a debugger (InitMetroTRK). The sixth code area (".trkcave5").
+TRK_CAVE5 = (0x80253560, 0x802537EC)
+PATCH_SECTIONS = (".text", ".data", ".trkcave", ".trkcave2", ".trkcave3", ".trkcave4", ".trkcave5")
 # A C suffix (0x80302F94u) must not hide an address: the European and Japanese builds once kept the
 # USA one that way (review D1). Every match is translated, and one missing from the table stops the
 # build, so only the table's identity entries (0x80000000) pass through unchanged.
@@ -204,10 +208,10 @@ def build(specs, work, region):
     addresses = {}
     for line in run(f"{LLVM}/llvm-objdump", "-h", elf).splitlines():
         cols = line.split()
-        if len(cols) >= 4 and cols[1] in (".text", ".data", ".trkcave", ".trkcave2", ".trkcave3", ".trkcave4"):
+        if len(cols) >= 4 and cols[1] in PATCH_SECTIONS:
             addresses[cols[1]] = int(cols[3], 16)
     sections = {}
-    for name in [n for n in (".text", ".data", ".trkcave", ".trkcave2", ".trkcave3", ".trkcave4") if n in addresses]:
+    for name in [n for n in PATCH_SECTIONS if n in addresses]:
         out = os.path.join(work, name[1:] + ".bin")
         run(f"{LLVM}/llvm-objcopy", "-O", "binary", f"--only-section={name}", elf, out)
         sections[name] = (addresses[name], open(out, "rb").read())
@@ -236,6 +240,7 @@ def main():
     trk_cave2 = (region.address(TRK_CAVE2[0]), region.address(TRK_CAVE2[1]))
     trk_cave3 = (region.address(TRK_CAVE3[0]), region.address(TRK_CAVE3[1]))
     trk_cave4 = (region.address(TRK_CAVE4[0]), region.address(TRK_CAVE4[1]))
+    trk_cave5 = (region.address(TRK_CAVE5[0]), region.address(TRK_CAVE5[1]))
     dol = Dol(original)
     os.makedirs(args.out_root, exist_ok=True)
     with tempfile.TemporaryDirectory() as work:
@@ -295,9 +300,9 @@ def main():
             dol.set_word(site, bl(site, symbols[r["to"]]))
             log.append(f"0x{site:08X}  0x{word:08X} -> bl {r['to']}")
 
-    # The second to fifth code areas (cave.ld) overwrite dead game code in place.
+    # The second to sixth code areas (cave.ld) overwrite dead game code in place.
     for name, area in ((".trkcave", trk_cave), (".trkcave2", trk_cave2), (".trkcave3", trk_cave3),
-                       (".trkcave4", trk_cave4)):
+                       (".trkcave4", trk_cave4), (".trkcave5", trk_cave5)):
         if name in sections and sections[name][1]:
             base, code = sections[name]
             if base < area[0] or base + len(code) > area[1] or len(code) % 4:

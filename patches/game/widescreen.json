@@ -22,7 +22,7 @@
     "unpack.c",
     "turn.c",
     "wide56.c", "uv_scroll.S",
-    "skin.c", "pieces.c", "shards.S"
+    "skin.c", "pieces.c", "shards.S", "search.c"
   ],
   "symbols": {
     "FontIsReady": "0x801E34AC",
@@ -489,7 +489,19 @@
     {"site": "0x802A61A4", "word": "41820028", "value": "60000000", "why": "a model function: beq, the draw state asks for the picture test (ws_model_outside asks now)"},
     {"site": "0x802A61B4", "word": "40810018", "value": "60000000", "why": "the same function: ble, the model has a radius"},
     {"site": "0x802A7FC0", "word": "41820028", "value": "60000000", "why": "a model function: beq, the draw state asks for the picture test (ws_model_outside asks now)"},
-    {"site": "0x802A7FD0", "word": "40810018", "value": "60000000", "why": "the same function: ble, the model has a radius"}
+    {"site": "0x802A7FD0", "word": "40810018", "value": "60000000", "why": "the same function: ble, the model has a radius"},
+    {
+      "site": "0x8009EC74",
+      "word": "807F002C",
+      "to": "ws_search_child",
+      "why": "fn_8009E9D8, the search for a joint, lwz r3, 0x2C(r31): on to a child, over branches without the joint (search.c)"
+    },
+    {
+      "site": "0x8009ECC0",
+      "word": "807F0030",
+      "to": "ws_search_sibling",
+      "why": "the same search, lwz r3, 0x30(r31): on to a sibling"
+    }
   ],
   "redirect_calls": [
     {"target": "fn_80230920", "to": "ws_uv_scroll", "why": "the strips of this chunk drawn so far read before its texture coordinates move in place (uv_scroll.S, ws58)"},

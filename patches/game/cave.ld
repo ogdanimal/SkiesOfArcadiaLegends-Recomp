@@ -87,6 +87,14 @@ SECTIONS
    * those back. Since ws32 the stubs (cutscene.S's ".trkcave_stubs") are pinned where ws29-ws31
    * had them, 0x26F4 into the area on every disc, after the code of the sources before them, so
    * code before them can shrink. */
+  /* ws61: a sixth code area, 0x80253560-0x802537EC (0x28C bytes): MetroTRK's event queue, welcome, end and start
+   * (TRKGetNextEvent through TRKInitializeNub), right before the fourth. Only TRKNubMainLoop and TRK_main call them
+   * (checked on the three discs: no other branch, no pointer). An area of its own, so the fourth one's code stays where
+   * it is, with its speed profile. */
+  .trkcave5 0x80253560 : {
+    *(.trkcave5)
+  }
+  ASSERT(. <= 0x802537EC, "code doesn't fit in the sixth area (0x80253560-0x802537EC)")
   /* ws49: a fourth code area, 0x802537EC-0x80254228 (0xA3C bytes): MetroTRK's buffer, packet and memory-access helpers
    * (sixteen functions), which only the message handlers under the next two areas called. Nothing left in the
    * game calls, branches to or points at them (checked on the three discs, tools/gamepatch.py TRK_CAVE3). */
