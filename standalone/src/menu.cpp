@@ -3328,11 +3328,10 @@ void Draw(float scale)
               saves ? "Saves your place at quiet moments." : no_saves};
     case Option::Screen:
       return {"Screen", v.fullscreen ? "Fullscreen" : "Windowed",
-              "Fullscreen fills the screen without a border; Windowed plays in a window you can move and "
 #if defined(__APPLE__)
-              "resize. Option+Enter switches too."};  // F11 is macOS's Show Desktop
+              "Fullscreen, or a window you can move and resize. Option+Enter switches too."};  // F11 is macOS's Show Desktop
 #else
-              "resize. Alt+Enter or F11 switches too."};
+              "Fullscreen, or a window you can move and resize. Alt+Enter or F11 switches too."};
 #endif
     case Option::Picture:
       return {"Picture",
@@ -3348,23 +3347,18 @@ void Draw(float scale)
               v.hud == 1 ? "16:9 area" :
               v.hud == 0 ? "Original 4:3" :
                            "Screen edges",
-              "Where the HUD sits on a wide picture: at the edges, or nearer the middle in a 16:9 "
-              "or 21:9 area (easier to see on an ultrawide). Original keeps the GameCube's layout."};
+              "Where the HUD sits on a wide picture: at the edges, or nearer the middle. Original keeps "
+              "the GameCube's places."};
     case Option::ShipHud:
       return {"Ship battle HUD",
               v.ship_hud == 1 ? "Centred" : v.ship_hud == 2 ? "Bar + grid centred" : "Spread out",
-              "Spread out moves the ship battle HUD to the sides with the rest. Bar + grid centred keeps "
-              "the Spirit bar and the grid under it in the middle and spreads out the rest. Centred keeps "
-              "the game's own layout."};
+              "Spread out uses the sides. Bar + grid keeps the Spirit bar and the grid in the middle."};
     case Option::CutsceneBars:
       return {"Cutscene bars", v.cutscene_bars == 1 ? "Hidden" : "Shown",
-              "The black bars above and below some cutscenes, like the intro that plays at the title "
-              "screen. Hidden lets the picture and its effects fill the screen. Widescreen only."};
+              "Hidden takes away the black bars in some cutscenes. Works only with a wide picture."};
     case Option::FrameRate:
       return {"Frame rate", FrameRateText(v.frame_mode),
-              "60 fps adds in-between frames for smoother motion. Display refresh adds one for every "
-              "refresh of the screen (120 Hz, 144 Hz and up), a frame later than 60 fps. 30 fps is the "
-              "original."};
+              "30 is the original, 60 is smoother. Display refresh is for fast screens, a frame later."};
     case Option::Resolution:
     {
       // With the size it draws at now (Dusklight's graphics tuner shows it too)
@@ -3402,10 +3396,8 @@ void Draw(float scale)
       if (v.texture_pack_bc7 > 0)
       {
         static std::string s_bc7_note;
-        s_bc7_note = "Replaces the game's textures with the imported pack's. This graphics chip "
-                     "can't draw its " +
-                     std::to_string(v.texture_pack_bc7) +
-                     " BC7 DDS textures: import the pack's PNG download instead.";
+        s_bc7_note = "This graphics chip can't draw " + std::to_string(v.texture_pack_bc7) +
+                     " of the pack's textures. Import its PNG download instead.";
         return {"HD textures", OnOff(v.hd_textures != 0), s_bc7_note.c_str()};
       }
       return {"HD textures", OnOff(v.hd_textures != 0),
@@ -3427,9 +3419,7 @@ void Draw(float scale)
                 "launcher's Settings, Dreamcast tab."};
       }
       return {"Uncensored", v.uncensored ? "On" : "Off",
-              "The original Japanese models and textures the Western releases changed (cigars, "
-              "Bellena's outfit, the tavern sign, the drinks, Gilder's victory pose, Vigoro's "
-              "outfit), from the next area or scene."};
+              "Brings back the original Japanese models and textures, from the next area or scene."};
     case Option::VSync:
       return {"V-Sync", OnOff(v.vsync), "Stops screen tearing. Can add a little input delay."};
     case Option::ShowFps:
@@ -3437,8 +3427,7 @@ void Draw(float scale)
     case Option::Renderer:
     {
       static std::string s_text;  // Row keeps a pointer
-      s_text = std::string("The graphics API, from the next start. Auto picks the best that works; try another "
-                           "if the game crashes or draws wrong. In use now: ") +
+      s_text = std::string("If the game crashes or looks wrong, try another. From the next start. Now: ") +
                VideoRendererName() + ".";
       return {"Renderer", RendererText(v.renderer), s_text.c_str()};
     }
@@ -3482,9 +3471,8 @@ void Draw(float scale)
       s_text = n == 0 && skipped == 0 ?
                   "Action Replay / Gecko memory codes from " + file + " in the data folder, Dolphin's format "
                   "(none enabled there yet)." :
-                  "The enabled Action Replay / Gecko memory codes in " + file +
-                      (skipped ? " (" + std::to_string(skipped) + " skipped: they patch game code or are encrypted; "
-                                 "see the log)." : ".");
+                  "Action Replay and Gecko codes from " + file + "." +
+                      (skipped ? " " + std::to_string(skipped) + " skipped, see the log." : "");
       return {"Cheats", value, s_text.c_str()};
     }
     case Option::Volume:
@@ -3498,8 +3486,7 @@ void Draw(float scale)
               "Switch speeds with Z in battle or Z and X in the field. Off keeps the current speeds."};
     case Option::DeckTuning:
       return {"Steam Deck tuning", v.deck_tuning ? "On" : "Off",
-              "Steadier sound and shorter battle loading on a Steam Deck. In heavy scenes 60 fps can drop to 30 for a "
-              "while to keep the sound going. A change takes effect the next time the game starts."};
+              "Steadier sound, faster battle loading. 60 fps can drop to 30 for a while. From the next start."};
     case Option::BattleLight:
     {
       static constexpr const char* names[] = {"Original", "Red", "Amber", "Green"};
@@ -3507,14 +3494,13 @@ void Draw(float scale)
     }
     case Option::ControllerLight:
       return {"Controller light", v.controller_light ? "By the game" : "Off",
-              "A controller with a colour light (DualSense, DualShock 4, Switch Pro) glows sky blue in the "
-              "field and changes colour in battle. Off leaves the light to the controller."};
+              "The light on your controller is blue in the field and changes colour in battle."};
     case Option::Rumble:
       return {"Rumble", v.rumble ? "On" : "Off", "Controller vibration."};
     case Option::TouchControls:
       return {"Touch controls", v.touch == 1 ? "Always" : v.touch == 2 ? "Off" : "Auto",
-              "Auto shows them while no controller is in use (a touch brings them back). Always keeps them "
-              "on screen; Off hides them while a controller is connected."};
+              "Auto hides them while you use a controller. Always keeps them. Off hides them if one is "
+              "connected."};
     case Option::TouchOpacity:
       return {"Touch controls opacity", std::to_string(v.touch_opacity) + "%",
               "How solid the touch controls are drawn: lower shows more of the game through them."};
@@ -3580,32 +3566,23 @@ void Draw(float scale)
   // from last frame's measurements, so the menu can't settle between two sizes.
   constexpr float PAD = 22.0f, LABEL_W = 190.0f, VALUE_W = 340.0f, CONTENT_W = 690.0f;
   constexpr float TITLE = 24.0f, TEXT = 15.0f, SMALL = 12.5f;
-  constexpr float TITLE_H = 34.0f, TAB_H = 28.0f, BOX_H = 28.0f, ROW_GAP = 9.0f, FOOTER_H = 30.0f;
+  constexpr float TITLE_H = 34.0f, TAB_H = 28.0f, BOX_H = 28.0f, ROW_GAP = 3.0f, FOOTER_H = 30.0f;
+  // The selected row's description has a place of its own above the footer: two lines, kept when no row is selected
+  const auto desc_height = [&](float unit) { return 2.0f * std::max(1.0f, std::floor(SMALL * unit)) / unit; };
   ImFont* const ui = s_ui_font ? s_ui_font : ImGui::GetFont();
   ImFont* const bold = s_title_font ? s_title_font : ui;
-  const float desc_w = CONTENT_W - LABEL_W;
-  // One row's height (units): its value box and its description, wrapped
-  const auto row_height = [&](const Row& row, float unit) {
-    const float px = std::max(1.0f, std::floor(SMALL * unit));
-    const float desc = ui->CalcTextSizeA(px, FLT_MAX, desc_w * unit, row.description).y / unit;
-    return BOX_H + 3.0f + desc + ROW_GAP;
-  };
   const auto window_height = [&](float unit) {
-    float tallest = 0.0f;
+    std::size_t most = 0;
     for (int t = 0; t < static_cast<int>(TABS.size()); ++t)
-    {
-      float h = 0.0f;
-      for (Option option : TabRows(t))
-        h += row_height(row_of(option), unit);
-      tallest = std::max(tallest, h);
-    }
-    return PAD + TITLE_H + 6.0f + TAB_H + 12.0f + tallest + FOOTER_H + PAD * 0.6f;
+      most = std::max(most, TabRows(t).size());
+    return PAD + TITLE_H + 6.0f + TAB_H + 12.0f + static_cast<float>(most) * (BOX_H + ROW_GAP) + 6.0f +
+           desc_height(unit) + FOOTER_H + PAD * 0.6f;
   };
   const ImGuiViewport* viewport = ImGui::GetMainViewport();
   const float base = std::max(scale, viewport->Size.y / 480.0f) * s_text_percent / 100.0f;
   const float width_units = CONTENT_W + 2.0f * PAD;
   float u = base;
-  // Fit: twice, since the wrapped descriptions' height depends on the size
+  // Fit: twice, since the description's height goes by whole pixels
   for (int pass = 0; pass < 2; ++pass)
   {
     const float fit = std::min(viewport->Size.x * 0.94f / (width_units * u),
@@ -3740,7 +3717,7 @@ void Draw(float scale)
   draw->AddRectFilled(at(PAD, y), at(PAD + CONTENT_W, y + 1.5f), blue);
   y += 12.0f;
 
-  // Rows: label, value box (the selected one gold-edged, with arrows), description
+  // Rows: label, value box (the selected one gold-edged, with arrows); the selected one's description
   for (int i = 0; i < static_cast<int>(options.size()); ++i)
   {
     const Row row = row_of(options[i]);
@@ -3770,9 +3747,10 @@ void Draw(float scale)
                          (options[i] == Option::Quit && s_quit_confirm);
     draw->AddText(ui, px(TEXT), at(PAD + LABEL_W + 22.0f, text_y), confirm ? gold : white,
                   row.value.c_str());
-    draw->AddText(ui, px(SMALL), at(PAD + LABEL_W, y + BOX_H + 3.0f), dim, row.description, nullptr,
-                  desc_w * u);
-    y += row_height(row, u);
+    if (is_selected)
+      draw->AddText(ui, px(SMALL), at(PAD, footer_y - 3.0f - desc_height(u)), white, row.description, nullptr,
+                    CONTENT_W * u);
+    y += BOX_H + ROW_GAP;
   }
 
   // Footer: the controls for the selected row
