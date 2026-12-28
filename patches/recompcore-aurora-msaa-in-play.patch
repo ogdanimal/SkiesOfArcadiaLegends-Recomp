@@ -1,0 +1,296 @@
+--- a/GXRuntime/graphics/aurora/lib/gfx/pipeline_cache.cpp
++++ b/GXRuntime/graphics/aurora/lib/gfx/pipeline_cache.cpp
+@@ -15,6 +15,7 @@
+ #include <algorithm>
+ #include <type_traits>
+ #include <atomic>
++#include <chrono>
+ #include <condition_variable>
+ #include <cstdlib>
+ #include <deque>
+@@ -23,6 +24,7 @@
+ #include <mutex>
+ #include <optional>
+ #include <thread>
++#include <utility>
+ 
+ #ifndef AURORA_NO_SDL
+ #include <SDL3/SDL_iostream.h>
+@@ -127,18 +129,21 @@ static std::condition_variable g_pipelineReadyCv;
+ static absl::flat_hash_map<PipelineRef, CachedPipeline> g_pipelines;
+ static std::deque<PendingPipeline> g_pipelineQueue;
+ static std::deque<PendingPipeline> g_backgroundPipelineQueue;
++// Local (fork): what waits in the background is for an anti-aliasing count chosen during play (g_pipelineMutex)
++static bool g_backgroundDuringPlay = false;
+ static absl::flat_hash_set<PipelineRef> g_pendingPipelines;
+ static std::atomic_bool g_gpuCachePrunePending = false;
+ 
+ static sqlite3* g_pipelineCacheDb = nullptr;
+ static sqlite3_stmt* g_pipelineCacheLoadStmt = nullptr;
+ static sqlite3_stmt* g_pipelineCacheUpsertStmt = nullptr;
+-static bool g_pipelineCacheBroken = false;
++static std::atomic_bool g_pipelineCacheBroken = false; // Local (fork): atomic, the writer sets it while draws ask
+ static std::thread g_pipelineCacheWriterThread;
+ static std::condition_variable g_pipelineCacheWriterCv;
+ static std::mutex g_pipelineCacheWriterMutex;
+ static std::deque<PipelineCacheWrite> g_pipelineCacheWriteQueue;
+ static bool g_pipelineCacheWriterStop = false;
++static uint32_t g_pipelineCacheNewSamples = 0; // asked for and not begun (g_pipelineCacheWriterMutex); 0 = nothing
+ static int g_sdlVfsRegisterResult = SQLITE_ERROR;
+ 
+ static SdlVfsSqliteFile* sdl_vfs_file(sqlite3_file* file) { return reinterpret_cast<SdlVfsSqliteFile*>(file); }
+@@ -405,7 +410,8 @@ static PipelineCacheWrite make_pipeline_cache_write(ShaderType type, PipelineRef
+ }
+ 
+ static void enqueue_pipeline_cache_write(PipelineCacheWrite write) {
+-  if (g_pipelineCacheBroken || g_pipelineCacheDb == nullptr) {
++  // Local (fork): only this flag, the database itself belongs to the writer's thread now
++  if (g_pipelineCacheBroken) {
+     return;
+   }
+ 
+@@ -1014,6 +1020,75 @@ static bool write_pipeline_cache_record(const PipelineCacheWrite& write) {
+   return true;
+ }
+ 
++// Local (fork): stored pipelines for another anti-aliasing count into the background queue. On the writer's thread, which
++// alone uses the database once the start is over (it closes it when a write fails). Doesn't touch what belongs to the
++// thread that draws (g_lastPipelineRef). False: broken off, by the end of the program or another change.
++template <typename PipelineConfig, typename CreateFn>
++static bool queue_stored_pipelines(ShaderType type, uint32_t configVersion, uint32_t samples, CreateFn&& create,
++                                   uint32_t& queued) {
++  bool finished = true;
++  if (sqlite3_bind_int(g_pipelineCacheLoadStmt, 1, underlying(type)) == SQLITE_OK &&
++      sqlite3_bind_int(g_pipelineCacheLoadStmt, 2, static_cast<int>(configVersion)) == SQLITE_OK) {
++    while (sqlite3_step(g_pipelineCacheLoadStmt) == SQLITE_ROW) {
++      {
++        std::lock_guard lock{g_pipelineCacheWriterMutex};
++        if (g_pipelineCacheWriterStop || g_pipelineCacheNewSamples != 0) {
++          finished = false;
++          break;
++        }
++      }
++      const auto* blob = sqlite3_column_blob(g_pipelineCacheLoadStmt, 0);
++      if (blob == nullptr || sqlite3_column_bytes(g_pipelineCacheLoadStmt, 0) != static_cast<int>(sizeof(PipelineConfig))) {
++        continue;
++      }
++      PipelineConfig config;
++      std::memcpy(&config, blob, sizeof(config));
++      if (config.version != configVersion) {
++        continue;
++      }
++      config.msaaSamples = samples;
++      const PipelineRef hash = xxh3_hash(config, static_cast<HashType>(type));
++      {
++        std::lock_guard lock{g_pipelineMutex};
++        if (g_pipelines.contains(hash) || g_pendingPipelines.contains(hash)) {
++          continue;
++        }
++        g_backgroundPipelineQueue.emplace_back(PendingPipeline{
++            .hash = hash,
++            .firstFrameUsed = static_cast<uint32_t>(sqlite3_column_int64(g_pipelineCacheLoadStmt, 1)),
++            .create = [create, config] { return create(config); },
++        });
++        g_pendingPipelines.insert(hash);
++        ++queuedPipelines;
++      }
++      ++queued;
++      g_pipelineQueueCv.notify_one();
++    }
++  }
++  sqlite3_reset(g_pipelineCacheLoadStmt);
++  sqlite3_clear_bindings(g_pipelineCacheLoadStmt);
++  return finished;
++}
++
++// Local (fork): the pipelines made so far are for the count before. Not without a compile thread (they would take the
++// frames' own time). The writer's thread does it. The driver's results aren't pruned any more in this run: they would be
++// the other count's. AURORA_MSAA_PREPARE=0: nothing is made before a draw asks for it.
++void pipeline_cache_new_sample_count(uint32_t samples) {
++  static const bool enabled = [] {
++    const char* value = std::getenv("AURORA_MSAA_PREPARE");
++    return value == nullptr || value[0] != '0';
++  }();
++  if (!enabled || !g_hasPipelineThread) {
++    return;
++  }
++  g_gpuCachePrunePending = false;
++  {
++    std::lock_guard lock{g_pipelineCacheWriterMutex};
++    g_pipelineCacheNewSamples = samples;
++  }
++  g_pipelineCacheWriterCv.notify_one();
++}
++
+ static void pipeline_cache_writer() {
+ #ifdef TRACY_ENABLE
+   tracy::SetThreadName("Pipeline cache writer thread");
+@@ -1021,18 +1096,21 @@ static void pipeline_cache_writer() {
+ 
+   while (true) {
+     std::deque<PipelineCacheWrite> batch;
++    uint32_t newSamples = 0;
+     {
+       std::unique_lock lock{g_pipelineCacheWriterMutex};
+-      g_pipelineCacheWriterCv.wait(lock,
+-                                   [] { return g_pipelineCacheWriterStop || !g_pipelineCacheWriteQueue.empty(); });
++      g_pipelineCacheWriterCv.wait(lock, [] {
++        return g_pipelineCacheWriterStop || !g_pipelineCacheWriteQueue.empty() || g_pipelineCacheNewSamples != 0;
++      });
+       if (g_pipelineCacheWriterStop && g_pipelineCacheWriteQueue.empty()) {
+         return;
+       }
+       batch.swap(g_pipelineCacheWriteQueue);
++      newSamples = std::exchange(g_pipelineCacheNewSamples, 0);
+     }
+ 
+     bool writeFailed = false;
+-    {
++    if (!batch.empty()) {
+       sqlite::Transaction tx(g_pipelineCacheDb, Log, true);
+       if (!tx) {
+         Log.error("Failed to begin pipeline cache write transaction");
+@@ -1055,6 +1133,27 @@ static void pipeline_cache_writer() {
+       pipeline_cache_abort();
+       return;
+     }
++
++    if (newSamples != 0) {
++      {
++        // What still waits in the background is for the count before
++        std::lock_guard lock{g_pipelineMutex};
++        for (const auto& pending : g_backgroundPipelineQueue) {
++          g_pendingPipelines.erase(pending.hash);
++          --queuedPipelines;
++        }
++        g_backgroundPipelineQueue.clear();
++        g_backgroundDuringPlay = true;
++      }
++      uint32_t queued = 0;
++      const bool finished =
++          queue_stored_pipelines<clear::PipelineConfig>(ShaderType::Clear, clear::ClearPipelineConfigVersion, newSamples,
++                                                        clear::create_pipeline, queued) &&
++          queue_stored_pipelines<gx::PipelineConfig>(ShaderType::GX, gx::GXPipelineConfigVersion, newSamples,
++                                                     gx::create_pipeline, queued);
++      Log.info("MSAA {}x: {} stored pipelines to prepare in the background{}", newSamples, queued,
++               finished ? "" : " (broken off)");
++    }
+   }
+ }
+ 
+@@ -1063,16 +1162,25 @@ static void pipeline_worker() {
+   tracy::SetThreadName("Pipeline compilation thread");
+ #endif
+ 
+-  bool hasMore = false;
++  // Local (fork): the pause after one made in the background during play, as long as it took itself: a phone's cores (and its
++  // heat) are the game's. A draw's own pipeline ends the pause.
++  std::chrono::steady_clock::duration pause{};
+   while (g_hasPipelineThread || g_pipelinesPerFrame < BuildPipelinesPerFrame) {
+     PendingPipeline pending;
++    bool paced = false;
+     {
+       std::unique_lock lock{g_pipelineMutex};
+       if (g_hasPipelineThread) {
+-        if (!hasMore) {
+-          g_pipelineQueueCv.wait(lock, [] {
+-            return !g_pipelineQueue.empty() || !g_backgroundPipelineQueue.empty() || g_pipelineThreadEnd;
+-          });
++        // Local (fork): asked every time, the writer's thread can empty the background queue (another anti-aliasing count)
++        g_pipelineQueueCv.wait(lock, [] {
++          return !g_pipelineQueue.empty() || !g_backgroundPipelineQueue.empty() || g_pipelineThreadEnd;
++        });
++        if (pause.count() > 0) {
++          g_pipelineQueueCv.wait_for(lock, pause, [] { return !g_pipelineQueue.empty() || g_pipelineThreadEnd; });
++          pause = {};
++          if (!g_pipelineThreadEnd && g_pipelineQueue.empty() && g_backgroundPipelineQueue.empty()) {
++            continue; // emptied meanwhile (another count)
++          }
+         }
+       } else if (g_pipelineQueue.empty() && g_backgroundPipelineQueue.empty()) {
+         return;
+@@ -1081,10 +1189,16 @@ static void pipeline_worker() {
+         break;
+       }
+       auto& source = !g_pipelineQueue.empty() ? g_pipelineQueue : g_backgroundPipelineQueue;
++      paced = g_hasPipelineThread && g_backgroundDuringPlay && &source == &g_backgroundPipelineQueue;
+       pending = std::move(source.front());
+       source.pop_front();
+     }
++    const auto started = std::chrono::steady_clock::now();
+     auto result = pending.create();
++    if (paced) {
++      pause = std::min<std::chrono::steady_clock::duration>(std::chrono::steady_clock::now() - started,
++                                                            std::chrono::milliseconds(50));
++    }
+     {
+       std::lock_guard lock{g_pipelineMutex};
+       g_pipelines.try_emplace(pending.hash, CachedPipeline{
+@@ -1092,7 +1206,6 @@ static void pipeline_worker() {
+                                                 .firstFrameUsed = pending.firstFrameUsed,
+                                             });
+       g_pendingPipelines.erase(pending.hash);
+-      hasMore = !g_pipelineQueue.empty() || !g_backgroundPipelineQueue.empty();
+     }
+     if (!g_hasPipelineThread) {
+       ++g_pipelinesPerFrame;
+@@ -1245,6 +1358,8 @@ PipelineRef gx_pipeline_ref(const gx::PipelineConfig& config, PipelineRef hash)
+ void initialize_pipeline_cache() {
+   g_pipelineCacheBroken = false;
+   g_pipelineCacheWriterStop = false;
++  g_pipelineCacheNewSamples = 0;
++  g_backgroundDuringPlay = false;
+   g_pipelineThreadEnd = false;
+   g_gpuCachePrunePending = false;
+ 
+@@ -1266,15 +1381,19 @@ void initialize_pipeline_cache() {
+ }
+ 
+ void shutdown_pipeline_cache() {
++  // Local (fork): the writer first, it may be filling the compile thread's queue
++  stop_pipeline_cache_writer();
+   if (g_hasPipelineThread) {
+-    g_pipelineThreadEnd = true;
++    {
++      std::lock_guard lock{g_pipelineMutex}; // (or it falls asleep between its look at the flag and its wait)
++      g_pipelineThreadEnd = true;
++    }
+     g_pipelineQueueCv.notify_all();
+     g_pipelineReadyCv.notify_all();
+     g_pipelineThread.join();
+   }
+   g_hasPipelineThread = false;
+ 
+-  stop_pipeline_cache_writer();
+   pipeline_cache_abort();
+   g_pipelineCacheBroken = false;
+   g_pipelinesPerFrame = 0;
+--- a/GXRuntime/graphics/aurora/lib/gfx/pipeline_cache.hpp
++++ b/GXRuntime/graphics/aurora/lib/gfx/pipeline_cache.hpp
+@@ -22,6 +22,8 @@ using NewPipelineCallback = std::function<wgpu::RenderPipeline()>;
+ 
+ void initialize_pipeline_cache();
+ void shutdown_pipeline_cache();
++// Local (fork): the anti-aliasing count changed during play: the known pipelines for the new one, in the background
++void pipeline_cache_new_sample_count(uint32_t samples);
+ void begin_pipeline_frame();
+ void end_pipeline_frame();
+ 
+--- a/GXRuntime/graphics/aurora/lib/webgpu/gpu.cpp
++++ b/GXRuntime/graphics/aurora/lib/webgpu/gpu.cpp
+@@ -17,6 +17,7 @@
+ #include <webgpu/webgpu_cpp.h>
+ 
+ #include "../gfx/common.hpp"
++#include "../gfx/pipeline_cache.hpp"
+ #include "../gfx/render_worker.hpp"
+ #include "../internal.hpp"
+ #include "../window.hpp"
+@@ -1271,6 +1272,7 @@ static void resize_swapchain_internal(uint32_t width, uint32_t height, uint32_t
+   if (msaaChanged) {
+     Log.info("MSAA {}x -> {}x", g_graphicsConfig.msaaSamples, msaa);
+     g_graphicsConfig.msaaSamples = msaa;
++    gfx::pipeline_cache_new_sample_count(msaa);
+   }
+   const bool sizeChanged = msaaChanged || g_graphicsConfig.surfaceConfiguration.width != nativeWidth ||
+                            g_graphicsConfig.surfaceConfiguration.height != nativeHeight ||
