@@ -6218,3 +6218,14 @@ imitated there: `MODERNGEKKO_NO_FMA3=1`, and FMA and AVX2 off in glibc. Medians.
   angle, +0x2C the steps left of a glide, +0x30 the stage. The steps count only in stages 2 and 3 of orders. The same on three discs. What stands there at a picture's end belongs to the next picture.
 - A glide step is a cut only over 75 degrees; a jump is one from 2 degrees or 3 % of the distance on. `SKIES_INTERP_ORDER_CAMERA=0`: as before. `SKIES_INTERP_CUT_LOG=1` ends its lines with `order` 0, 1 (glide) or 2 (jump).
 - **[not run]** yet.
+
+## Smooth edges on leaves and fences with anti-aliasing (`recompcore-aurora-cutout-edges.patch`, 2026-12-29)
+- Leaves, fences and ropes are flat pictures with holes: the game draws them where the alpha is at least 0x80 (0xC0 on the world map's islands). Our shader dropped whole pixels there, so anti-aliasing, which
+  smooths a polygon's own edges, left them stepped.
+- With more than one sample, the alpha's distance from the limit, measured in pixels (`fwidth`), says how many samples are covered; that goes out as the sample mask. The colour and its alpha stay as they are, so
+  blending and the shadows' mark in the alpha don't change (alpha to coverage would need that alpha).
+- Only for a plain "from this alpha on", not under 0x40, and where depth is written. The game's soft pictures ("more than 0") stay as they are.
+- The number of samples is a constant of the pipeline (`cutout_samples`, 1 unless `build_pipeline` sets it). So the stored list of pipelines and its keys don't change, and a change during play works. The text of these
+  shaders does change: they are prepared once more after the update, also with anti-aliasing off.
+- OpenGL ES stays as it was (no sample mask). `AURORA_CUTOUT_EDGES=0`: as before.
+- **[not run]** yet.

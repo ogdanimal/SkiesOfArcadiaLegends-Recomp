@@ -1,0 +1,131 @@
+--- a/GXRuntime/graphics/aurora/lib/gx/gx.hpp
++++ b/GXRuntime/graphics/aurora/lib/gx/gx.hpp
+@@ -570,6 +570,8 @@
+ void populate_pipeline_config(PipelineConfig& config, GXPrimitive primitive, GXVtxFmt fmt) noexcept;
+ wgpu::RenderPipeline build_pipeline(const PipelineConfig& config, ArrayRef<wgpu::VertexBufferLayout> vtxBuffers,
+                                     wgpu::ShaderModule shader, const char* label) noexcept;
++// Local (fork): the smallest alpha (of 255) a cut-out picture is drawn at, where its edges can be smoothed; 0 = as before
++u32 cutout_first_alpha(const AlphaCompare& compare) noexcept;
+ std::string build_shader_source(const ShaderConfig& config) noexcept;
+ wgpu::ShaderModule build_shader(const ShaderConfig& config) noexcept;
+ GXBindGroups build_bind_groups(const ShaderInfo& info) noexcept;
+--- a/GXRuntime/graphics/aurora/lib/gx/gx.cpp
++++ b/GXRuntime/graphics/aurora/lib/gx/gx.cpp
+@@ -1556,9 +1556,15 @@
+       .writeMask = config.writeMask != 0 ? static_cast<wgpu::ColorWriteMask>(config.writeMask & 0xF)
+                                           : to_write_mask(config.colorUpdate, config.alphaUpdate),
+   }};
++  // Local (fork): the shader of a cut-out picture smooths its edges with the samples (cutout_first_alpha)
++  const wgpu::ConstantEntry cutoutSamples{.key = "cutout_samples", .value = static_cast<double>(config.msaaSamples)};
++  const bool smoothCutout = config.msaaSamples > 1 && config.depthCompare && config.depthUpdate &&
++                            cutout_first_alpha(config.shaderConfig.alphaCompare) != 0;
+   const wgpu::FragmentState fragmentState{
+       .module = shader,
+       .entryPoint = "fs_main",
++      .constantCount = smoothCutout ? 1u : 0u,
++      .constants = smoothCutout ? &cutoutSamples : nullptr,
+       .targetCount = colorTargets.size(),
+       .targets = colorTargets.data(),
+   };
+--- a/GXRuntime/graphics/aurora/lib/gx/shader.cpp
++++ b/GXRuntime/graphics/aurora/lib/gx/shader.cpp
+@@ -884,6 +884,59 @@
+                      alpha ? "a"sv : ""sv);
+ }
+ 
++// Local (fork): leaves, fences and ropes are flat pictures with holes. The game draws them where their alpha is at least
++// 0x80 (0xC0 on the world map's islands), and a pixel was there or not, so anti-aliasing left those edges stepped: it
++// smooths a polygon's own edges only. With more than one sample the alpha now says how many of them are covered. Not by
++// alpha to coverage: that reads the colour's alpha, which blending and the shadows' mark need as it is.
++// Only a plain "from this alpha on", not under 0x40 (the game's soft pictures ask for more than 0). The number of samples
++// is a constant of the pipeline, 1 unless build_pipeline sets it: then the same test as before, and the shader's key
++// doesn't change. OpenGL ES has no sample mask here. AURORA_CUTOUT_EDGES=0 turns it off.
++u32 cutout_first_alpha(const AlphaCompare& compare) noexcept {
++  static const bool enabled = [] {
++    const char* env = std::getenv("AURORA_CUTOUT_EDGES");
++    return env == nullptr || env[0] != '0';
++  }();
++  if (!enabled || !webgpu::g_hasCoreFeatures || webgpu::g_backendType == wgpu::BackendType::OpenGLES ||
++      webgpu::g_backendType == wgpu::BackendType::OpenGL) {
++    return 0;
++  }
++  const auto passes = [](GXCompare comp, u32 ref, u32 alpha) {
++    switch (comp) {
++    case GX_NEVER:
++      return false;
++    case GX_LESS:
++      return alpha < ref;
++    case GX_LEQUAL:
++      return alpha <= ref;
++    case GX_EQUAL:
++      return alpha == ref;
++    case GX_NEQUAL:
++      return alpha != ref;
++    case GX_GEQUAL:
++      return alpha >= ref;
++    case GX_GREATER:
++      return alpha > ref;
++    default:
++      return true;
++    }
++  };
++  u32 first = 256;
++  for (u32 alpha = 0; alpha < 256; ++alpha) {
++    const bool one = passes(compare.comp0, compare.ref0 & 0xFF, alpha);
++    const bool two = passes(compare.comp1, compare.ref1 & 0xFF, alpha);
++    const bool pass = compare.op == GX_AOP_AND   ? one && two
++                      : compare.op == GX_AOP_OR  ? one || two
++                      : compare.op == GX_AOP_XOR ? one != two
++                                                 : one == two;
++    if (pass && first == 256) {
++      first = alpha;
++    } else if (!pass && first != 256) {
++      return 0;
++    }
++  }
++  return first >= 0x40 && first < 256 ? first : 0;
++}
++
+ std::string build_shader_source(const ShaderConfig& config) noexcept {
+   ZoneScoped;
+   const auto hash = xxh3_hash(config);
+@@ -1632,7 +1685,20 @@
+   } else if (!prevAlphaNormalized) {
+     fragmentFn += "\n    prev.a = tev_overflow_f32(prev.a);";
+   }
+-  if (config.alphaCompare) {
++  const u32 cutoutFirst = config.alphaCompare ? cutout_first_alpha(config.alphaCompare) : 0;
++  if (cutoutFirst != 0) {
++    fragmentFn += fmt::format(
++        "\n    // Alpha compare, a cut-out picture: its edge in samples"
++        "\n    var coverage = 0xffffffffu;"
++        "\n    let cutout = clamp(prev.a, 0.0, 1.0) * 255.0;"
++        "\n    if (cutout_samples > 1u) {{"
++        "\n      let share = clamp((cutout - {0}.5) / max(fwidth(cutout), 1.0) + 0.5, 0.0, 1.0);"
++        "\n      let covered = u32(round(share * f32(cutout_samples)));"
++        "\n      if (covered == 0u) {{ discard; }}"
++        "\n      coverage = (1u << covered) - 1u;"
++        "\n    }} else if (u32(round(cutout)) < {1}u) {{ discard; }}",
++        cutoutFirst - 1, cutoutFirst);
++  } else if (config.alphaCompare) {
+     const auto comp0 = alpha_compare(config.alphaCompare.comp0, config.alphaCompare.ref0);
+     const auto comp1 = alpha_compare(config.alphaCompare.comp1, config.alphaCompare.ref1);
+     AlphaCompareExpr pass;
+@@ -1774,6 +1840,17 @@
+                                    "    return fragOut;",
+                                    gcDepthSteps);
+   }
++  if (cutoutFirst != 0) {
++    fragOutDecl = fmt::format("override cutout_samples: u32 = 1u;\nstruct FragmentOutput {{\n    @location(0) color: vec4f,\n{}"
++                              "    @builtin(sample_mask) coverage: u32,\n}}\n",
++                              gcDepth ? "    @builtin(frag_depth) depth: f32,\n" : "");
++    fragOutType = "FragmentOutput";
++    if (gcDepth) {
++      fragReturn.insert(fragReturn.rfind("    return fragOut;"), "    fragOut.coverage = coverage;\n");
++    } else {
++      fragReturn = "    return FragmentOutput(prev, coverage);";
++    }
++  }
+   const auto shaderSource = fmt::format(R"""(
+ fn bswap32(v: u32, le: bool) -> u32 {{
+   if (le) {{
