@@ -6019,7 +6019,7 @@ imitated there: `MODERNGEKKO_NO_FMA3=1`, and FMA and AVX2 off in glibc. Medians.
 - **[run]**, Linux with the built-in letters: all nine names whole at 80, 120, 150 and 160 %, and at 160 % in a window of 900x700. At 80, 100 and 160 % it lives in windows down to 250x150.
 
 ## The game update after v0.95.5: what is in it (2026-12-28)
-- The first new game patch since v0.95.1: **ws61**, on three discs. 177 words differ from ws60. Rows with the SHA-1s: `patches/game/README.md`.
+- The first new game patch since v0.95.1: **ws61**, on three discs. 171 words differ from ws60. Rows with the SHA-1s: `patches/game/README.md`.
 - Every part has a section below. **[not run]** = nobody has seen it in a running game yet.
 - A new game patch means new modules (they are made for one DOL) and a new `.dolpatch` for each disc.
 
@@ -6033,9 +6033,11 @@ imitated there: `MODERNGEKKO_NO_FMA3=1`, and FMA and AVX2 off in glibc. Medians.
 - In one shot of me109a a large part of the floor is black. The Moon Crystal's glow is a flat sheet just above the floor. The game places a sheet among the late draws by the
   depth of its middle, and here the middle is behind the camera. So the sheet is drawn before the map, writes depth, and the floor behind it is thrown away.
 - By code and data the original does the same. Nobody has looked at it on a console or in Dolphin.
-- `behind.S`: such a sheet counts as just as far in front, and is drawn late as in every other shot.
-- **Only a sheet that writes depth, and never in ship battles.** The others are simply painted over by the map. Drawn late they would show up where the game never showed them.
-- Calculated: 6,000 cases a disc, 0 wrong. 161 shots had such a sheet at some time; 9 starts are left to look at. **[not run]**
+- `behind.S`: this one sheet (object 16013 on map 109, the only one with that number there) counts as just as far in front, and is drawn late as in every other shot.
+- **Why only this one:** the first cure took every sheet that writes depth and lies behind the camera. Old and new game files side by side, every picture of five scenes, showed two
+  that lost something: a bright burst in me028c (`40E9340E`, half a second) and a glow in me250a (`1F16A063`, one picture). The scenes were made with the game's own order,
+  so it stays everywhere else.
+- **[run]** Linux, USA, every picture against v0.95.5: the floor is there from the third picture after `7A1287F6` on, and `40E9340E`, `1F16A063` and me017h are the same as before.
 
 ## Less work for the game in ship battles (ws61, 2026-12-28)
 - `search.c`: the game looks for one joint of a model (where a beam starts, where a hand is) by building every joint on the way. Now a branch that can't hold the joint is

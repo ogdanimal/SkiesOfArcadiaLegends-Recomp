@@ -416,7 +416,7 @@
       "site": "0x800BCCA8",
       "word": "D0190020",
       "to": "ws_behind",
-      "why": "stfs f0, 0x20(r25) in eff_putmodel3's task: a sheet of an effect whose middle is behind the camera draws late like every other, not before the map (behind.S)"
+      "why": "stfs f0, 0x20(r25) in eff_putmodel3's task: the glow over the floor of me109a draws late, not before the floor, when its middle is behind the camera (behind.S)"
     },
     {
       "site": "0x80211344",
