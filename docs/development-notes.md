@@ -6250,3 +6250,11 @@ imitated there: `MODERNGEKKO_NO_FMA3=1`, and FMA and AVX2 off in glibc. Medians.
 - Each picture has fixed stores for vertices (12 MB), uniforms (24), indices (8) and storage (8). One that runs over ends the program; the log had only `[crash] abort()`. Now it says how much was needed.
 - From more than half on, the log names the store and its size, once for each further eighth. Whether a scene of the game comes near is **not known** yet.
 - **[not run]** yet.
+
+## "Who wants this part's place?" in the program (`partsearch.h`, 2026-12-29)
+- In a fight the game asks for every body part whether an effect or a weapon wants its place (USA 8007629C, Europe 800765B0, Japan 800762E4), through a pointer, so each question is a dispatch of its own. It walks a
+  list and nearly always finds nobody: 1.35 % of the game's thread on the Thor.
+- The program answers "nobody" itself, with the same registers, stack words and cycles, one dispatch for one. Somebody found, or anything out of the ordinary: the module does it. Found by a hash, the same on the three discs.
+- `SKIES_PART_SEARCH=0`: off; `=verify`: each one against the module's. The log: `[partsearch]`, with the longest list.
+- Recording the compiler's speed profiles: `SKIES_CACHE_LOOP=0`, `SKIES_REVERB_LOOP=0` and `SKIES_PART_SEARCH=0` as well as the older switches, or the modules' own routines count as never used.
+- **[not run]** yet.

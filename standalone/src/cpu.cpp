@@ -6,6 +6,7 @@
 #include "host.h"
 #include "cacheloop.h"
 #include "copyloop.h"
+#include "partsearch.h"
 #include "reverbloop.h"
 #include "vertexloop.h"
 #include "state.h"
@@ -1520,6 +1521,26 @@ void CheckVertices(CPUState& c, u32 pc)
   c.program_exception = 0;
 }
 
+// SKIES_PART_SEARCH=verify: a dispatch where partsearch.h could take over
+#if defined(_MSC_VER) && !defined(__clang__)
+__declspec(noinline)
+#else
+__attribute__((noinline))
+#endif
+void CheckPartSearch(CPUState& c, u32 pc)
+{
+  partsearch::Check check;
+  check.Predict(c, g_ram);
+  if (!s_module->dispatch(&c, pc))
+    Fatal("no recompiled code at %08x\n", pc);
+  check.Compare(c, g_ram);
+  const s64 charge = -c.downcount;
+  c.downcount = 0;
+  Charge(c, charge > 0 ? static_cast<u64>(charge) : 1);
+  c.exception = 0;
+  c.program_exception = 0;
+}
+
 // SKIES_REVERB_LOOP=verify: a dispatch at the reverb's loop, or the second one of a go
 #if defined(_MSC_VER) && !defined(__clang__)
 __declspec(noinline)
@@ -1587,6 +1608,7 @@ void RunCpu()
   CPUState& c = g_cpu;
   copyloop::Setup();
   cacheloop::Setup();
+  partsearch::Setup();
   vertexloop::Setup();
   reverbloop::Setup();
   if (s_module->on_state_loaded)
@@ -1810,6 +1832,28 @@ void RunCpu()
       }
     }
 
+    // [partsearch.h] A body part's question in a fight. One dispatch for one of the module's, so no event is passed.
+    if (partsearch::Here(pc) && !s_watch_address)
+    {
+      if (partsearch::mode == 1)
+      {
+        if (const u32 cycles = partsearch::Once(c, g_ram))
+        {
+          Charge(c, cycles);
+          ++dispatches;
+          ++partsearch::dispatches;
+          continue;
+        }
+        ++partsearch::left;
+      }
+      else
+      {
+        CheckPartSearch(c, pc);
+        ++dispatches;
+        continue;
+      }
+    }
+
     // [reverbloop.h] The sound driver's reverb, the same way
     if (pc == reverbloop::place.top && !s_watch_address)
     {
@@ -1888,6 +1932,10 @@ void RunCpu()
       cacheloop::mode, cacheloop::top, cacheloop::turns, static_cast<unsigned long long>(cacheloop::dispatches),
       static_cast<unsigned long long>(cacheloop::goes), static_cast<unsigned long long>(cacheloop::checked),
       static_cast<unsigned long long>(cacheloop::errors));
+  Log("[partsearch] mode %d at %08x: %llu dispatches, %llu entries, the longest list %u; %llu left; %llu checked, %llu differ\n",
+      partsearch::mode, partsearch::start, static_cast<unsigned long long>(partsearch::dispatches),
+      static_cast<unsigned long long>(partsearch::entries), partsearch::longest, static_cast<unsigned long long>(partsearch::left),
+      static_cast<unsigned long long>(partsearch::checked), static_cast<unsigned long long>(partsearch::errors));
   Log("[copyloop] heap search: %llu dispatches in %llu goes\n", static_cast<unsigned long long>(copyloop::search_dispatches),
       static_cast<unsigned long long>(copyloop::search_goes));
   Log("[places] in use: the edge %llu by the patch, %llu by us; cuts held %llu in scenes, %llu in battles\n",
