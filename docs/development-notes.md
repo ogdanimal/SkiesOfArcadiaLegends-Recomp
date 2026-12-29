@@ -6224,6 +6224,7 @@ imitated there: `MODERNGEKKO_NO_FMA3=1`, and FMA and AVX2 off in glibc. Medians.
   smooths a polygon's own edges, left them stepped.
 - With more than one sample, the alpha's distance from the limit, measured in pixels (`fwidth`), says how many samples are covered; that goes out as the sample mask. The colour and its alpha stay as they are, so
   blending and the shadows' mark in the alpha don't change (alpha to coverage would need that alpha).
+- Points under half the limit stay out: they would have hardly any colour but full depth, and hide what is drawn behind them later.
 - Only for a plain "from this alpha on", not under 0x40, and where depth is written. The game's soft pictures ("more than 0") stay as they are.
 - The number of samples is a constant of the pipeline (`cutout_samples`, 1 unless `build_pipeline` sets it). So the stored list of pipelines and its keys don't change, and a change during play works. The text of these
   shaders does change: they are prepared once more after the update, also with anti-aliasing off.
@@ -6241,7 +6242,7 @@ imitated there: `MODERNGEKKO_NO_FMA3=1`, and FMA and AVX2 off in glibc. Medians.
 ## Sharp letters without a texture pack, a trial (`sharp_text.cpp`, issue 29, 2026-12-29)
 - The game writes its text with pictures of 24x24 points from `FontData`, two narrow letters in each. `SKIES_SHARP_TEXT=1` draws the same letters from the program's own font (DejaVu Sans) for the picture's height,
   `=2` to `=10` at that many times the size, and hands them to Aurora's texture replacement, below a texture pack's. Off without it.
-- Each letter stands where the game's stands in its box of 12x24, so widths and line breaks stay. Only the narrow letters; only the three discs' own `FontData` (by hash), as a translation's may hold other signs.
+- Each letter stands where the game's stands in its box of 12x24, so widths and line breaks stay. What hangs below the line (g, p, Q) is made shorter where the box ends. Only the narrow letters; only the three discs' own `FontData` (by hash), as a translation's may hold other signs.
 - Not reached: painted texts (the command wheel, headings of the camp menu, the big damage digits), kana and kanji.
 - To find out: the look in play, and what the search for replacements costs on a phone. The log: `[letters]`.
 - **[not run]** yet.

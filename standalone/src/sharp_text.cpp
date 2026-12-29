@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <memory>
@@ -164,23 +165,46 @@ bool Draw(const stbtt_fontinfo& font, float cap_height, int glyph, const Ink& in
   const float size = static_cast<float>(scale), box = static_cast<float>(NARROW), high = static_cast<float>(BOX);
   float tall = (BASE - CAP_TOP) / cap_height, base = BASE;  // points a font unit
   const float wide = std::min(tall, (box - 2 * EDGE) / static_cast<float>(x1 - x0));
-  if (base - static_cast<float>(y1) * tall < 0.0f || base - static_cast<float>(y0) * tall > high)
+  float tail = 1.0f;  // what hangs below the line (g, p, Q, a comma) is made shorter if the box ends first: the game's hang little too
+  if (base - static_cast<float>(y1) * tall < 0.0f)
   {
     // (a capital with an accent: as high as the game's)
     tall = (ink.bottom - ink.top) / static_cast<float>(y1 - y0);
     base = ink.bottom + static_cast<float>(y0) * tall;
   }
+  else if (const float below = -static_cast<float>(y0) * tall; base + below > high - EDGE)
+    tail = (high - EDGE - base) / below;
   const float width = static_cast<float>(x1 - x0) * wide;
   const float left = std::clamp((ink.left + ink.right - width) / 2, EDGE, std::max(EDGE, box - EDGE - width));
   const float origin = (left - static_cast<float>(x0) * wide) * size, line = base * size;
   const float shift_x = origin - std::floor(origin), shift_y = line - std::floor(line);
-  int left_px, top_px, right_px, bottom_px;
-  stbtt_GetGlyphBitmapBoxSubpixel(&font, glyph, wide * size, tall * size, shift_x, shift_y, &left_px, &top_px, &right_px, &bottom_px);
+  stbtt_vertex* shape = nullptr;
+  const int corners = stbtt_GetGlyphShape(&font, glyph, &shape);
+  const auto hang = [tail](auto y) { return y < 0 ? static_cast<decltype(y)>(std::lround(static_cast<float>(y) * tail)) : y; };
+  for (int i = 0; i < corners; ++i)
+  {
+    shape[i].y = hang(shape[i].y);
+    shape[i].cy = hang(shape[i].cy);
+    shape[i].cy1 = hang(shape[i].cy1);
+  }
+  const int left_px = static_cast<int>(std::floor(static_cast<float>(x0) * wide * size + shift_x));
+  const int right_px = static_cast<int>(std::ceil(static_cast<float>(x1) * wide * size + shift_x));
+  const int top_px = static_cast<int>(std::floor(-static_cast<float>(y1) * tall * size + shift_y));
+  const int bottom_px = static_cast<int>(std::ceil(-static_cast<float>(hang(y0)) * tall * size + shift_y));
   const int w = right_px - left_px, h = bottom_px - top_px;
-  if (w <= 0 || h <= 0)
+  if (corners <= 0 || w <= 0 || h <= 0)
+  {
+    stbtt_FreeShape(&font, shape);
     return false;
+  }
   std::vector<u8> gray(static_cast<size_t>(w) * static_cast<size_t>(h));
-  stbtt_MakeGlyphBitmapSubpixel(&font, gray.data(), w, h, w, wide * size, tall * size, shift_x, shift_y, glyph);
+  stbtt__bitmap bitmap{};
+  bitmap.w = w;
+  bitmap.h = h;
+  bitmap.stride = w;
+  bitmap.pixels = gray.data();
+  stbtt_Rasterize(&bitmap, 0.35f, shape, corners, wide * size, tall * size, shift_x, shift_y, left_px, top_px, 1, font.userdata);
+  stbtt_FreeShape(&font, shape);
   const int across = static_cast<int>(NARROW * scale), down = static_cast<int>(BOX * scale);
   const int to_x = static_cast<int>(std::floor(origin)) + left_px, to_y = static_cast<int>(std::floor(line)) + top_px;
   for (int y = 0; y < h; ++y)
@@ -225,6 +249,7 @@ void Show(std::shared_ptr<Letters> letters)
 
 std::shared_ptr<Letters> Make(u32 scale)
 {
+  const auto begun = std::chrono::steady_clock::now();
   std::vector<u8> file;
   const KnownFont* known = nullptr;
   for (const KnownFont& one : KNOWN)
@@ -271,8 +296,9 @@ std::shared_ptr<Letters> Make(u32 scale)
     letters->pictures.push_back(std::move(pixels));
     drawn += signs;
   }
-  Log("[letters] %u sharp letters in %zu of %u pictures of %ux%u, from %s\n", drawn, letters->pictures.size(), known->pairs,
-      BOX * scale, BOX * scale, known->file);
+  Log("[letters] %u sharp letters in %zu of %u pictures of %ux%u, from %s, in %.0f ms\n", drawn, letters->pictures.size(), known->pairs,
+      BOX * scale, BOX * scale, known->file,
+      std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - begun).count());
   return letters;
 }
 }  // namespace

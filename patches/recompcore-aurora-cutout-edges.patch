@@ -29,7 +29,7 @@
    };
 --- a/GXRuntime/graphics/aurora/lib/gx/shader.cpp
 +++ b/GXRuntime/graphics/aurora/lib/gx/shader.cpp
-@@ -884,6 +884,59 @@
+@@ -884,6 +884,60 @@
                       alpha ? "a"sv : ""sv);
  }
  
@@ -37,6 +37,7 @@
 +// 0x80 (0xC0 on the world map's islands), and a pixel was there or not, so anti-aliasing left those edges stepped: it
 +// smooths a polygon's own edges only. With more than one sample the alpha now says how many of them are covered. Not by
 +// alpha to coverage: that reads the colour's alpha, which blending and the shadows' mark need as it is.
++// Under half the limit nothing is drawn: such a point has hardly any colour, but its depth would hide what comes behind it.
 +// Only a plain "from this alpha on", not under 0x40 (the game's soft pictures ask for more than 0). The number of samples
 +// is a constant of the pipeline, 1 unless build_pipeline sets it: then the same test as before, and the shader's key
 +// doesn't change. OpenGL ES has no sample mask here. AURORA_CUTOUT_EDGES=0 turns it off.
@@ -89,7 +90,7 @@
  std::string build_shader_source(const ShaderConfig& config) noexcept {
    ZoneScoped;
    const auto hash = xxh3_hash(config);
-@@ -1632,7 +1685,20 @@
+@@ -1632,7 +1686,20 @@
    } else if (!prevAlphaNormalized) {
      fragmentFn += "\n    prev.a = tev_overflow_f32(prev.a);";
    }
@@ -103,15 +104,15 @@
 +        "\n    if (cutout_samples > 1u) {{"
 +        "\n      let share = clamp((cutout - {0}.5) / max(fwidth(cutout), 1.0) + 0.5, 0.0, 1.0);"
 +        "\n      let covered = u32(round(share * f32(cutout_samples)));"
-+        "\n      if (covered == 0u) {{ discard; }}"
++        "\n      if (covered == 0u || cutout < {2}.0) {{ discard; }}"
 +        "\n      coverage = (1u << covered) - 1u;"
 +        "\n    }} else if (u32(round(cutout)) < {1}u) {{ discard; }}",
-+        cutoutFirst - 1, cutoutFirst);
++        cutoutFirst - 1, cutoutFirst, cutoutFirst / 2);
 +  } else if (config.alphaCompare) {
      const auto comp0 = alpha_compare(config.alphaCompare.comp0, config.alphaCompare.ref0);
      const auto comp1 = alpha_compare(config.alphaCompare.comp1, config.alphaCompare.ref1);
      AlphaCompareExpr pass;
-@@ -1774,6 +1840,17 @@
+@@ -1774,6 +1841,17 @@
                                     "    return fragOut;",
                                     gcDepthSteps);
    }
