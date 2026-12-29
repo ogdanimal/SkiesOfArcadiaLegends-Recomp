@@ -6390,3 +6390,10 @@ imitated there: `MODERNGEKKO_NO_FMA3=1`, and FMA and AVX2 off in glibc. Medians.
 - The list of what was hashed in a picture (8,192) was emptied at once too; now only what no in-between can ask for goes.
 - `AURORA_TEXCACHE_TRIM=0`: as before. `AURORA_LOG_TEXCACHE=1`: `texture store: 3584 of 4096, 512 leave`, `texture store: emptied`. `AURORA_TEXCACHE_MAX=N` (64 to 4095): a smaller store, so that a
   short run shows it. **[not run]**
+
+## Dreamcast music: the songs are in memory before the game asks (2026-12-29)
+- The game writes a sound bank's name into its table, asks the disc for the bank's two files and starts the song when both have come. We follow the name: the song's Dreamcast file was read then, on
+  the game's thread, and once more as the song started. In a fight that is its first moment (issue #43).
+- Now a thread of its own reads all the songs once the music starts (116 files, 9 MB), and each is read once. What the game sees is the same at every step. `SKIES_SONGS_AHEAD=0`: as the game asks, still once.
+- At every poll of the controllers we asked the disc three times whether the music's files are there. Now once in 60 polls, about a second; switching the setting on looks at once.
+- Log: `Dreamcast music: 116 songs read ahead, ... KB in ... ms`. `SKIES_DREAMCAST_DEBUG=1`: the time of the polls, before and after. **[not run]**

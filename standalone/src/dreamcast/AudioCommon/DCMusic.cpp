@@ -6,11 +6,16 @@
 #include <algorithm>
 #include <cstdlib>
 #include <array>
+#include <atomic>
+#include <chrono>
 #include <cstring>
 #include <deque>
+#include <filesystem>
 #include <map>
 #include <memory>
 #include <mutex>
+#include <system_error>
+#include <thread>
 #include <vector>
 
 #include "Common/CommonPaths.h"
@@ -20,6 +25,7 @@
 #include "Core/Core.h"
 #include "Core/System.h"
 #include "dc_blocker.h"
+#include "worker_cores.h"
 
 // Highly Theoretical's emulation headers define bare type macros (uint32, sint16, ...), so they
 // come last and the macros are dropped again right after.
@@ -535,13 +541,91 @@ private:
 
 std::mutex s_lock;  // guards s_engines against Start / Shutdown while the audio thread mixes
 std::array<std::unique_ptr<Engine>, PLAYERS> s_engines;
-// The MLTs read so far, by name: read by Download on its own thread (the CPU thread), not in the
-// audio callback under the queue lock, which a 4 MB read stalled (review D17). Emptied by Start
-// and Shutdown (Android keeps the process, and an import may have changed the files).
+// The MLTs read so far, by name (SongFile), never in the audio callback under the queue lock, which a
+// 4 MB read stalled (review D17). Emptied by Start and Shutdown (Android keeps the process, and an
+// import may have changed the files).
 std::mutex s_files_lock;
 std::map<std::string, std::shared_ptr<const std::string>, std::less<>> s_files;
 int s_gain = DEFAULT_GAIN;
 bool s_initialized = false;
+
+std::shared_ptr<const std::string> ReadSong(const std::string& name)
+{
+  auto data = std::make_shared<std::string>();
+  if (!File::ReadFileToString(Directory() + "SOUND/" + name + ".MLT", *data))
+    data->clear();
+  return data;
+}
+
+// Reads all the songs (116 files, 9 MB) once the music starts. The game names a song's bank, reads its
+// own two files of it and then starts it, all in a fraction of a second: the first song of a fight was
+// read from the disc on the game's thread just as the fight began (issue #43).
+// SKIES_SONGS_AHEAD=0: each song as the game asks for it, as before.
+class SongReader
+{
+public:
+  ~SongReader() { Stop(); }
+
+  void Start()
+  {
+    Stop();
+    const char* env = std::getenv("SKIES_SONGS_AHEAD");
+    if (env && env[0] == '0')
+      return;
+    m_stop = false;
+    try
+    {
+      m_thread = std::thread([this] { Run(); });
+    }
+    catch (const std::system_error&)
+    {
+      // No thread: each song is read as the game asks for it
+    }
+  }
+
+  void Stop()
+  {
+    m_stop = true;
+    if (m_thread.joinable())
+      m_thread.join();
+  }
+
+private:
+  void Run()
+  {
+    skies::worker_cores::LeaveGameCores();
+    const auto start = std::chrono::steady_clock::now();
+    std::size_t songs = 0, bytes = 0;
+    std::error_code ec;
+    std::filesystem::directory_iterator it(StringToPath(Directory() + "SOUND"), ec);
+    for (; !ec && it != std::filesystem::directory_iterator() && !m_stop; it.increment(ec))
+    {
+      const std::string file = PathToString(it->path().filename());
+      if (!file.ends_with(".MLT"))
+        continue;
+      const std::string name = file.substr(0, file.size() - 4);
+      {
+        std::lock_guard lk(s_files_lock);
+        if (s_files.contains(name))
+          continue;
+      }
+      // Without the lock: the game doesn't wait for this, it reads a song itself that isn't there yet
+      auto data = ReadSong(name);
+      bytes += data->size();
+      ++songs;
+      std::lock_guard lk(s_files_lock);
+      if (!data->empty())
+        s_files.emplace(name, std::move(data));
+    }
+    INFO_LOG_FMT(AUDIO, "Dreamcast music: {} songs read ahead, {} KB in {} ms", songs, bytes / 1024,
+                 std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start)
+                     .count());
+  }
+
+  std::thread m_thread;
+  std::atomic<bool> m_stop{false};
+};
+SongReader s_reader;  // after s_files: its end waits for the thread
 
 void Send(int player, Request&& request)
 {
@@ -605,10 +689,13 @@ bool Start()
     return false;
   }
   s_engines = std::move(engines);
+  s_reader.Stop();
   {
     std::lock_guard files_lk(s_files_lock);
     s_files.clear();
+    s_files.emplace("ARESNEW", std::make_shared<const std::string>(std::move(common)));
   }
+  s_reader.Start();
   INFO_LOG_FMT(AUDIO, "Dreamcast music started");
   return true;
 }
@@ -620,6 +707,7 @@ void Shutdown()
     for (auto& engine : s_engines)
       engine.reset();
   }
+  s_reader.Stop();
   std::lock_guard files_lk(s_files_lock);
   s_files.clear();
 }
@@ -630,27 +718,24 @@ bool Running()
   return s_engines[0] != nullptr;
 }
 
+std::shared_ptr<const std::string> SongFile(std::string_view mlt)
+{
+  std::lock_guard files_lk(s_files_lock);
+  auto it = s_files.find(mlt);
+  if (it == s_files.end())
+    it = s_files.emplace(std::string(mlt), ReadSong(std::string(mlt))).first;
+  return it->second;
+}
+
 void Download(int player, std::string_view mlt)
 {
   if (!Running())
     return;
   Request r = Kind(Request::Kind::Download);
   r.mlt = std::string(mlt);
-  {
-    std::lock_guard files_lk(s_files_lock);
-    auto it = s_files.find(mlt);
-    if (it == s_files.end())
-    {
-      auto data = std::make_shared<std::string>();
-      if (!File::ReadFileToString(Directory() + "SOUND/" + r.mlt + ".MLT", *data))
-      {
-        WARN_LOG_FMT(AUDIO, "Dreamcast music: no {}.MLT", r.mlt);
-        data->clear();
-      }
-      it = s_files.emplace(r.mlt, std::move(data)).first;
-    }
-    r.data = it->second;
-  }
+  r.data = SongFile(mlt);
+  if (r.data->empty())
+    WARN_LOG_FMT(AUDIO, "Dreamcast music: no {}.MLT", r.mlt);
   Send(player, std::move(r));
 }
 

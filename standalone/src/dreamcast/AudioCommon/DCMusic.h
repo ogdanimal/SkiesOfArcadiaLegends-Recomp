@@ -5,6 +5,7 @@
 
 #include <array>
 #include <cstddef>
+#include <memory>
 #include <string>
 #include <string_view>
 
@@ -36,6 +37,10 @@ bool Installed();
 bool Start();
 void Shutdown();
 bool Running();
+
+// An MLT file by its name ("M0231"; "ARESNEW" = the common banks), kept once read; empty when there is none.
+// After Start a thread of its own reads all the songs, so that this finds them in memory.
+std::shared_ptr<const std::string> SongFile(std::string_view mlt);
 
 constexpr int PLAYERS = 2;
 

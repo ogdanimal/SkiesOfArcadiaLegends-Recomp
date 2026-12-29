@@ -73,6 +73,9 @@ enum : u32
 // The adaptive music's channel volumes are sent again this often (polls), as the game sets them
 // every frame over whatever the sequence itself does.
 constexpr int VOL_REFRESH = 30;
+// Whether the music's files are there is looked at this often (polls, about a second): it is three
+// questions to the disc, and was asked at every poll.
+constexpr int FILES_REFRESH = 60;
 
 // A GameCube bank and the Dreamcast data for it: the MLT to download, the bank (SMSB number) it
 // fills on the Dreamcast, and how many sequences that bank has (0 = no Dreamcast data).
@@ -120,6 +123,8 @@ std::array<std::array<std::string, 16>, DCMusic::PLAYERS> s_resident;  // per pl
 std::map<std::string, DcBank> s_banks;  // by GameCube file name ("/sound/m0231")
 std::array<int, 16> s_vol_sent;  // the channel volumes sent for the current song, -1 = none
 int s_vol_refresh = 0;
+int s_files_refresh = 0;
+bool s_installed = false;
 
 u32 Fnv(const std::string& name)
 {
@@ -170,8 +175,6 @@ const DcBank& Lookup(const std::string& gc_name)
   DcBank result;
   std::string base = gc_name.substr(gc_name.find_last_of('/') + 1);
   Common::ToUpper(&base);
-  const std::string dir = DCMusic::Directory();
-  std::string data;
   // The common banks the GameCube splits into three files are one Dreamcast file.
   int common_bank = -1;
   if (base == "TONE")
@@ -182,11 +185,9 @@ const DcBank& Lookup(const std::string& gc_name)
     common_bank = 7;
   if (common_bank >= 0)
   {
-    if (File::ReadFileToString(dir + "ARESNEW.MLT", data))
-      ReadSequenceBank(data, common_bank, &result.bank, &result.sequences);
+    ReadSequenceBank(*DCMusic::SongFile("ARESNEW"), common_bank, &result.bank, &result.sequences);
   }
-  else if (File::ReadFileToString(dir + "SOUND/" + base + ".MLT", data) &&
-           ReadSequenceBank(data, -1, &result.bank, &result.sequences))
+  else if (ReadSequenceBank(*DCMusic::SongFile(base), -1, &result.bank, &result.sequences))
   {
     result.mlt = base;
   }
@@ -461,8 +462,19 @@ void Poll(Memory::MemoryManager& memory)
   // The magic is there whatever the option: the patch then keeps track of the music (its sequence
   // and pair) even while the GameCube's plays, so turning the option on mid-song can take it over.
   InitBlock(memory);
-  const bool want = Config::Get(Config::SKIES_DC_MUSIC) != 0 && DCMusic::Installed();
-  if (want && !s_running && FilesStamp() != s_failed_files)
+  const bool chosen = Config::Get(Config::SKIES_DC_MUSIC) != 0;
+  const bool look = chosen && --s_files_refresh <= 0;
+  if (look)
+  {
+    s_files_refresh = FILES_REFRESH;
+    s_installed = DCMusic::Installed();
+  }
+  else if (!chosen)
+  {
+    s_files_refresh = 0;  // looked at again as soon as it is chosen
+  }
+  const bool want = chosen && s_installed;
+  if (want && look && !s_running && FilesStamp() != s_failed_files)
   {
     s_running = DCMusic::Start();
     s_failed_files = s_running ? std::string() : FilesStamp();
