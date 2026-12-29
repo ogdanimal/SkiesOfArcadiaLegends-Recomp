@@ -6333,9 +6333,18 @@ imitated there: `MODERNGEKKO_NO_FMA3=1`, and FMA and AVX2 off in glibc. Medians.
 - Without V-Sync a picture went up at whatever refresh came next. The game's 29.97 against the screen's 60.025 Hz and our wobble of 0.75 ms gave 27 to 40 pictures a minute that stayed 50 ms (laptop, PresentMon).
 - As on Android: the game takes the screen's rate (here within 0.25 %), and each picture gets a fixed place between two refreshes. The clock is a small thread that waits for the refreshes of the window's screen.
 - `SKIES_FOLLOW_SCREEN`: 0 or unset off, 1 at 30 fps without V-Sync, 2 also with V-Sync, 60 fps and Display refresh. Off above 130 Hz, at 50, 75 and 144 Hz, with Vulkan, hidden or minimised. Android's measuring moved to `refresh_grid.h` and is the same.
-- Open: a variable refresh rate that runs in step with us can't be told apart (way back: 5 minutes off); Linux and macOS have no clock yet.
+- Open: a variable refresh rate that runs in step with us can't be told apart (way back: 5 minutes off); macOS has no clock yet, Linux below.
 - **[run]**, a Windows laptop, D3D12: locks to its 60.026 Hz, the game 0.1 % faster, no sound lost in a town and a fight. The sound's delay grows from about 40 to 50 ms. Minimised it stops, and starts again afterwards.
 - **[not run]:** how many pictures still stay 50 ms, the number it was made for.
+
+## Smooth 30 on Linux: the kernel tells the time of each refresh (`screen_clock_linux.cpp`, 2026-12-29, a trial)
+- The same as on Windows, with another clock: a small thread waits with `DRM_IOCTL_WAIT_VBLANK`. The answer holds the refresh's own time, so a late wake does no harm, and Android's measuring (`RefreshGrid::Seen`) fits. X11, Wayland and Gamescope alike.
+- `SKIES_FOLLOW_SCREEN` 0, 1, 2 as there. Only with Vulkan and only while the pictures go as Mailbox, so never with V-Sync (2 adds 60 fps and Display refresh).
+- The control of the screen is given back right after a card is opened, and that is checked. Else a desktop could stay black after a text console.
+- Which screen: with one on, that one. The Deck's own is an upright 800x1280 at the kernel, 1280x800 at the desktop, and the 59.81 Hz there are made up by Xwayland. With more, exactly one must fit by size and rate, and all must be known.
+- No answer (NVIDIA's own driver as it comes, no right to open the card): the pictures go as before, with one line in the log.
+- `SKIES_PRESENT_PACING=1` counts the refreshes between two hand-overs, with every setting of the switch. It is our own word, not the screen's.
+- **[not run]**, not compiled either.
 
 ## The deck's flash at the first fight: a longer shader list (`release/initial_pipeline_cache.db`, 2026-12-29)
 - As the first fight began after an install, the ship's deck was missing for a picture or two: draws whose pipeline isn't ready are left out, and two of them weren't on the shipped list.

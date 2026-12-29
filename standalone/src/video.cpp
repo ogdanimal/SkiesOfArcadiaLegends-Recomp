@@ -602,6 +602,42 @@ void PictureLogWrite()
   Log("[pic] end: %u events, %u kept\n", s_picture_count.load(), n);
 }
 
+#if defined(__linux__) && !defined(__ANDROID__)
+// Linux has no tool that counts how long a picture stays, but the screen's clock knows each refresh (screen_clock_linux.cpp;
+// with SKIES_PRESENT_PACING=1 it runs only for this, too): how many lie between two hand-overs, and how far after a refresh
+// a picture is handed over. The hand-over is the present call's end, not the screen's word.
+void CountRefreshes(s64 now)
+{
+  constexpr unsigned PICTURES = 600;
+  static s64 s_refresh = 0;  // the last one before the last hand-over
+  static unsigned s_between[5]{}, s_count = 0;
+  static std::array<double, PICTURES> s_after{};
+  const s64 period = g_screen_grid.Period(), seen = g_screen_grid.Last();
+  if (period <= 0)
+  {
+    s_refresh = 0;
+    return;
+  }
+  const s64 refresh = seen + static_cast<s64>(std::floor(static_cast<double>(now - seen) / static_cast<double>(period))) * period;
+  const s64 before = s_refresh;
+  s_refresh = refresh;
+  if (before == 0)
+    return;
+  const s64 between = std::llround(static_cast<double>(refresh - before) / static_cast<double>(period));
+  ++s_between[std::clamp<s64>(between, 0, 4)];
+  s_after[s_count] = static_cast<double>(now - refresh) / 1e6;
+  if (++s_count < PICTURES)
+    return;
+  std::sort(s_after.begin(), s_after.end());
+  Log("[present-pacing] refreshes between two hand-overs over %u: none %u, 1 %u, 2 %u, 3 %u, more %u; handed over %.1f ms "
+      "after a refresh (p1 %.1f, p99 %.1f); the screen %.3f Hz\n",
+      PICTURES, s_between[0], s_between[1], s_between[2], s_between[3], s_between[4], s_after[PICTURES / 2],
+      s_after[PICTURES / 100], s_after[PICTURES * 99 / 100], 1e9 / static_cast<double>(period));
+  std::fill(std::begin(s_between), std::end(s_between), 0u);
+  s_count = 0;
+}
+#endif
+
 // On the render worker after each present: the interval between presents, as the Dolphin build's
 // [present-pacing] (>20 / >25 ms counts with 60 fps; Skies presents 30 frames a second otherwise, so
 // then >40 / >50 ms)
@@ -617,6 +653,9 @@ void PresentDone()
     PacingAdd(window, std::chrono::duration<double, std::milli>(now - last).count(), "present-pacing", "interval",
               sixty ? 20.0 : 40.0, sixty ? 25.0 : 50.0);
   last = now;
+#if defined(__linux__) && !defined(__ANDROID__)
+  CountRefreshes(std::chrono::duration_cast<std::chrono::nanoseconds>(now.time_since_epoch()).count());
+#endif
 }
 
 #if defined(__ANDROID__)
@@ -653,7 +692,7 @@ void VsyncGridStart()
 constexpr bool OWN_CLOCK = false;
 #else
 // The screen's own clock on a PC (screen_clock.h). SKIES_FOLLOW_SCREEN: 0 (or unset) as before, 1 the pictures at
-// 30 fps without V-Sync, 2 also with V-Sync, 60 fps and Display refresh (tests).
+// 30 fps without V-Sync, 2 also with V-Sync (not on Linux), 60 fps and Display refresh (tests).
 RefreshGrid& s_grid = g_screen_grid;
 constexpr bool OWN_CLOCK = true;
 
@@ -665,6 +704,13 @@ int FollowScreenMode()
   }();
   return mode;
 }
+#endif
+#if defined(__linux__) && !defined(__ANDROID__)
+// Linux: whether the pictures follow the clock, or it runs only to be counted (CountRefreshes)
+std::atomic<bool> s_screen_used{false};
+s64 ScreenPeriod() { return s_screen_used.load(std::memory_order_relaxed) ? s_grid.Period() : 0; }
+#else
+s64 ScreenPeriod() { return s_grid.Period(); }
 #endif
 // PC: the game's speed fits the screen's (main.cpp FollowDisplay), and the pictures come at 30 fps
 std::atomic<bool> s_screen_fits{false}, s_screen_plain{false};
@@ -694,7 +740,7 @@ s64 SnapToRefresh(s64 steady_ns)
     const char* v = std::getenv("SKIES_VSYNC_OFFSET_MS");
     return static_cast<s64>((v ? std::atof(v) : OWN_CLOCK ? -1.0 : 10.0) * 1e6);
   }();
-  const s64 period = s_grid.Period();
+  const s64 period = ScreenPeriod();
   if (!s_on || period == 0 || (OWN_CLOCK && !s_screen_fits.load(std::memory_order_relaxed)))
   {
     if (OWN_CLOCK)
@@ -978,7 +1024,47 @@ void ApplyTestResize()
 #endif
 }  // namespace
 
-#if defined(SKIES_STANDALONE_AURORA) && !defined(__ANDROID__)
+#if defined(SKIES_STANDALONE_AURORA) && defined(__linux__) && !defined(__ANDROID__)
+// Linux: as below, but with Vulkan, and only while the pictures are handed over as Mailbox: whole ones, the newest at each
+// refresh. V-Sync isn't that, so SKIES_FOLLOW_SCREEN=2 adds 60 fps and Display refresh here. For the count of
+// SKIES_PRESENT_PACING=1 the clock runs in any case, and the pictures go as they would without it.
+static void FollowScreenCheck()
+{
+  static std::chrono::steady_clock::time_point s_next{};
+  const auto now = std::chrono::steady_clock::now();
+  const int follow = FollowScreenMode();
+  if ((follow == 0 && !PacingOn()) || now < s_next)
+    return;
+  s_next = now + std::chrono::milliseconds(500);
+  ScreenLooks looks;
+  bool used = false;
+  SDL_Window* const window = MainWindow();
+  if (window && Throttled() && aurora_get_backend() == BACKEND_VULKAN &&
+      !(SDL_GetWindowFlags(window) & (SDL_WINDOW_MINIMIZED | SDL_WINDOW_HIDDEN | SDL_WINDOW_OCCLUDED)))
+  {
+    const bool whole = aurora_present_mailbox();
+    static bool s_said = false;
+    if (follow != 0 && !whole && !s_said)
+    {
+      Log("[video] the pictures aren't handed over as Mailbox: they keep the game's time\n");
+      s_said = true;
+    }
+    used = whole && (follow >= 2 || (follow == 1 && s_screen_plain.load(std::memory_order_relaxed)));
+    const SDL_DisplayID display = SDL_GetDisplayForWindow(window);
+    const SDL_DisplayMode* const mode = display ? SDL_GetCurrentDisplayMode(display) : nullptr;
+    if (mode && (used || PacingOn()))
+    {
+      int screens = 0;
+      SDL_free(SDL_GetDisplays(&screens));
+      const double density = mode->pixel_density > 0.0f ? mode->pixel_density : 1.0;
+      looks = {screens, static_cast<int>(std::lround(mode->w * density)), static_cast<int>(std::lround(mode->h * density)),
+               mode->refresh_rate};
+    }
+  }
+  s_screen_used.store(used, std::memory_order_relaxed);
+  ScreenClockFollowLinux(looks);
+}
+#elif defined(SKIES_STANDALONE_AURORA) && !defined(__ANDROID__)
 // Whether the screen's clock is needed, twice a second (the video thread). Not while nobody sees the window, and only
 // with Direct3D: without V-Sync ours shows whole pictures, where another system may tear in the middle of one.
 static void FollowScreenCheck()
@@ -3070,7 +3156,7 @@ void VideoRetrace()
 s64 VideoRefreshPeriodNs()
 {
 #ifdef SKIES_STANDALONE_AURORA
-  return g_screen_grid.Period();
+  return ScreenPeriod();
 #else
   return 0;
 #endif

@@ -151,7 +151,7 @@ else()
   if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     # Dawn's prebuilt wants glibc 2.38's C23 entry points (src/glibc_compat.c on an older glibc) and GCC 13's
     # libstdc++: SKIES_STATIC_LIBSTDCXX links that in, so a release built on 22.04 needs only the system's glibc
-    target_sources(skies-standalone PRIVATE src/glibc_compat.c)
+    target_sources(skies-standalone PRIVATE src/glibc_compat.c src/screen_clock_linux.cpp)
     option(SKIES_STATIC_LIBSTDCXX "Linux: link libstdc++ and libgcc statically (release builds)" OFF)
     if(SKIES_STATIC_LIBSTDCXX)
       target_link_options(skies-standalone PRIVATE -static-libstdc++ -static-libgcc)

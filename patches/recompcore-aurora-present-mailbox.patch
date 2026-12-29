@@ -1,0 +1,25 @@
+diff --git a/GXRuntime/graphics/aurora/include/aurora/gfx.h b/GXRuntime/graphics/aurora/include/aurora/gfx.h
+index 46f734d..044ddd6 100644
+--- a/GXRuntime/graphics/aurora/include/aurora/gfx.h
++++ b/GXRuntime/graphics/aurora/include/aurora/gfx.h
+@@ -34,6 +34,8 @@ float aurora_get_fps();
+ void aurora_enable_vsync(bool enabled);
+ /* V-Sync with plain Fifo: a late picture waits for the next refresh too (aurora_enable_vsync's FifoRelaxed shows it at once, torn). */
+ void aurora_enable_vsync_fifo(void);
++/* Whether pictures are handed over as Mailbox: whole ones, the newest at each refresh. For the thread that calls the two above. */
++bool aurora_present_mailbox(void);
+ 
+ /*
+  * EFB readback (GXRuntime recomp patch): arm a one-shot copy of the next
+diff --git a/GXRuntime/graphics/aurora/lib/webgpu/gpu.cpp b/GXRuntime/graphics/aurora/lib/webgpu/gpu.cpp
+index f2c4998..369f804 100644
+--- a/GXRuntime/graphics/aurora/lib/webgpu/gpu.cpp
++++ b/GXRuntime/graphics/aurora/lib/webgpu/gpu.cpp
+@@ -1358,3 +1358,7 @@ void aurora_enable_vsync_fifo() {
+   aurora::webgpu::g_graphicsConfig.surfaceConfiguration.presentMode = wgpu::PresentMode::Fifo;
+   aurora::window::push_custom_event(aurora::window::CustomEvent::RefreshSurface);
+ }
++
++bool aurora_present_mailbox() {
++  return aurora::webgpu::g_graphicsConfig.surfaceConfiguration.presentMode == wgpu::PresentMode::Mailbox;
++}
