@@ -142,6 +142,13 @@ std::chrono::steady_clock::duration ThrottleIdle();  // main.cpp: the throttle's
 std::chrono::steady_clock::duration VideoPresentTime();  // video.cpp: time in Aurora's present calls so far
 std::chrono::steady_clock::duration VideoBusy();  // video.cpp: the video thread's work so far, less those
 std::chrono::steady_clock::duration VideoWaited();  // video.cpp: the game's thread waiting for the video thread so far
+// video.cpp: the times the sound ran out before its next packet came, since the last call (the game's thread)
+struct SoundGaps
+{
+  unsigned count;
+  double ms, longest_ms;
+};
+SoundGaps TakeSoundGaps();
 bool VideoThreaded();  // video.cpp: Aurora on the video thread (not SKIES_VIDEO_THREAD=0, not headless)
 bool Throttled();
 void PinVideoThread();  // main.cpp: the video thread's cores (SKIES_PIN_VIDEO)

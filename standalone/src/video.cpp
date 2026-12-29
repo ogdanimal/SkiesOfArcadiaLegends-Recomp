@@ -30,6 +30,7 @@ extern "C" int restore_disposable(const void*, unsigned, void*, unsigned);
 #include <memory>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #ifdef SKIES_STANDALONE_AURORA
@@ -3528,6 +3529,32 @@ void RestoreGraphicsAndDisc(bool overlap)
   RestoreFrame(overlap);
 }
 
+// For players' reports of sound cutting out: the times the queue ran empty before the next packet came (main.cpp logs them
+// every 5 seconds, when there were any). The game sends silence too, so a gap is late work or a stop of the whole
+// program, not a quiet place.
+SoundGaps s_sound_gaps{};
+
+void CountSoundGap(int queue_ms)
+{
+  static std::chrono::steady_clock::time_point s_last{};
+  static double s_left = -1;
+  const auto now = std::chrono::steady_clock::now();
+  const double gap = std::chrono::duration<double, std::milli>(now - s_last).count() - s_left;
+  if (s_left >= 0 && queue_ms >= 0 && gap > 1)
+  {
+    ++s_sound_gaps.count;
+    s_sound_gaps.ms += gap;
+    s_sound_gaps.longest_ms = std::max(s_sound_gaps.longest_ms, gap);
+  }
+  s_last = now;
+  s_left = queue_ms >= 0 ? queue_ms + 512 * 1000.0 / 32000 : -1;
+}
+
+SoundGaps TakeSoundGaps()
+{
+  return std::exchange(s_sound_gaps, {});
+}
+
 // SKIES_SOUND_TRACE=1 (tests): each time the sound ran out before the next packet came, for how long, how much
 // of the time since the last packet this thread worked (the rest it slept or waited), and where the game was.
 void SoundTrace(int queue_ms)
@@ -3636,6 +3663,7 @@ void AudioPushSamples(const s16* samples, u32 frames)
     else
       dol_platform_audio_push(block, count);
     InterpAudioPush(aurora_backend_audio_last_queue_ms());
+    CountSoundGap(aurora_backend_audio_last_queue_ms());
     SoundTrace(aurora_backend_audio_last_queue_ms());
   };
   static const bool early = [] {

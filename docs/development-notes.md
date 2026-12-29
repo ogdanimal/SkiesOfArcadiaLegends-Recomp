@@ -5646,6 +5646,7 @@ Before, the game said "Saving completed." although the file never reached the di
 - Before it can be a default: full screen, a window moved between two screens, a minimised window with music, battle speed 4x, 40 minutes.
 
 ## How busy the two threads are (v0.95.2, 2026-12-27)
+- Since ws65 a line more when the sound ran out in those 5 seconds: `[sound] ran out 3 times, 41 ms in all, the longest 22 ms` (a player's v0.95.5 log, i7-3770, showed the slow places but not the cutouts).
 - Every 5 seconds, beside the speed: `[time] game 71%, waits for pictures 4%, spare 25%; pictures 38%, present 2%`. Linux, Windows and a Pocket 5,
   normal speed **[run]**. The Pocket 5 in a town: `game` 67% at 1x with 60 fps, 77% at 2x; in fights at 4x 84%.
 - `game` near 100% with a speed below 1x: the processor, with the game's own work. `pictures` near 100%, or long waits: the processor, with our drawing.

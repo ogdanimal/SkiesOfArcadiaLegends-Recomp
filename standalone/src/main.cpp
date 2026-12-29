@@ -164,6 +164,8 @@ void ReportTime(double wall)
   }
   LogLater("[time] game %.0f%%, waits for pictures %.0f%%, spare %.0f%%; pictures %.0f%%, present %.0f%%\n",
       std::max(0.0, 100.0 - part[0] - part[1]), part[1], part[0], part[2], part[3]);
+  if (const SoundGaps gaps = TakeSoundGaps(); gaps.count)
+    LogLater("[sound] ran out %u times, %.0f ms in all, the longest %.0f ms\n", gaps.count, gaps.ms, gaps.longest_ms);
 }
 
 // Guest time over wall time for the last half second, from the fields' times (the speed options
