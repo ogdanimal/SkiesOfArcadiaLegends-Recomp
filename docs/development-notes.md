@@ -6382,3 +6382,11 @@ imitated there: `MODERNGEKKO_NO_FMA3=1`, and FMA and AVX2 off in glibc. Medians.
 - Now `SkiesGameActivity.waitForLastGame` lets the old game end (up to 3 s, if its main still runs), leaves the file `skies-start-again`, and SDL ends the process as before. The launcher finds the file when it comes
   back (younger than 15 s, once only), waits for the process and starts the game anew, at its title screen.
 - The system log says `started while the last game is still ending`, `the last game has ended`, `starting the game again`. **[run]**, Thor: the fault couldn't be brought about in three ways; five starts with this code did no harm.
+
+## The store of the game's textures lets the old ones go (2026-12-29)
+- Aurora keeps every texture the game has drawn, up to 4,096, and used to throw all of them away when that was full: the textures of the place were then made again in one picture, and the
+  60 fps mode found none of its last picture's. The game itself has room for 1,024 loaded textures and gives them back when a place is left, so most of a full store is of places left behind.
+- Now, from 3,584 on, the 512 unused for longest go, 8 in a picture, none that was drawn in the last 60 pictures. Emptying at 4,096 stays for the case that nothing is old enough.
+- The list of what was hashed in a picture (8,192) was emptied at once too; now only what no in-between can ask for goes.
+- `AURORA_TEXCACHE_TRIM=0`: as before. `AURORA_LOG_TEXCACHE=1`: `texture store: 3584 of 4096, 512 leave`, `texture store: emptied`. `AURORA_TEXCACHE_MAX=N` (64 to 4095): a smaller store, so that a
+  short run shows it. **[not run]**

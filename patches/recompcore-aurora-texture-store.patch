@@ -1,0 +1,200 @@
+diff --git a/GXRuntime/graphics/aurora/lib/gfx/texture.hpp b/GXRuntime/graphics/aurora/lib/gfx/texture.hpp
+index 292dbb5..b98c49f 100644
+--- a/GXRuntime/graphics/aurora/lib/gfx/texture.hpp
++++ b/GXRuntime/graphics/aurora/lib/gfx/texture.hpp
+@@ -50,6 +50,7 @@ struct TextureRef {
+   // Arcadia's turret drop shadows, gx.cpp is_sorted_decal): its draws go to the end of their pass
+   bool sortLastDecal = false;
+   uint32_t replacementGeneration = 0;
++  uint32_t usedFrame = 0;  // gx::texture_frame of the last bind (gx.cpp's store)
+ 
+   TextureRef(wgpu::Texture texture, wgpu::TextureView sampleTextureView, wgpu::TextureView attachmentTextureView,
+              wgpu::Extent3D size, wgpu::TextureFormat format, uint32_t mipCount, u32 gxFormat)
+diff --git a/GXRuntime/graphics/aurora/lib/gx/gx.cpp b/GXRuntime/graphics/aurora/lib/gx/gx.cpp
+index 04669e9..dd8b065 100644
+--- a/GXRuntime/graphics/aurora/lib/gx/gx.cpp
++++ b/GXRuntime/graphics/aurora/lib/gx/gx.cpp
+@@ -136,8 +136,26 @@ struct RetailTextureKey {
+     return H::combine(std::move(h), key.image0, key.image3, key.flags, key.tlutFormat, key.texHash, key.tlutHash);
+   }
+ };
++// Local (fork): a full store used to be emptied at once: every texture of the place was then made again in one
++// picture, and a replay found none of its frame's. Now the longest unused go a few a picture before it is full
++// (trim_retail_textures). AURORA_TEXCACHE_TRIM=0: as before. AURORA_TEXCACHE_MAX=N: a smaller store, for tests.
++// AURORA_LOG_TEXCACHE=1: a line for each round. (Skies itself has room for 1,024 loaded textures, so most of a store
++// this full is of places left behind.)
+ absl::flat_hash_map<RetailTextureKey, gfx::TextureHandle> s_retailTextureCache;
+-constexpr size_t kRetailTextureCacheMax = 4096;
++const size_t s_retailTextureCacheMax = [] {
++  const char* env = std::getenv("AURORA_TEXCACHE_MAX");
++  const long n = env != nullptr ? std::atol(env) : 0;
++  return n >= 64 && n < 4096 ? static_cast<size_t>(n) : size_t{4096};
++}();
++const bool s_trimRetailTextures = [] {
++  const char* env = std::getenv("AURORA_TEXCACHE_TRIM");
++  return env == nullptr || env[0] != '0';
++}();
++const bool s_logTextureStore = std::getenv("AURORA_LOG_TEXCACHE") != nullptr;
++constexpr u32 kRetailTextureIdleFrames = 60;  // far longer than a replay looks back
++constexpr size_t kRetailTexturesPerTick = 8;
++std::vector<RetailTextureKey> s_leavingTextures;
++u32 s_nextTrimFrame = 0;
+ const bool s_retailTextureCacheEnabled = [] {
+   const char* env = std::getenv("AURORA_RETAIL_TEXCACHE");
+   return env == nullptr || env[0] != '0';
+@@ -246,6 +264,20 @@ struct GlyphFrame {
+ static std::array<GlyphFrame, 4> s_glyphFrames;
+ static size_t s_replayGlyph = 0;
+ 
++// Local (fork): only what no replay asks for any more goes; all of it if that isn't half
++void trim_hash_memo() noexcept {
++  for (auto it = s_hashMemo.begin(); it != s_hashMemo.end();) {
++    if (s_textureFrame - it->second.entries[0].frame > 8) {
++      s_hashMemo.erase(it++);
++    } else {
++      ++it;
++    }
++  }
++  if (s_hashMemo.size() > kHashMemoMax / 2) {
++    s_hashMemo.clear();
++  }
++}
++
+ bool make_retail_key(const GXTexObj_& obj, const GXTlutObj_* tlut, RetailTextureKey& key) noexcept {
+   if (!s_retailTextureCacheEnabled || obj.texObjId != 0 || !obj.has_data()) {
+     return false;
+@@ -294,7 +326,7 @@ bool make_retail_key(const GXTexObj_& obj, const GXTlutObj_* tlut, RetailTexture
+       return true;  // RAM as it is now: not the replayed frame's, so not remembered as its
+     }
+     if (s_hashMemo.size() >= kHashMemoMax) {
+-      s_hashMemo.clear();
++      trim_hash_memo();
+     }
+     auto& entries = s_hashMemo[memoKey].entries;
+     std::move_backward(entries.begin(), entries.end() - 1, entries.end());
+@@ -342,12 +374,68 @@ void rehash_retail_key(const GXTexObj_& obj, const GXTlutObj_* tlut, RetailTextu
+ }
+ 
+ void store_retail_texture(const RetailTextureKey& key, const gfx::TextureHandle& handle) {
+-  if (s_retailTextureCache.size() >= kRetailTextureCacheMax) {
++  if (s_retailTextureCache.size() >= s_retailTextureCacheMax) {
++    if (s_logTextureStore) {
++      Log.info("texture store: emptied, {} textures", s_retailTextureCache.size());
++    }
+     s_retailTextureCache.clear();
++    s_leavingTextures.clear();
+   }
++  handle->usedFrame = s_textureFrame;
+   s_retailTextureCache.insert_or_assign(key, handle);
+ }
+ 
++// The texture in the store, or null. Being asked for is being used.
++gfx::TextureHandle find_retail_texture(const RetailTextureKey& key) noexcept {
++  const auto it = s_retailTextureCache.find(key);
++  if (it == s_retailTextureCache.end() || !it->second) {
++    return {};
++  }
++  it->second->usedFrame = s_textureFrame;
++  return it->second;
++}
++
++// Once a picture: with less than an eighth of the store free, the longest unused textures are noted, as many as an
++// eighth, and leave a few at a time. One that is used again meanwhile stays.
++void trim_retail_textures() noexcept {
++  if (!s_trimRetailTextures) {
++    return;
++  }
++  const size_t part = s_retailTextureCacheMax / 8;
++  if (s_leavingTextures.empty()) {
++    if (s_retailTextureCache.size() < s_retailTextureCacheMax - part || s_textureFrame < s_nextTrimFrame) {
++      return;
++    }
++    std::vector<std::pair<u32, const RetailTextureKey*>> idle;  // how long unused
++    idle.reserve(s_retailTextureCache.size());
++    for (const auto& [key, texture] : s_retailTextureCache) {
++      if (const u32 frames = s_textureFrame - texture->usedFrame; frames >= kRetailTextureIdleFrames) {
++        idle.emplace_back(frames, &key);
++      }
++    }
++    if (idle.size() > part) {
++      std::nth_element(idle.begin(), idle.begin() + static_cast<std::ptrdiff_t>(part), idle.end(),
++                       [](const auto& a, const auto& b) { return a.first > b.first; });
++      idle.resize(part);
++    }
++    for (const auto& [_, key] : idle) {
++      s_leavingTextures.push_back(*key);
++    }
++    s_nextTrimFrame = s_textureFrame + kRetailTextureIdleFrames;
++    if (s_logTextureStore) {
++      Log.info("texture store: {} of {}, {} leave", s_retailTextureCache.size(), s_retailTextureCacheMax,
++               s_leavingTextures.size());
++    }
++  }
++  for (size_t i = 0; i < kRetailTexturesPerTick && !s_leavingTextures.empty(); ++i) {
++    const auto it = s_retailTextureCache.find(s_leavingTextures.back());
++    s_leavingTextures.pop_back();
++    if (it != s_retailTextureCache.end() && s_textureFrame - it->second->usedFrame >= kRetailTextureIdleFrames) {
++      s_retailTextureCache.erase(it);
++    }
++  }
++}
++
+ // A cached game texture whose replacement was decoding when it was made, and a decode has finished
+ // since: look up the replacement again (it may be this one's)
+ bool replacement_may_be_ready(const gfx::TextureHandle& handle) noexcept {
+@@ -368,6 +456,7 @@ gfx::TextureHandle keep_pending(gfx::TextureHandle handle, uint32_t generation)
+ void do_clear_static_texture_cache() noexcept {
+   s_textureObjectCaches.clear();
+   s_retailTextureCache.clear();
++  s_leavingTextures.clear();
+   for (auto& [_, cache] : s_tlutObjectCaches) {
+     cache.staticTextureUsers.clear();
+   }
+@@ -461,11 +550,11 @@ gfx::TextureHandle resolve_static_texture(const GXTexObj_& obj) {
+   RetailTextureKey retailKey;
+   const bool retail = make_retail_key(obj, nullptr, retailKey);
+   if (retail && !pendingHandle) {
+-    if (const auto it = s_retailTextureCache.find(retailKey); it != s_retailTextureCache.end() && it->second) {
+-      if (!replacement_may_be_ready(it->second)) {
+-        return it->second;
++    if (auto stored = find_retail_texture(retailKey)) {
++      if (!replacement_may_be_ready(stored)) {
++        return stored;
+       }
+-      pendingHandle = it->second;
++      pendingHandle = std::move(stored);
+     }
+   }
+   if (retail) {
+@@ -524,11 +613,11 @@ gfx::TextureHandle resolve_static_palette_texture(const GXTexObj_& obj, const GX
+   RetailTextureKey retailKey;
+   const bool retail = make_retail_key(obj, &tlut, retailKey);
+   if (retail && !pendingHandle) {
+-    if (const auto it = s_retailTextureCache.find(retailKey); it != s_retailTextureCache.end() && it->second) {
+-      if (!replacement_may_be_ready(it->second)) {
+-        return it->second;
++    if (auto stored = find_retail_texture(retailKey)) {
++      if (!replacement_may_be_ready(stored)) {
++        return stored;
+       }
+-      pendingHandle = it->second;
++      pendingHandle = std::move(stored);
+     }
+   }
+   if (retail) {
+@@ -839,6 +928,7 @@ void texture_frame_tick() noexcept {
+     }
+   }
+   ++s_textureFrame;
++  trim_retail_textures();
+   // Release the previous occupant even when the new frame contains no text.
+   auto& glyphs = s_glyphFrames[s_textureFrame % s_glyphFrames.size()];
+   glyphs.binds.clear();
+@@ -1809,6 +1899,7 @@ void shutdown() noexcept {
+   s_liveCopyRevisions = {};
+   s_glyphFrames = {};
+   s_retailTextureCache.clear();
++  s_leavingTextures.clear();
+   s_hashMemo.clear();
+   g_emptyTextureBindGroup = {};
+   sPipelineLayout = {};
