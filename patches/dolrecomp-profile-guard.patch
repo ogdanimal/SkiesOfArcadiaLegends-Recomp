@@ -10,6 +10,17 @@ index 4838fde..20ffa97 100644
          src/backend/llvm/branch_targets.cpp
          src/backend/llvm/control_flow.cpp
          src/backend/llvm/emitter.cpp
+@@ -132,6 +133,10 @@
+     target_compile_definitions(dr_llvm PUBLIC DOLRECOMP_ENABLE_LLVM=1)
+     target_compile_definitions(dr_llvm PRIVATE ${LLVM_DEFINITIONS})
+     target_link_libraries(dr_llvm PUBLIC dr_ir)
++    if(NOT LLVM_ENABLE_RTTI)
++        # [Skies] profile_guard.cpp derives from an LLVM class; an LLVM built without RTTI (macOS) has no typeinfo for it
++        target_compile_options(dr_llvm PRIVATE $<$<COMPILE_LANGUAGE:CXX>:$<IF:$<BOOL:${MSVC}>,/GR-,-fno-rtti>>)
++    endif()
+     
+     set(DOLRECOMP_LLVM_COMPONENTS
+         Core
 diff --git a/src/app/pipeline.c b/src/app/pipeline.c
 index ab16b45..504071e 100644
 --- a/src/app/pipeline.c
