@@ -3943,7 +3943,7 @@ void WriteTexComponent(u8 format, u8 frac, u8* q, float value)
 // scroll that wrapped), or all its vertices moved by the same offset, a quarter or more of the part of the texture the
 // draw shows (a flipbook cell: the pyramid's torch flames and glows step through 0.25-wide cells; blended halfway they
 // showed the gap between two cells, the flames split and the glow gone). c and p: per vertex, elems coordinates each.
-bool TexStepped(const std::vector<float>& c, const std::vector<float>& p, u32 elems)
+bool TexStepped(const std::vector<float>& c, const std::vector<float>& p, u32 elems, bool on_screen = false)
 {
   if (elems == 0 || c.empty())
     return false;
@@ -3963,6 +3963,10 @@ bool TexStepped(const std::vector<float>& c, const std::vector<float>& p, u32 el
       dhi = std::max(dhi, a - b);
     }
     const float span = hi - lo, shift = 0.5f * (dlo + dhi);
+    // [Skies] A 2D (on-screen) draw whose texture coordinates changed unevenly across vertices (rearranged or
+    // replaced text glyphs from a font atlas, issue #59) must snap instead of blending through other cells.
+    if (on_screen && vertices >= 2 && dhi - dlo > 0.05f * span + 1.0f / 256.0f)
+      return true;
     if (vertices >= 2 && dhi - dlo <= 0.05f * span + 1.0f / 256.0f && std::fabs(shift) >= 0.25f * (span - std::fabs(shift)) &&
         std::fabs(shift) > 1.0f / 256.0f)
       return true;
@@ -4042,7 +4046,7 @@ void DecideDirectTexture(const Frame& cur_frame, const Frame& prev_frame, const 
         cv.push_back(ReadTexComponent(a.format, a.frac, cur + v * prim.vertex_size + k * comp));
         pv.push_back(ReadTexComponent(a.format, a.frac, prev + v * prim.vertex_size + k * comp));
       }
-    out->push_back({static_cast<u8>(u), TexStepped(cv, pv, a.elems)});
+    out->push_back({static_cast<u8>(u), TexStepped(cv, pv, a.elems, prim.on_screen && old.on_screen)});
   }
 }
 
@@ -4145,7 +4149,7 @@ void DecideArrays(const Frame& cur_frame, const Frame& prev_frame, const Prim& p
           pv.push_back(ReadTexComponent(ac.tex_format, ac.frac, prev_data + b + k * comp));
         }
       }
-      wrapped = TexStepped(cv, pv, ac.elems);
+      wrapped = TexStepped(cv, pv, ac.elems, prim.on_screen && old.on_screen);
     }
     out->push_back({i, bc, wrapped});
   }
@@ -4415,6 +4419,22 @@ bool ApplyPlan(const Frame& cur_frame, const Frame& prev_frame, const BlendPlan&
       if (ColourMask() & 16)
         DecideDirectTexture(cur_frame, prev_frame, prim, old, &d.texs);
       d.ranges[i][3] = static_cast<u32>(d.texs.size());
+      // [Skies] Issue #59: if a 2D (on-screen) draw's texture coordinates stepped (a glyph swapped or reordered in a
+      // font atlas, e.g. in a shop menu), hold the whole draw at t = 0.5 so neither its letters nor their reordered
+      // positions blend halfway between frames.
+      if (d.blends[i] && prim.on_screen && old.on_screen)
+      {
+        bool stepped = false;
+        for (u32 k = d.ranges[i][0]; k < d.ranges[i][1] && !stepped; ++k)
+          stepped = cur_frame.array_copies[d.arrays[k].copy].kind == 2 && d.arrays[k].wrapped;
+        for (u32 k = d.ranges[i][2]; k < d.ranges[i][3] && !stepped; ++k)
+          stepped = d.texs[k].wrapped;
+        if (stepped)
+        {
+          d.blends[i] = 0;
+          d.turning[i] = 1;
+        }
+      }
       for (int c = 0; c < 2; ++c)
         if (prim.col_off[c] != 0xFF && old.col_off[c] == prim.col_off[c] && old.col_fmt[c] == prim.col_fmt[c])
         {
