@@ -7,6 +7,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "host.h"
 
+#include <algorithm>
 #include <atomic>
 #include <cctype>
 #include <cstdlib>
@@ -15,6 +16,7 @@
 #include <fstream>
 #include <string>
 #include <system_error>
+#include <utility>
 #include <vector>
 
 namespace host
@@ -163,6 +165,39 @@ struct IniFile
 IniFile s_files[3];  // SettingFile::Main, SettingFile::Gfx, SettingFile::Pad
 std::string s_config_dir;
 std::string s_user_dir;
+
+// The settings a run's result can depend on, as "Section/Key=value" in the files' order. A folder's name stays out.
+std::vector<std::pair<std::string, std::string>> Listed()
+{
+  std::vector<std::pair<std::string, std::string>> all;
+  for (const SettingFile file : {SettingFile::Main, SettingFile::Gfx})
+  {
+    std::string section;
+    for (const std::string& line : s_files[static_cast<int>(file)].lines)
+    {
+      if (IniFile::IsSection(line, &section))
+        continue;
+      const size_t eq = line.find('=');
+      if (eq == std::string::npos)
+        continue;
+      const std::string key = IniFile::Trim(line.substr(0, eq));
+      std::string value = IniFile::Trim(line.substr(eq + 1));
+      const bool ours = file == SettingFile::Main ?
+                            section == "Skies" || section == "DSP" || (section == "Core" && key == "GFXBackend") :
+                            section == "Settings" || section == "Hardware" || section == "Enhancements";
+      if (!ours || key.empty() || key[0] == '#' || key[0] == ';')
+        continue;
+      if (value.find_first_of("/\\") != std::string::npos)
+        value = "(a path)";
+      else if (value.size() > 80)
+        value = value.substr(0, 77) + "...";
+      all.emplace_back(section + "/" + key, std::move(value));
+    }
+  }
+  return all;
+}
+bool s_listed = false;  // LogRunSettings was here: from now on each change gets a line
+std::vector<std::pair<std::string, std::string>> s_logged;
 }  // namespace
 
 void SettingsInit(const std::string& user_dir)
@@ -250,8 +285,26 @@ void SettingSetString(SettingFile file, const char* section, const char* key, co
   s_files[static_cast<int>(file)].Set(section, key, value);
 }
 
+// For tools/check-runs.py, beside run_id.cpp's lines
+void LogRunSettings()
+{
+  s_logged = Listed();
+  s_listed = true;
+  for (const auto& [name, value] : s_logged)
+    Log("[run] setting %s=%s\n", name.c_str(), value.c_str());
+  Log("[run] settings: %u\n", static_cast<unsigned>(s_logged.size()));
+}
+
 void SettingsSave()
 {
+  if (s_listed && (s_files[0].dirty || s_files[1].dirty))
+  {
+    auto now = Listed();
+    for (const auto& one : now)
+      if (std::find(s_logged.begin(), s_logged.end(), one) == s_logged.end())
+        Log("[run] setting now %s=%s\n", one.first.c_str(), one.second.c_str());
+    s_logged = std::move(now);
+  }
   bool saved = true;
   for (IniFile& f : s_files)
     saved = f.Save() && saved;

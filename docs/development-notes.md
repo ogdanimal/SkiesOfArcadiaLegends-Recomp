@@ -6433,8 +6433,9 @@ imitated there: `MODERNGEKKO_NO_FMA3=1`, and FMA and AVX2 off in glibc. Medians.
 ## A log says which build ran, with which switches (2026-12-29)
 - Two tests of one day proved nothing. A run of the new build was taken for one of the old. And on Android twelve `AURORA_` switches did nothing, as they were read before `main()`, where `env.txt` sets them.
 - The log now begins with `[run] build <commit>` (`+`: changed files; the submodules don't count) and one `[run] switch NAME=VALUE` for each `SKIES_`, `AURORA_` and `DOL_` switch. The home folder is written as `~`, as everywhere in the log.
+- After them `[run] setting Section/Key=value` for each setting in `Dolphin.ini` and `GFX.ini` that this program can read (no folder names), and `[run] setting now ...` when one is changed during the run. Without these, two runs with another resolution or draw distance passed as equal (found on the laptop, 2026-12-29).
 - The line shows what the program was given, not that it was used: that needs a line only this side can write.
-- `tools/check-runs.py` reads the logs of a comparison before anyone looks at its numbers: only the named thing may differ, and the proof has to be there.
+- `tools/check-runs.py` reads the logs of a comparison before anyone looks at its numbers: only the named thing may differ (`build`, a switch, or a setting as `Skies/WorldView`), and the proof has to be there. Logs without the list of settings get a note.
 - `tools/check-early-switches.py FOLDER` lists switches read before `main()`. Left: `AURORA_DRAW_LOG`, `AURORA_NO_DEREF`. **[not compiled]**
 
 ## A set that ends beside the picture: its own piece once more (2026-12-29)

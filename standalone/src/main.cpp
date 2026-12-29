@@ -1390,6 +1390,7 @@ int main(int argc, char** argv)
     SettingSet(SettingFile::Gfx, "Settings", "InternalResolution", launch.efb_scale);
   if (launch.frame_interpolation && SettingGet(SettingFile::Main, "Skies", "FrameMode", -1) < 0)
     SettingSet(SettingFile::Main, "Skies", "FrameMode", 1);
+  LogRunSettings();
   SchedInit();
   CpuInit();
   s_test_run = headless || seconds > 0;

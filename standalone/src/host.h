@@ -558,6 +558,7 @@ void SettingSet(SettingFile file, const char* section, const char* key, int valu
 std::string SettingGetString(SettingFile file, const char* section, const char* key);  // "" if unset
 void SettingSetString(SettingFile file, const char* section, const char* key, const std::string& value);
 void SettingsSave();
+void LogRunSettings();  // the settings this run starts with; SettingsSave logs what changes later
 
 // ---- the in-game menu and the player options (menu.cpp) --------------------------------------------
 // A GameCube controller's state as the SI sends it (sticks centred at 0x80).
