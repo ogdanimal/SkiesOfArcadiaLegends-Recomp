@@ -6045,7 +6045,7 @@ imitated there: `MODERNGEKKO_NO_FMA3=1`, and FMA and AVX2 off in glibc. Medians.
   that lost something: a bright burst in me028c (`40E9340E`, half a second) and a glow in me250a (`1F16A063`, one picture). The scenes were made with the game's own order,
   so it stays everywhere else.
 - **[run]** Linux, USA, every picture against v0.95.5: the floor is there from the third picture after `7A1287F6` on, and `40E9340E`, `1F16A063` and me017h are the same as before.
-- **[run]** Linux, Europe and Japan: the floor is there.
+- **[run]** Linux, Europe and Japan, with the first, wider cure: the floor is there. **[not run]:** those two with this one.
 
 ## Less work for the game in ship battles (ws61, 2026-12-28)
 - `search.c`: the game looks for one joint of a model (where a beam starts, where a hand is) by building every joint on the way. Now a branch that can't hold the joint is
@@ -6158,14 +6158,14 @@ imitated there: `MODERNGEKKO_NO_FMA3=1`, and FMA and AVX2 off in glibc. Medians.
   the middle of such a fight keeps the raised chances until the area's files are loaded anew.
 - The results screen has room for three different items; a fourth is lost, as in the game.
 - The game's four entries were read from three discs: 664 records, the same on each. `ScaleDrops` was tried with all of them: no item gets rarer.
-- **[run]**, Linux, USA, 60 enemies each: Normal 2 items (4.2 expected), More often 21 (20.9), Always 60. On a Mac the items stand on the results screen of a won fight. The row is there in Android's settings. **[not run]:** a save state from the middle of a fight.
+- **[run]**, Linux, USA, 60 enemies each: Normal 2 items (4.2 expected), More often 21 (20.9), Always 60. On a Mac the items stand on the results screen of a won fight. The row is there in Android's settings. A save state from the middle of a fight, USA and Europe: Normal's state loaded with Always drops, and the other way round it doesn't.
 - Log, once a fight while it isn't Normal: `[drops] Always: unit 4: item 240 3% > 76%, item 258 1% > 100%`. The second number counts only when the first roll fails, so 100 % there means 24 %.
   Enemies of one kind share a record and stand there once.
 - **Ship battles (2026-12-29):** a ship has up to three items, each rolled for itself by one of eight rules (list at USA `802E5D50`, EU `802E4A10`, JP `802E5870`): always, 1, 10, 20 or 50 %, our own ship's
   state, or a crew member on duty. `qol::WriteShipDrops` puts the rule nearest to the setting into the four chance places while a ship battle runs, and the game's own list back outside. 45 ships: 50 items are
   sure, 15 need Kalifa or Osman on duty, 13 go by chance. More often and Always differ for one of them.
   - A save state from the middle of a ship battle holds the changed list. An older version that loads it keeps those 13 items frequent until the game is started anew.
-  - Log: `[drops] ship battle, Always: 1% > 100% 10% > 100% 20% > 100% 50% > 100%`. The list was read from three discs. **[not run]:** a ship battle with it.
+  - Log: `[drops] ship battle, Always: 1% > 100% 10% > 100% 20% > 100% 50% > 100%`. The list was read from three discs. Compiles for Android and Windows. **[not run]:** a ship battle with it.
 - Android 7 and 8 use the older engine and have no such row.
 
 ## A speed profile that doesn't fit stops the build (2026-12-28)
@@ -6204,7 +6204,8 @@ imitated there: `MODERNGEKKO_NO_FMA3=1`, and FMA and AVX2 off in glibc. Medians.
   - Cost with the status page open: 0.5 % more instructions on the video thread.
 - Left: the two arrows beside the tabs stand halfway for one in-between at a tab change (they have no object).
   - The target mark in a fight, moved by hand: right.
-- **[not run]** Europe, Japan, Windows, Linux, macOS; a text box that opens.
+- **[run, Windows, USA]** a shop: at 60 fps the help box stood between old and new in 17 of 189 in-betweens before and in 5 now, all of one window sliding out; at 120 in 31 of 300 before, in 1 of 190 now.
+- **[not run]** Europe, Japan, Linux, macOS; a text box that opens.
 
 ## Sky beside Maramba's gate, a rock that jumps (issue 24, 2026-12-29)
 - Report (v0.95.5, 144 fps): while the camera turns, sky shows beside the town's gate for one picture; at 60 fps not. A rock in the sky jumps.
@@ -6265,14 +6266,14 @@ imitated there: `MODERNGEKKO_NO_FMA3=1`, and FMA and AVX2 off in glibc. Medians.
 - What is drawn goes first. Decoded files that wait: at most 128 MB on Android, 384 MB elsewhere (a town 101 MB, a fight 47, the largest place 232 with the 4x pack; a fight 119 MB with its PNGs), then the oldest goes (it is read again when it is drawn).
 - At most 16 MB go to the GPU in one picture, at least one file; the rest in the next ones (`AURORA_HD_FRAME_MB`, 0 = no limit).
 - `SKIES_HD_AHEAD=0`: as before. The log: `ahead`, `drawn`, `dropped`, `waiting` in the `[textures]` line; `AURORA_TRACE_REPLACEMENTS=1` marks each `[hd-decode]` line with `ahead`.
-- **[not run]**, not compiled yet.
+- **[run]**, Thor and Pocket 5, a pack as PNG: pictures with the game's own textures before the pack's: town to world map 14 (Thor) and 5 (Pocket 5), a fight's start 16; now none. 11 MB more memory, nothing dropped, late pictures as before. **[not run]:** Windows, Linux, macOS.
 
 ## Texture packs: files without the palette's hash (`recompcore-aurora-short-names.patch`, issue 50, 2026-12-29)
 - 5,082 files of the HD Texture Pack 4x Upscaled v0.3.1 are for textures with a palette, but their names have one hash instead of two. By Dolphin's rules no texture asks for them, so the game's own were drawn.
 - For 5,078 of them the hash was taken as many bytes too early as the palette is long (32, C8: 512): over the palette, then the picture without its last 32 bytes. The palette lies right before the picture on the disc.
 - `short_name_key` (`texture_replacement.cpp`) works that hash out when nothing is found under the right name, and only while files with such names are there. A file with the right name wins.
 - Left out: pictures of 8x8 points (22 files). Their hash is the palette's alone, the same for every picture with those colors.
-- The log's `[textures]` line: `N by a short name`. **[not run]**, not compiled yet. To test without that pack: give files of another pack their short names (66 of the free pack's textures are among them).
+- The log's `[textures]` line: `N by a short name`. **[run]**, Pocket 5, 66 files of a free pack given their short names: 8 of them used in each of two routes, none failed, the pictures as with the right names. **[not run]:** the HD Texture Pack 4x Upscaled itself; Windows, Linux, macOS. To test without that pack: give files of another pack their short names (66 of the free pack's textures are among them).
 - The pack's 40 black shadows are its own fault; its v0.3.2 (26 December) has them out.
 
 ## Text font: sharp letters without a texture pack (`sharp_text.cpp`, `letter_font.cpp`, issue 29, 2026-12-29)
@@ -6288,7 +6289,7 @@ imitated there: `MODERNGEKKO_NO_FMA3=1`, and FMA and AVX2 off in glibc. Medians.
 - **[run]** with that first font, Pocket 5, 3x, 60 fps: USA 94 letters in 3 to 4 ms, Europe 205 in 8 ms. The search for replacements costs 0.1 % of the game's thread. The log: `[letters]`.
 - **[run]** with these fonts and the setting: Pocket 5 (USA, Europe) and Thor (Japan), switched during play; back on Original the pictures are byte for byte as before.
 - A fourth font, Yomogi ("Handwritten"), was taken out again: its lines are too thin for these small letters.
-- **[not run]:** with a texture pack, Windows, Linux, macOS.
+- **[run]**, Windows at 2x: Clean, Book and Round, 94 letters each, in 48 of 48 pictures; switched while playing, the letters change as the menu closes. **[not run]:** with a texture pack; Linux, macOS.
 
 ## A full store says so (`recompcore-aurora-store-sizes.patch`, 2026-12-29)
 - Each picture has fixed stores for vertices (12 MB), uniforms (24), indices (8) and storage (8). One that runs over ends the program; the log had only `[crash] abort()`. Now it says how much was needed.
@@ -6343,7 +6344,7 @@ imitated there: `MODERNGEKKO_NO_FMA3=1`, and FMA and AVX2 off in glibc. Medians.
 - `SKIES_FOLLOW_SCREEN`: 0 or unset off, 1 at 30 fps without V-Sync, 2 also with V-Sync, 60 fps and Display refresh. Off above 130 Hz, at 50, 75 and 144 Hz, with Vulkan, hidden or minimised. Android's measuring moved to `refresh_grid.h` and is the same.
 - Open: a variable refresh rate that runs in step with us can't be told apart (way back: 5 minutes off); macOS has no clock yet, Linux below.
 - **[run]**, a Windows laptop, D3D12: locks to its 60.026 Hz, the game 0.1 % faster, no sound lost in a town and a fight. The sound's delay grows from about 40 to 50 ms. Minimised it stops, and starts again afterwards.
-- **[not run]:** how many pictures still stay 50 ms, the number it was made for.
+- **[run]**, the same laptop at 60 Hz, 3 minutes each (PresentMon): pictures that stay too long, a minute: town at 30 fps 27 before, 0 now; a fight 32 and 0; town at 60 fps 68 and 1. **[not run]:** walking, a door, a screen of 120 Hz or with a variable rate.
 
 ## Smooth 30 on Linux: the kernel tells the time of each refresh (`screen_clock_linux.cpp`, 2026-12-29, a trial)
 - The same as on Windows, with another clock: a small thread waits with `DRM_IOCTL_WAIT_VBLANK`. The answer holds the refresh's own time, so a late wake does no harm, and Android's measuring (`RefreshGrid::Seen`) fits. X11, Wayland and Gamescope alike.
@@ -6353,7 +6354,7 @@ imitated there: `MODERNGEKKO_NO_FMA3=1`, and FMA and AVX2 off in glibc. Medians.
 - No answer (NVIDIA's own driver as it comes, no right to open the card): the pictures go as before, with one line in the log.
 - `SKIES_PRESENT_PACING=1` counts the refreshes between two hand-overs, with every setting of the switch. It is our own word, not the screen's.
 - Display refresh with 2 (Windows as well) makes its pictures at the measured rate, not at the mode's. On a Deck the mode says 59.81 Hz and the screen has 59.998: a picture repeated every 5 seconds, and the place between two refreshes was lost as often, so it gave up within a minute. With 0 and 1 the mode's rate stays.
-- **[not run]**, not compiled either.
+- **[not run]**, not compiled for Linux yet; the shared parts compile for Windows and Android. Asked on a Deck by a small script: the kernel tells the times, 59.998 Hz.
 
 ## The deck's flash at the first fight: a longer shader list (`release/initial_pipeline_cache.db`, 2026-12-29)
 - As the first fight began after an install, the ship's deck was missing for a picture or two: draws whose pipeline isn't ready are left out, and two of them weren't on the shipped list.
@@ -6372,12 +6373,12 @@ imitated there: `MODERNGEKKO_NO_FMA3=1`, and FMA and AVX2 off in glibc. Medians.
 - A save state made on the world map with Far holds the numbers. This version puts them right when it loads it; an older one keeps the far view until the game is started anew.
 - `SKIES_POKE` lines for the same addresses no longer work: the setting puts its own numbers back.
 - Log, at each change: `[map] draw distance: far (2250)`.
-- **[run]** with pokes instead of this code, on a Windows laptop and a Thor (USA): 1.00x on both. Thor: the game's thread 8.8 % more instructions, the chip 43 -> 48 % busy, no late pictures.
-- **[not run]:** this code, Europe, Japan, weaker phones, other ships between 1200 and 2250.
+- **[run]** with pokes instead of this code, on a Windows laptop and a Thor (USA): 1.00x on both. Thor: the game's thread 8.8 % more instructions, the chip 43 -> 48 % busy, no late pictures. Pocket 5, this code: 8.7 % more instructions, 1.5 % more cycles, the chip 71 -> 78 % busy, 1.00x.
+- **[run]**, this code: Thor, three discs, the switch in the menu and a saved state, 1.00x; Windows, USA, ten pairs of pictures. **[not run]:** Linux, macOS, other ships between 1200 and 2250.
 
 ## Android: the game opened while the last one still ends (2026-12-29)
 - **Seen in the code, not on a device:** SDL runs its main once per process and ends a second start there with `System.exit(0)`. After Quit game the process lives on for a moment, until Android destroys its screen.
   The launcher then shows "Game in progress", and pressing Continue put the new start into the old process: the app closed without a word.
 - Now `SkiesGameActivity.waitForLastGame` lets the old game end (up to 3 s, if its main still runs), leaves the file `skies-start-again`, and SDL ends the process as before. The launcher finds the file when it comes
   back (younger than 15 s, once only), waits for the process and starts the game anew, at its title screen.
-- The system log says `started while the last game is still ending`, `the last game has ended`, `starting the game again`. **[not run].**
+- The system log says `started while the last game is still ending`, `the last game has ended`, `starting the game again`. **[run]**, Thor: the fault couldn't be brought about in three ways; five starts with this code did no harm.

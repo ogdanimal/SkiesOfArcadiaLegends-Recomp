@@ -163,7 +163,8 @@ press Start**), or in the launcher's **Settings** window.
   outside battle. A desktop PC holds 2x everywhere; 3x needs a fast one. Where a device can't keep
   up, it steps down by itself to what that device holds (a Retroid Pocket 5: about 1.25x-1.5x).
 - **Options:** random encounter rate (off to 4x), Hold B for no random battles, EXP / gold / magic
-  EXP (off to 4x), item drops (normal, more often, always), and Invincible.
+  EXP (off to 4x), item drops (normal, more often, always), draw distance on the world map (original,
+  far), and Invincible.
 - **Steam Deck tuning** (every disc, on by itself on a Steam Deck): steadier sound and shorter loading into and
   out of battles. When the Deck can't keep up, 60 fps drops to 30 for a while to keep the sound going. To turn
   it off: in-game menu, **Sound → Steam Deck tuning**, then start the game again.
