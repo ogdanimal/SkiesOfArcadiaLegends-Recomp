@@ -69,7 +69,9 @@
    CheatsApply();
    MenuVideoFrame();
    DiPicture();
---- a/standalone/src/warp.cpp
+diff --git a/standalone/src/warp.cpp b/standalone/src/warp.cpp
+new file mode 100644
+--- /dev/null
 +++ b/standalone/src/warp.cpp
 @@ -0,0 +1,641 @@
 +// SKIES_WARP (tests and bug reproduction, not a player feature): put the game at a story point and a
