@@ -6141,7 +6141,7 @@ imitated there: `MODERNGEKKO_NO_FMA3=1`, and FMA and AVX2 off in glibc. Medians.
   - **[run]:** the real file with stand-ins for the graphics, the list we ship, the thread checker without a warning.
   - **[run]**, Off to 4x while playing: Pocket 5, three runs with a fight about 5 s after the change: 1,233 of 1,233 made beforehand in about 75 s, 1.00x, no sound gap, no picture with missing parts by the change.
     Pocket Nova: 1,232 of 1,232 in 59 s. Linux: 1,215 of 1,215, no draw left out.
-  - It costs memory: 642 MB before the change, 812 after it (Pocket 5), as the old setting's programs stay.
+  - It costs memory: about 75 MB (Pocket 5, against a run without a change at the same second), as the old setting's programs stay until the next start.
   - **[not run]:** Windows; macOS with this last form (an earlier one, that waited for the pictures' programs only, passed there).
   - Log: `MSAA 4x: 1295 pipelines of 1295 made beforehand, 0 missing, after 235 pictures, ... ms`. `AURORA_MSAA_WAIT=0`: at once. `AURORA_MSAA_WAIT=2`: only what the pictures use, at the latest
     after 300 pictures, the list after the change.
@@ -6202,6 +6202,10 @@ imitated there: `MODERNGEKKO_NO_FMA3=1`, and FMA and AVX2 off in glibc. Medians.
   - Camp menu windows, portrait, icons and text halfway together. The tab change shows the new list. The first step of a page stands (nothing has a partner yet).
   - The place-name sign on the world map, a fight with its results: no difference.
   - Cost with the status page open: 0.5 % more instructions on the video thread.
+- The page of results after a fight tore for about 0.13 s when it closed: a strip of one row in another, a gap in a panel. The game's main loop calls that page, no task does, so its
+  draws have no object and `FindSlides` never saw them. It moves and draws the members' rows twice a step, so two copies stand 53 units apart (the game's own look, all three discs), and all
+  its pieces share one texture. By place they took the partner of a neighbour or of the other copy. `FindResults`: while the page is open its pieces are paired in the order they are drawn, each
+  that moved as a whole glides. `SKIES_INTERP_RESULTS=0`: off. **[calculated]** the same fault when the rows come in; **[not run]**.
 - Left: the two arrows beside the tabs stand halfway for one in-between at a tab change (they have no object).
   - The target mark in a fight, moved by hand: right.
 - **[run, Windows, USA]** a shop: at 60 fps the help box stood between old and new in 17 of 189 in-betweens before and in 5 now, all of one window sliding out; at 120 in 31 of 300 before, in 1 of 190 now.

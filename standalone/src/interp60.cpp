@@ -232,6 +232,7 @@ struct Frame
   float pivot[3] = {};
   bool view_known = false;  // and its whole view: 3 rows of 4, world to view
   double view[12] = {};
+  bool results = false;  // the page of results after a fight is open (ResultsOpen)
 
   void Clear()
   {
@@ -251,7 +252,7 @@ struct Frame
     texture_frame = 0;
     camera_mode = 0, shot = 0;
     order = OrderStep::None;
-    around = view_known = false;
+    around = view_known = results = false;
   }
 };
 
@@ -373,6 +374,14 @@ const TaskAddresses& Tasks()
   static constexpr TaskAddresses JAP{0x803114FC, 0x802261A4, 0x802266FC, 0x8004B4A8, 0x800A490C};
   const u8 code = DiscHeader()[3];  // the game id's region letter
   return code == 'P' ? EUR : code == 'J' ? JAP : USA;
+}
+
+// Whether the page of results after a fight is open: the word its routine keeps its step in is 1 from when its pieces are
+// loaded until it has closed (0 at the start, 2 or more after). One word a frame.
+bool ResultsOpen()
+{
+  const u8 code = DiscHeader()[3];
+  return Read32(code == 'P' ? 0x8034A4D0u : code == 'J' ? 0x80346850u : 0x80346DD0u) == 1;
 }
 
 // [Skies] One object of eff_sparcAnim draws up to a few sparks (a scene's beams, sparks and splinters), each only while its
@@ -1232,6 +1241,54 @@ bool FindSlides(const Frame& cur_frame, const Frame& prev_frame, const std::vect
       any = true;
       break;
     }
+  }
+  return any;
+}
+
+// The page of results after a fight. The game's main loop calls it, no task does, so its draws have no object and FindSlides
+// passes them by. All its pieces share one texture, so one key: by place, a piece that moves 53 or 107 took its neighbour's
+// partner or that of its row's other copy (the game moves and draws the members' rows twice a step, the copies 53 apart),
+// and a row came apart. Its pieces are always drawn in one order, so when there are as many as before the first goes with
+// the first: a row's first copy with its first. Only pieces that moved as a whole; the rest is as it was.
+// SKIES_INTERP_RESULTS=0: off (to compare).
+bool FindResults(const Frame& cur_frame, const Frame& prev_frame, std::vector<const Prim*>* partner, std::vector<u8>* exact,
+                 std::vector<u8>* slides)
+{
+  static const bool on = [] {
+    const char* env = std::getenv("SKIES_INTERP_RESULTS");
+    return !env || env[0] != '0';
+  }();
+  if (!on || !cur_frame.results || !prev_frame.results)
+    return false;
+  static std::vector<u32> mine, theirs;
+  const auto pieces = [](const Frame& frame, std::vector<u32>* out) {
+    out->clear();
+    for (u32 i = 0; i < frame.prims.size(); ++i)
+      if (const Prim& prim = frame.prims[i]; prim.task == 0 && prim.on_screen && prim.letter == 0 && prim.num_vertices != 0)
+        out->push_back(i);
+  };
+  pieces(cur_frame, &mine);
+  pieces(prev_frame, &theirs);
+  if (mine.size() != theirs.size())
+    return false;
+  bool any = false;
+  for (size_t k = 0; k < mine.size(); ++k)
+  {
+    const Prim &prim = cur_frame.prims[mine[k]], &old = prev_frame.prims[theirs[k]];
+    if (prim.key != old.key || prim.vertex_size != old.vertex_size || prim.pos_offset != old.pos_offset ||
+        prim.pos_format != FORMAT_FLOAT || old.pos_format != FORMAT_FLOAT || prim.pos_count != 3 || old.pos_count != 3)
+      continue;
+    const u8 *c = Corner(cur_frame, prim), *q = Corner(prev_frame, old);
+    const float x = ReadFloat(c) - ReadFloat(q), y = ReadFloat(c + 4) - ReadFloat(q + 4);
+    bool whole = std::fabs(x) + std::fabs(y) > 0.01f && std::fabs(x) <= SLIDE_MOST && std::fabs(y) <= SLIDE_MOST;
+    for (u32 v = 1; v < prim.num_vertices && whole; ++v)
+      whole = std::fabs(ReadFloat(c + v * prim.vertex_size) - ReadFloat(q + v * old.vertex_size) - x) < 0.1f &&
+              std::fabs(ReadFloat(c + v * prim.vertex_size + 4) - ReadFloat(q + v * old.vertex_size + 4) - y) < 0.1f;
+    if (!whole)
+      continue;
+    (*partner)[mine[k]] = &old;
+    (*exact)[mine[k]] = (*slides)[mine[k]] = 1;
+    any = true;
   }
   return any;
 }
@@ -3488,7 +3545,9 @@ void BuildPlan(const Frame& cur_frame, const Frame& prev_frame, BlendPlan* plan)
                       SwingsAround(cur_frame, prev_frame) && std::memcmp(cur_frame.view, prev_frame.view, sizeof(cur_frame.view)) != 0;
   static std::vector<u8> slides;  // by cur_frame.prims index
   slides.assign(cur_frame.prims.size(), 0);
-  if (!swings && FindSlides(cur_frame, prev_frame, cur_tasks, prev_tasks, &partner, &exact, &slides))
+  bool slid = !swings && FindSlides(cur_frame, prev_frame, cur_tasks, prev_tasks, &partner, &exact, &slides);
+  slid = (!swings && FindResults(cur_frame, prev_frame, &partner, &exact, &slides)) || slid;
+  if (slid)
   {
     std::erase_if(plan->moved, [&](const BlendPlan::Moved& moved) { return slides[moved.index] != 0; });
     for (size_t index = 0; index < cur_frame.prims.size(); ++index)
@@ -6217,6 +6276,7 @@ InterpHandoff InterpFrameEndGame()
   }
   s_current->serial = ++s_serial;
   NoteCamera(s_current);
+  s_current->results = ResultsOpen();
   WidenEdges(limited ? nullptr : s_current);
   handoff.frame = s_current;
   // The next frame starts with the registers as they are now (this XFB copy done)
