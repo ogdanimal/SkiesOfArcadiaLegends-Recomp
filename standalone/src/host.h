@@ -46,6 +46,7 @@ void LogLaterCrash(void (*out)(const char* text, size_t size));
 // SKIES_WAIT_LOG=0: none
 void WaitThread();  // the calling thread is the game's
 void WaitNote(std::chrono::steady_clock::duration took, const char* fmt, ...);
+std::chrono::milliseconds WaitNoteFrom();  // the shortest wait that gets a line
 std::chrono::steady_clock::duration WaitsNoted();  // all of them so far, the short ones too
 // From now on the log also goes to this file (the data folder's Logs/skies-standalone.log), as well as stderr
 void LogAlsoToFile(const std::string& path);

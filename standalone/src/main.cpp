@@ -462,11 +462,11 @@ void NoteOtherWait(std::chrono::steady_clock::time_point now)
 #if !defined(_WIN32)
   const FieldStart from = std::exchange(s_field_start, {});
   const auto wall = now - from.wake;
-  if (from.cpu.count() < 0 || from.wake != s_last_wake || wall < std::chrono::milliseconds(50))
+  if (from.cpu.count() < 0 || from.wake != s_last_wake || wall < WaitNoteFrom())
     return;
   const auto other = std::chrono::duration_cast<std::chrono::steady_clock::duration>(
       wall - (ThreadCpu() - from.cpu) - (WaitsNoted() - from.noted));
-  if (other >= std::chrono::milliseconds(50))
+  if (other >= WaitNoteFrom())
     WaitNote(other, "not the disc, the graphics thread or the log");
 #else
   (void)now;
@@ -562,7 +562,7 @@ void Throttle()
       std::this_thread::sleep_until(target);
     s_last_wake = std::chrono::steady_clock::now();
     s_idle += s_last_wake - now;
-    if (s_last_wake - target >= std::chrono::milliseconds(50))
+    if (s_last_wake - target >= WaitNoteFrom())
       WaitNote(s_last_wake - target, "asleep until the next picture, and the system woke the game late");
   }
   else

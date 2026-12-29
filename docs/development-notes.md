@@ -6102,7 +6102,7 @@ imitated there: `MODERNGEKKO_NO_FMA3=1`, and FMA and AVX2 off in glibc. Medians.
 - **[run]**: `sa-audio-pressure-test`. **[not run]:** the Deck.
 
 ## A line for each stop of the game (2026-12-28)
-- `[wait] 112 ms at 24.036 s: disc, 16384 bytes of e9901000.mld`: from 50 ms on, at most 60 a run. It names what the game's thread waited for: the disc, the graphics
+- `[wait] 112 ms at 24.036 s: disc, 16384 bytes of e9901000.mld`: from 50 ms on, at most 60 a run (`SKIES_WAIT_LOG=20`: from 20 ms on, at most 600; `=0`: none). It names what the game's thread waited for: the disc, the graphics
   thread, a line to the log, the system (woken late; not on Windows), or none of these.
 - `SKIES_WAIT_LOG=0`: none.
 

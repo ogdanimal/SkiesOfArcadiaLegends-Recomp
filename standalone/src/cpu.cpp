@@ -255,6 +255,19 @@ std::chrono::steady_clock::duration WaitsNoted()
   return s_waits_noted;
 }
 
+// SKIES_WAIT_LOG=N: lines for waits from N ms on (5 or more; 50 without it), 0: none
+std::chrono::milliseconds WaitNoteFrom()
+{
+  static const int from = [] {
+    const char* v = std::getenv("SKIES_WAIT_LOG");
+    if (!v)
+      return 50;
+    const int n = std::atoi(v);
+    return n == 0 ? 3600000 : n < 5 ? 50 : n;
+  }();
+  return std::chrono::milliseconds(from);
+}
+
 // Without this a gap in the sound says how long the thread stood still, but not for what (the Pocket 5's 150 to 200 ms
 // in a fight). Never written by the thread that waited: that would make the stop longer.
 void WaitNote(std::chrono::steady_clock::duration took, const char* fmt, ...)
@@ -262,14 +275,10 @@ void WaitNote(std::chrono::steady_clock::duration took, const char* fmt, ...)
   if (!t_game_thread)
     return;
   s_waits_noted += took;
-  if (took < std::chrono::milliseconds(50) || !s_later_on)
+  if (took < WaitNoteFrom() || !s_later_on)
     return;
-  static const bool off = [] {
-    const char* v = std::getenv("SKIES_WAIT_LOG");
-    return v && std::atoi(v) == 0;
-  }();
-  static int s_left = 60;  // a slow disk must not fill a player's log
-  if (off || s_left == 0)
+  static int s_left = WaitNoteFrom() < std::chrono::milliseconds(50) ? 600 : 60;  // a slow disk must not fill a player's log
+  if (s_left == 0)
     return;
   --s_left;
   va_list args;
