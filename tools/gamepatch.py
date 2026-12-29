@@ -294,6 +294,9 @@ def main():
         for r in spec.get("replace_words", []):
             # One instruction of the game that isn't a call, replaced with a call (the routine runs it itself).
             # Or with another instruction ("value").
+            # "game": only for that disc ("site" stays the USA address, as everywhere here).
+            if r.get("game", region.game_id) != region.game_id:
+                continue
             site, word = int(r["site"], 16), int(r["word"], 16)
             if dol.word(site) != word:
                 sys.exit(f"0x{site:08X} doesn't hold 0x{word:08X} (got 0x{dol.word(site):08X})")

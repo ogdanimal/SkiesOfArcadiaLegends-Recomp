@@ -405,7 +405,7 @@ Continue done in about 6 s both times, no invalid reads.
   (the task list from `*0x803475A8`, linked by +4; the command records; the stream channels), audio
   dumps (`[DSP] DumpAudio`).
 - Ship battles' spells and special attacks at normal speed, at 60 fps (ws28, 2026-10-21): ship battles
-  play no streams (every caller of the `KO` / `B702` battle streams is ground battle code), so their
+  play no streams (**wrong, 2026-12-29:** they have 26 of their own, `F71000NN`, for magic, the repair kits and the waxes; every caller of the `KO` / `B702` battle streams is ground battle code), so their
   spells and specials are sound effects on a frame timeline that nothing waits for; at speed the
   effects ran behind the picture. A turn plays its phases on that timeline (`lbl_803472E0`, a float
   frame, 500 per phase; `lbl_803472DC` 1.0 while it plays), each phase's record (`lbl_803472A4`, 0x58)
@@ -985,7 +985,7 @@ European data.
   (`NativeLibrary.getEmulationActivity()` back to null, at most 10 s). A live switch without a
   restart was researched the same day (*Live language switch* below).
 - **60 Hz:** the game picks its render mode from the TV format (`VIGetTvFormat`): PAL gives 50 Hz
-  (5/6 speed; no PAL compensation in the code), EuRGB60 panics ("Invalid TV Format."). So
+  (5/6 speed; what the European disc does about it: "The European disc walks faster" below), EuRGB60 panics ("Invalid TV Format."). So
   `SConfig::SetPathsAndGameMetadata` sets the region to NTSC-U for GEAP8P (VI preset NTSC, `0xCC` =
   0). Memory card saves are `8P-GEAP-SA_LEGENDS.*` in the USA card folder (Import a save put them in
   `GC/EUR` until 2026-10-20, where the game never looked: `save_import.cpp`'s `RegionFolder` now
@@ -2591,7 +2591,7 @@ launcher row built, not looked at. Not checked: Windows, the field party status 
 ### European intro in sync with its music (2026-10-21, branch `cutscene`, issue #3)
 
 A comment on issue #3 (GLEclipseGaming): with the European disc the intro's picture and music drift
-apart. The European game has no 50 Hz compensation in code (at 50 Hz it runs 5/6 speed; the port runs
+apart. The European game (its 50 Hz walking and credits: "The European disc walks faster" below) runs at 5/6 speed at 50 Hz (the port runs
 it at 60 Hz, `eu-boot.md` in the research checkout), but three of its scripts were retimed for 50 Hz:
 the scenes set to a streamed song, `me299a` (the intro, `m01`) and `me298a` / `me250a` (`m03`). Their
 waits and motion times are `x / 1.2` (expression words `0x04000000 x 0x04000000 0x3F99999A 0x13`,
@@ -6448,3 +6448,11 @@ imitated there: `MODERNGEKKO_NO_FMA3=1`, and FMA and AVX2 off in glibc. Medians.
 - The list (`shots_twins.inc`) has 13 shots, calculated from the disc's files. A new line needs somebody who has looked at the shot: of 12 shots picked by calculation none had a real fault.
 - Tests: `SKIES_SHOT_TWINS=0` (no list), `SKIES_SHOT_TWIN=map:shot:object:place:size:parts`, `SKIES_SHOT_LOG=1` (`[twin] ... drawn again: N parts, N points`). **[not run]**
 - Beside it: with two copies of the program started together the second found the shader store locked and compiled every shader anew, for the whole run. Now it waits up to 3 s.
+
+## The European disc walks faster (ws65, 2026-12-29)
+- Found by reading our older game patches against SoALDecomp. We had written that the European game does nothing about its 50 Hz in code. It does, in two places.
+- **Walking:** each of the five playable people has three speeds, how far they run, jog and walk in a picture. All fifteen are 1.2 times the American ones on the European disc; the Japanese are the American ones. So at 50 Hz everybody goes as far in a second as in America. We play that disc at 60 Hz: **20 % too fast** in every town and dungeon. Fifteen words of the DOL, `"game": "GEAP8P"` in `widescreen.json`.
+- **A quick save** brings the old words back: `RestoreWalk` (`cpu.cpp`) puts them right after a load. The person already standing there keeps the old pace until the next door.
+- **Credits:** they roll 1.25 a picture there, and each picture stays for 153 pictures, not 197. 215 seconds with us, 258 on a European console, 269 in America. Four words.
+- **Two attacks at battle speed:** Blue Rogues and Prophecy have actions of their own, which `qol_special_action` didn't know. Their picture ran at 2x to 4x under a sound at normal speed (Prophecy's is 29 s long). They play at normal speed now, as every special attack.
+- Tests: the same way with the stick held for 5 s, Europe against America; Prophecy at 4x with `80002BDC` = 1 all the time. **[not built, not run]**

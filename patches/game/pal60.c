@@ -1,8 +1,9 @@
 /* The European release's 50 Hz cutscene timing, played at 60 Hz (issue #3).
  *
  * Built into the DOL with widescreen.c by tools/gamepatch.py (spec: widescreen.json). The European
- * game has no 50 Hz compensation in code (it runs 5/6 speed at 50 Hz), but three of its scripts were
- * retimed for it: the scenes set to a streamed song, me299a (the intro, m01) and me298a / me250a
+ * game runs at 5/6 speed at 50 Hz. Its people walk 1.2 times as far a picture for it and its credits
+ * roll faster (both put right by words of widescreen.json since ws65), and three of its scripts were
+ * retimed: the scenes set to a streamed song, me299a (the intro, m01) and me298a / me250a
  * (m03). Every wait and motion time there is "x / 1.2" (the expression words 0x04000000 x,
  * 0x04000000 1.2f, 0x13 divide), where the USA and Japanese scripts have x. The songs are the same
  * files on every disc, so at the port's 60 Hz the European picture runs 1.2 times as fast as the

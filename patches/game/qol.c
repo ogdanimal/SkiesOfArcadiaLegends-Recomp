@@ -48,7 +48,8 @@
  *             normal speed (ws27, issue #7): its sound is one pre-mixed stream the action waits for,
  *             so at speed the animation ended long before the sound. It's running while a unit's
  *             action task (lbl_80309700[unit]) is the party's spell / S-move action (fn_80085064,
- *             command types 1 and 2) or the enemies' spell / special action (fn_80087074, types 1
+ *             command types 1 and 2), Blue Rogues' or Prophecy's own (ws65: fn_80084C78 and the one
+ *             behind it, both right before the spells'; Prophecy's stream is 29 s long) or the enemies' spell / special action (fn_80087074, types 1
  *             and 0xC); attacks, items and the rest keep the speed. Ship battles too (ws28): a turn
  *             plays its phases on a timeline of frames (lbl_803472E0), each phase's record
  *             (lbl_803472A4) giving the frames where the side acting first and the side acting
@@ -73,7 +74,8 @@ extern void *fn_80021658(int unit); /* a battle unit's model task */
 extern void fn_8014419C(int phase, int side); /* ship battle: a phase's HP changes */
 extern void fn_80159F28(int side); /* ship battle playback: one hit on a side's HP gauge (ws40) */
 extern void fn_801453D0(void); /* ship battle: allocates its data into lbl_8034727C */
-extern void fn_80085064(void *task); /* the party's spell / S-move action */
+extern void fn_80084C78(void *task); /* Blue Rogues; then Prophecy, then the spell / S-move action */
+#define QOL_SPECIALS_SPAN 0x3EC   /* from the first of the three to the last, on every disc */
 extern void fn_80087074(void *task); /* the enemies' spell / special action */
 
 #define QOL_MAGIC 0x514F4C43 /* 'QOLC' */
@@ -349,14 +351,17 @@ TRK_CAVE void qol_ship_phase(int phase, int side) {
 
 /* A ground or deck battle running a spell or a special attack, whose sound is a stream it waits for. */
 TRK_CAVE static int qol_special_action(void) {
-  if (GAME_MODE != 7 || BATTLE_STATE < 4 || BATTLE_STATE > 7)
+  /* Its caller has asked for GAME_MODE 7. The two nops keep the length of ws64's code, which the patch code behind it
+   * needs: a save state brings addresses back (build65.sh compares). */
+  __asm__ volatile("nop\n\tnop");
+  if (BATTLE_STATE < 4 || BATTLE_STATE > 7)
     return 0;
   for (int i = 0; i < 12; i++) {
     void *const task = ACTION_TASKS[i];
     if (!qol_ram(task))
       continue;
     void *const run = *(void *volatile *)task;
-    if (run == (void *)fn_80085064 || run == (void *)fn_80087074)
+    if ((u32)run - (u32)fn_80084C78 <= QOL_SPECIALS_SPAN || run == (void *)fn_80087074)
       return 1;
   }
   return 0;
