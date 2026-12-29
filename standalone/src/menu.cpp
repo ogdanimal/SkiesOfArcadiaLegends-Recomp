@@ -118,6 +118,7 @@ enum class Option
   TouchSize,
   Mapping,
   Language,
+  TextFont,
   Music,
   Uncensored,
   Quit,
@@ -150,7 +151,7 @@ constexpr std::array GAMEPLAY_ROWS{Option::Camera,     Option::MouseCamera, Opti
                                    Option::ItemDrops,  Option::WorldView,   Option::Invincible,
                                    Option::Cheats};
 #endif
-constexpr std::array LANGUAGE_ROWS{Option::Language};
+constexpr std::array LANGUAGE_ROWS{Option::Language, Option::TextFont};
 constexpr std::array SOUND_ROWS{Option::Volume};
 constexpr std::array SOUND_ROWS_DECK{Option::Volume, Option::DeckTuning};
 constexpr std::array DREAMCAST_ROWS{Option::Music, Option::Uncensored};
@@ -296,6 +297,8 @@ constexpr Key VOLUME{SettingFile::Main, "DSP", "Volume", 100};
 // The European disc's language (0 English, 1 Deutsch, 2 Français, 3 Español): the IPL's, which the
 // game reads once at boot (hw_exi.cpp InitSram)
 constexpr Key LANGUAGE{SettingFile::Main, "Skies", "Language", 0};
+constexpr Key TEXT_FONT{SettingFile::Main, "Skies", "TextFont", 0};  // the letters' font (letter_font.h), 0 = the game's
+constexpr int TEXT_FONTS = 5;
 // Never set: 480p on Android, as its launcher shows (a phone's window is several times the pixels, more than the
 // Pocket 5 draws at 60 fps); elsewhere config.ini has one from the first start on, else the window's own
 #if defined(__ANDROID__)
@@ -352,6 +355,7 @@ struct Values
   int magic_exp = 100;
   int item_drops = 100;
   int world_view = 0;
+  int text_font = 0;
   int battle_speed = 1;
   int field_speed = 100;
   int invincible = 0;
@@ -678,6 +682,7 @@ Values ReadValues()
   values.renderer = Get(RENDERER);
   values.volume = std::clamp(Get(VOLUME), 0, 100);
   values.language = std::clamp(Get(LANGUAGE), 0, 3);
+  values.text_font = std::clamp(Get(TEXT_FONT), 0, TEXT_FONTS - 1);
   values.dead_zone = ReadDeadZone();
   values.rumble = ReadRumble();
   values.speed_shortcuts = Get(SPEED_SHORTCUTS) != 0;
@@ -745,6 +750,7 @@ void Apply(const Values& values, const Values& before)
   set(RENDERER, values.renderer, before.renderer);
   set(VOLUME, values.volume, before.volume);
   set(LANGUAGE, values.language, before.language);
+  set(TEXT_FONT, values.text_font, before.text_font);
   set(DEAD_ZONE, values.dead_zone, before.dead_zone);
   set(RUMBLE, values.rumble, before.rumble);
   set(CONTROLLER_LIGHT, values.controller_light, before.controller_light);
@@ -1044,6 +1050,9 @@ void Change(Option option, int direction, bool wrap)
     if (IsEurope())
       v.language = (v.language + direction + 4) % 4;
     s_restart_confirm = false;
+    break;
+  case Option::TextFont:
+    v.text_font = (v.text_font + direction + TEXT_FONTS) % TEXT_FONTS;
     break;
   case Option::Encounters:
     v.encounters = Step(ENCOUNTER_RATES, v.encounters, direction, wrap);
@@ -3195,7 +3204,7 @@ void MenuApplyGame()
     VideoPost([scale] { VISetFrameBufferScale(static_cast<float>(scale)); });
   }
   if (unsigned lines = 0; scale > 0 || VideoSurfaceSize(nullptr, &lines))
-    SharpText(scale > 0 ? static_cast<u32>(scale) * 480 : lines);
+    SharpText(Get(TEXT_FONT), scale > 0 ? static_cast<u32>(scale) * 480 : lines);
   // Anti-aliasing, texture filtering, anisotropy and scaling: live in Aurora (fork 0038)
   const int msaa = MsaaRunning(Get(MSAA));
   if (msaa != s_applied_msaa)
@@ -3791,6 +3800,13 @@ void Draw(float scale)
       return {"Language", LANGUAGES[v.language],
               CanRestart() ? "Restart the game to use it now, or it changes when the game next starts." :
                              "Changes when the game next starts."};
+    }
+    case Option::TextFont:
+    {
+      static constexpr const char* FONTS[TEXT_FONTS] = {"Original", "Clean", "Book", "Round", "Handwritten"};
+      return {"Text font", FONTS[v.text_font],
+              GameRegion() == Region::Japan ? "The font of Western letters and numbers. Japanese text stays the game's own." :
+                                              "The letters in talks, menus and battles. All but Original are sharper."};
     }
     case Option::Quit:
       return {"Quit game", s_quit_confirm ? "Press " + keys.a + " again to quit" : std::string("Quit..."),

@@ -1,0 +1,31 @@
+--- a/tools/moderngekko_launcher.cpp
++++ b/tools/moderngekko_launcher.cpp
+@@ -254,6 +254,8 @@
+ #ifdef MODERNGEKKO_STANDALONE_RUNNER
+ constexpr std::array<LauncherChoice, 3> ITEM_DROP_CHOICES{{{100, "Normal"}, {500, "More often"}, {10000, "Always"}}};
+ constexpr std::array<LauncherChoice, 2> WORLD_VIEW_CHOICES{{{0, "Original"}, {1, "Far"}}};
++constexpr std::array<LauncherChoice, 5> TEXT_FONT_CHOICES{
++    {{0, "Original"}, {1, "Clean"}, {2, "Book"}, {3, "Round"}, {4, "Handwritten"}}};
+ #endif
+ constexpr std::array<LauncherChoice, 4> SPEED_CHOICES{{{1, "Normal (Z in battle)"},
+                                                        {2, "2x (Z in battle)"},
+@@ -1670,6 +1672,7 @@
+   // A number typed into the file (300 = three times as often) shows as the choice it acts like, as in the game's menu
+   item_drops.value = item_drops.value >= 10000 ? 10000 : item_drops.value > 100 ? 500 : 100;
+   SettingValue world_view = setting({"Dolphin.ini", "Skies", "WorldView"}, 0);
++  SettingValue text_font = setting({"Dolphin.ini", "Skies", "TextFont"}, 0);
+ #endif
+   SettingValue battle_speed = setting({"Dolphin.ini", "Skies", "BattleSpeed"}, 1);
+   SettingValue field_speed = setting({"Dolphin.ini", "Skies", "FieldSpeed"}, 100);
+@@ -4000,6 +4003,11 @@
+                            "French and Spanish, the Japanese disc Japanese: import one in the Disc "
+                            "tab for its language.");
+                 }
++#ifdef MODERNGEKKO_STANDALONE_RUNNER
++                setting_row("Text font", "##text_font", text_font, TEXT_FONT_CHOICES,
++                            "The letters in talks, menus and battles. All but Original are sharper. "
++                            "Japanese text stays the game's own.");
++#endif
+               });
+           tab("Sound", [&]
+               {

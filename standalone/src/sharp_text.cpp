@@ -1,9 +1,8 @@
-// Sharp letters without a texture pack (issue 29). A trial: SKIES_SHARP_TEXT=1 draws them for the picture's height, 2 to 10 at that many
-// times the game's size; off without it.
+// Sharp letters without a texture pack (issue 29): [Skies] TextFont, 0 = the game's own (menu.cpp, the launchers).
 //
 // The game writes its text with pictures of 24x24 points from its file FontData, two narrow letters side by side in each. Every letter
-// has a fixed box of 12x24. Here the same letters are drawn from a font made for such narrow boxes (BIZ UDGothic) into bigger pictures, each where the
-// game's stands in its box, and handed to Aurora in place of the game's (as a texture pack's are, which go first). So widths and line breaks stay.
+// has a fixed box of 12x24. Here the same letters are drawn from a font made for such narrow boxes (letter_font.h) into bigger pictures, each where the
+// game's stands in its box, and handed to Aurora in place of the game's (as a texture pack's are, but before them: the player chose this font). So widths and line breaks stay.
 // Only the narrow letters, and only for a FontData that is known by its hash: a translation's may have other signs at the same places.
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "host.h"
@@ -235,6 +234,8 @@ void Show(std::shared_ptr<Letters> letters)
   aurora::texture::unregister_replacements(s_group);
   s_group = {};
   s_shown = std::move(letters);
+  if (!s_shown)  // the game's own again
+    return;
   for (size_t i = 0; i < s_shown->pictures.size(); ++i)
     s_group.registrations.push_back(aurora::texture::register_replacement(
         aurora::texture::TextureSourceKey{.textureHash = s_shown->hashes[i], .width = BOX, .height = BOX, .format = FORMAT_I4},
@@ -244,10 +245,10 @@ void Show(std::shared_ptr<Letters> letters)
          .mipCount = 1,
          .gxFormat = FORMAT_RGBA8,
          .label = "Sharp letters"},
-        {.priority = -1}));
+        {.priority = 1}));
 }
 
-std::shared_ptr<Letters> Make(u32 scale)
+std::shared_ptr<Letters> Make(int choice, u32 scale)
 {
   const auto begun = std::chrono::steady_clock::now();
   std::vector<u8> file;
@@ -263,7 +264,7 @@ std::shared_ptr<Letters> Make(u32 scale)
     }
   stbtt_fontinfo font{};
   int x0, y0, x1, cap = 0;
-  if (!known || !stbtt_InitFont(&font, LetterFont(), 0) || !stbtt_GetCodepointBox(&font, 'H', &x0, &y0, &x1, &cap) || cap <= 0)
+  if (!known || !stbtt_InitFont(&font, LetterFont(choice), 0) || !stbtt_GetCodepointBox(&font, 'H', &x0, &y0, &x1, &cap) || cap <= 0)
   {
     Log("[letters] no sharp letters: %s\n", known ? "the font can't be read" : "the game's FontData isn't one known here");
     return nullptr;
@@ -294,27 +295,26 @@ std::shared_ptr<Letters> Make(u32 scale)
     letters->pictures.push_back(std::move(pixels));
     drawn += signs;
   }
-  Log("[letters] %u sharp letters in %zu of %u pictures of %ux%u, from %s, in %.0f ms\n", drawn, letters->pictures.size(), known->pairs,
+  Log("[letters] font %d: %u sharp letters in %zu of %u pictures of %ux%u, from %s, in %.0f ms\n", choice, drawn, letters->pictures.size(), known->pairs,
       BOX * scale, BOX * scale, known->file,
       std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - begun).count());
   return letters;
 }
 }  // namespace
 
-void SharpText(u32 picture_height)
+void SharpText(int font, u32 picture_height)
 {
-  static const int s_wish = [] {
-    const char* env = std::getenv("SKIES_SHARP_TEXT");
-    return env ? std::atoi(env) : 0;
-  }();
+  static int s_font = 0;
   static u32 s_scale = 0;
-  if (s_wish <= 0 || !picture_height)
+  if (!LetterFont(font))
+    font = 0;
+  if (font && !picture_height)
     return;
-  const u32 scale = s_wish > 1 ? std::min<u32>(static_cast<u32>(s_wish), 10) : std::clamp<u32>((picture_height + 479) / 480, 2, 10);
-  if (scale == s_scale)
+  const u32 scale = font ? std::clamp<u32>((picture_height + 479) / 480, 2, 10) : 0;
+  if (font == s_font && scale == s_scale)
     return;
+  s_font = font;
   s_scale = scale;
-  if (auto letters = Make(scale))
-    VideoPost([letters] { Show(letters); });
+  VideoPost([letters = font ? Make(font, scale) : nullptr] { Show(letters); });
 }
 }  // namespace host

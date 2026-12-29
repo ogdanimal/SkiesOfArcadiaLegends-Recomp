@@ -452,8 +452,8 @@ std::string TexturesDir();
 bool TexturePackImported();  // something to load in TexturesDir (TexturePackImport::Describe)
 int TexturePackBc7Skipped();  // the pack's BC7 textures when this GPU can't draw them, else 0
 void VideoHdTextures(bool on);
-// Sharp letters without a texture pack (sharp_text.cpp, a trial: SKIES_SHARP_TEXT), for a picture this many lines high
-void SharpText(u32 picture_height);
+// Sharp letters without a texture pack (sharp_text.cpp): [Skies] TextFont, for a picture this many lines high. 0 = the game's own
+void SharpText(int font, u32 picture_height);
 void HdTexturesLog();  // video.cpp, every 600 frames: how many are in use
 // --import-texture-pack / --remove-texture-packs: the exit code
 int TexturePackCommand(const std::string& pack, bool remove);

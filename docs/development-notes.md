@@ -206,6 +206,7 @@ in the decomp's `docs/camera.md`. B + X + Start held for half a second is the ga
 | `Invincible` | 0 / 1 (0) | same |
 | `AutoSave` | minutes between auto-saves: 0 (off), 5, 10, 15, 30 (10) | `SkiesMenu.cpp` (namespace `autosave`) |
 | `Language` | European disc only: 0 English, 1 German, 2 French, 3 Spanish (0); at the next boot | `SConfig::GetLanguageAdjustedForRegion` (*The European release*) |
+| `TextFont` | the letters' font: 0 the game's, 1 Clean, 2 Book, 3 Round, 4 Handwritten (0); the new engine only | `sharp_text.cpp` (*Text font*, at the end) |
 | `DreamcastMusic` | 1 = the Dreamcast music, 0 = GameCube (0); needs the import | `Core/SkiesMusic.cpp` (*Dreamcast music*) |
 | `DeckTuning` | 1 = the Steam Deck tuning where it applies, 0 = off (1); at the next start | `standalone/src/deck_profile.cpp` (*Steam Deck tuning*) |
 | `Uncensored` | 1 = the Japanese Dreamcast models and textures, 0 = the GameCube's (0); needs the Eternal Arcadia import; per file from its next load | `DiscIO/SkiesUncensor.cpp` (*Uncensored*) |
@@ -6255,16 +6256,18 @@ imitated there: `MODERNGEKKO_NO_FMA3=1`, and FMA and AVX2 off in glibc. Medians.
 - **[run]**, `=verify`, 0 differ: Pocket 5, USA 1,431,083 and Europe 1,151,870 goes; Thor, Japan 2,105,649; Windows 975,536. A test program with made-up sounds (ARM): 576,972 goes, no fault.
 - For the speed see "One look instead of thirty".
 
-## Sharp letters without a texture pack, a trial (`sharp_text.cpp`, issue 29, 2026-12-29)
-- The game writes its text with pictures of 24x24 points from `FontData`, two narrow letters in each. `SKIES_SHARP_TEXT=1` draws the same letters from BIZ UDGothic (Open Font License) for the picture's height,
-  `=2` to `=10` at that many times the size, and hands them to Aurora's texture replacement, below a texture pack's. Off without it.
-- Each letter stands where the game's stands in its box of 12x24, so widths and line breaks stay. What hangs below the line (g, p, Q) is made shorter where the box ends. Only the narrow letters; only the three discs' own `FontData` (by hash), as a translation's may hold other signs.
+## Text font: sharp letters without a texture pack (`sharp_text.cpp`, `letter_font.cpp`, issue 29, 2026-12-29)
+- Menu, launcher and Android settings, **Language**, row **Text font**: Original, Clean (BIZ UDGothic), Book (BIZ UDMincho), Round (M PLUS 1 Code), Handwritten (Yomogi). `[Skies] TextFont` = 0 to 4, at once. 0 is the
+  default and registers nothing.
+- The game writes its text with pictures of 24x24 points from `FontData`, two narrow letters in each. The same letters are drawn from the chosen font for the picture's height (2 to 10 times the size) and handed to
+  Aurora's texture replacement, before a texture pack's: a chosen font shows with a pack too, with Original the pack's letters do.
+- Each letter stands where the game's stands in its box of 12x24, so widths and line breaks stay. What hangs below the line (g, p, Q) is made shorter where the box ends. Only the narrow letters; only the three discs'
+  own `FontData` (by hash), as a translation's may hold other signs.
 - Not reached: painted texts (the command wheel, headings of the camp menu, the big damage digits), kana and kanji.
-- To find out: the look in play, and what the search for replacements costs on a phone. The log: `[letters]`.
-- **[run]** with the first font, Pocket 5, 3x, 60 fps: USA 94 letters in 3 to 4 ms, Europe 205 in 8 ms. The search for replacements costs 0.1 % of the game's thread. The first font was the menu's DejaVu Sans. It isn't
-  made for boxes twice as high as wide: letters nearly touched, the m got thin legs next to thick letters, and the capital I had no bars.
-- Now BIZ UDGothic, made for such boxes and the closest to the game's letters: 213 letters, 24 KB, in `letter_font.cpp` (`tools/make-ui-font.py -l`). **[not run]** yet.
-- **[not run]:** Japan, with a texture pack, Windows, Linux, macOS.
+- The fonts are made for boxes twice as high as wide and have all 213 signs; all are under the Open Font License. `letter_font.cpp` is made by `tools/make-ui-font.py -l`. The first try squeezed the menu's DejaVu Sans:
+  letters nearly touched, the m got thin legs next to thick letters, and the capital I had no bars.
+- **[run]** with that first font, Pocket 5, 3x, 60 fps: USA 94 letters in 3 to 4 ms, Europe 205 in 8 ms. The search for replacements costs 0.1 % of the game's thread. The log: `[letters]`.
+- **[not run]:** the four fonts and the setting; Japan, with a texture pack, Windows, Linux, macOS.
 
 ## A full store says so (`recompcore-aurora-store-sizes.patch`, 2026-12-29)
 - Each picture has fixed stores for vertices (12 MB), uniforms (24), indices (8) and storage (8). One that runs over ends the program; the log had only `[crash] abort()`. Now it says how much was needed.

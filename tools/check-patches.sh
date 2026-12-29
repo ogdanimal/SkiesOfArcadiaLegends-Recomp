@@ -43,6 +43,7 @@ git -C "$R/mg" apply "$P/moderngekko-keep-original-dol.patch"
 git -C "$R/mg" apply "$P/moderngekko-update-without-disc.patch"
 git -C "$R/mg" apply "$P/moderngekko-launcher-item-drops.patch"
 git -C "$R/mg" apply "$P/moderngekko-launcher-world-view.patch"
+git -C "$R/mg" apply "$P/moderngekko-launcher-text-font.patch"
 for p in $(grep -v '^#' "$P/recompcore.series"); do git -C "$R/mg/vendor/dolphin" apply "$P/recompcore-$p.patch"; done
 for p in mtmsr-entry gather-pipe llvm-cpu win64-sjlj-frame coff-uwtable halfword-byterev macho-sections fast-fp no-reservations usual-floats profile-guard; do
   git -C "$R/mg/vendor/dolphin/DolRecomp" apply "$P/dolrecomp-$p.patch"

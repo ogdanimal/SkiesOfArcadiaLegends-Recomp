@@ -1,9 +1,10 @@
-// The font of the sharp letters (sharp_text.cpp): BIZ UDGothic, cut down to Western letters, a TTF file in memory.
+// The fonts of the sharp letters (sharp_text.cpp), cut down to Western letters, TTF files in memory.
 // letter_font.cpp is made by tools/make-ui-font.py -l
 #pragma once
 #include <cstdint>
 
 namespace host
 {
-const unsigned char* LetterFont();
+// [Skies] TextFont: 1 BIZ UDGothic, 2 BIZ UDMincho, 3 M PLUS 1 Code, 4 Yomogi; null for any other
+const unsigned char* LetterFont(int font);
 }
