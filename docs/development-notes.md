@@ -6207,3 +6207,11 @@ imitated there: `MODERNGEKKO_NO_FMA3=1`, and FMA and AVX2 off in glibc. Medians.
 - Android: `libskies.so` is linked with `-Bsymbolic`. A shared library calls its own functions through a table otherwise; the other systems have a normal program.
 - `LoadWaits::At` (cpu.cpp) has a second quick filter. 16 places in one filter of 64 bits let about one return in four through to a search in the list, for nothing.
 - Both give the same results by design. **[not run]** yet.
+
+## 60 fps in fights: the camera says itself whether it glides (2026-12-29)
+- Between two fighters who stand far apart (a fight on the world map) the order camera's glide begins with a step of up to a quarter of the distance. By the numbers that was a cut, and the step after it
+  counted as from rest too: 5 and 6 pictures in a row without an in-between (old log `cm-wm`). Its jumps can be smaller than any swing (6 to 27 degrees) and were blended.
+- `NextOrderStep` (interp60.cpp) reads the camera's own notes: `battle_camera` + 0x44 is its view, a pointer at +0x6C there leads to them: +0x00 what it is busy with (1 = orders), +0x02 the fighter, +0x08 the
+  angle, +0x2C the steps left of a glide, +0x30 the stage. The steps count only in stages 2 and 3 of orders. The same on three discs. What stands there at a picture's end belongs to the next picture.
+- A glide step is a cut only over 75 degrees; a jump is one from 2 degrees or 3 % of the distance on. `SKIES_INTERP_ORDER_CAMERA=0`: as before. `SKIES_INTERP_CUT_LOG=1` ends its lines with `order` 0, 1 (glide) or 2 (jump).
+- **[not run]** yet.
