@@ -6246,6 +6246,7 @@ imitated there: `MODERNGEKKO_NO_FMA3=1`, and FMA and AVX2 off in glibc. Medians.
 - Not reached: painted texts (the command wheel, headings of the camp menu, the big damage digits), kana and kanji.
 - To find out: the look in play, and what the search for replacements costs on a phone. The log: `[letters]`.
 - **[not run]** yet.
+- The capital I (and Ì Í Î Ï) gets the bars that the game's has and our font's lacks: 6 points wide, 2 thick. Without them "Item" began like an l (seen on the Pocket 5, both discs). **[not run]** yet.
 
 ## A full store says so (`recompcore-aurora-store-sizes.patch`, 2026-12-29)
 - Each picture has fixed stores for vertices (12 MB), uniforms (24), indices (8) and storage (8). One that runs over ends the program; the log had only `[crash] abort()`. Now it says how much was needed.
