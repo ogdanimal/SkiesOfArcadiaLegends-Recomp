@@ -6283,3 +6283,9 @@ imitated there: `MODERNGEKKO_NO_FMA3=1`, and FMA and AVX2 off in glibc. Medians.
 - `ProcessCommands` looks for the note "who drew this" from where the last command's was, not from the first one each time. The place only grows, so it finds the same.
 - Nothing to switch off: the same steps in the same order. Proof: the same dispatches, cycles, draw-dones and tokens; with 60 fps on the same in-between counters.
 - **[not run]** yet.
+
+## Settings asked every picture keep their number (`SettingHeld`, `settings.cpp`, 2026-12-29)
+- About 30 settings a picture were each looked up in the file's lines by text: 0.14 % of the game's thread on the Thor.
+- Now each place keeps the number with the edition of the settings it came from; `Load`, `Set` and `SettingsInit` make a new edition. The place lies in the key itself (`menu.cpp`), so two keys can't share one.
+- `SKIES_SETTINGS_HELD=0`: as before, `=verify`: both ways compared, `[settings]` in the log.
+- **[not run]** yet.

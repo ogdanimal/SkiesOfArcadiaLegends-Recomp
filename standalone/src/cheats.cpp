@@ -312,7 +312,8 @@ void CheatsApply()
 {
   if (!s_loaded)
     Load();
-  if (s_codes.empty() || SettingGet(SettingFile::Main, "Skies", "Cheats", 0) == 0)
+  static const SettingHeld s_held{};
+  if (s_codes.empty() || SettingGet(SettingFile::Main, "Skies", "Cheats", 0, s_held) == 0)
     return;
   for (const Code& code : s_codes)
   {

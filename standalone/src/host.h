@@ -7,6 +7,7 @@
 
 #include "core/cpu.h"
 
+#include <atomic>
 #include <cstdarg>
 #include <cstdint>
 #include <chrono>
@@ -532,6 +533,13 @@ const std::string& SettingsConfigDir();
 // USER itself (empty without --user)
 const std::string& SettingsUserDir();
 int SettingGet(SettingFile file, const char* section, const char* key, int fallback);
+// The same for a setting asked every picture: its number stays in `held` until any setting changes, so the file's lines aren't
+// searched each time. One `held` for one key and fallback. SKIES_SETTINGS_HELD=0 searches always, =verify does both and compares.
+struct SettingHeld
+{
+  mutable std::atomic<u64> at{0};  // the settings' edition (high half; 0: nothing yet) and the number
+};
+int SettingGet(SettingFile file, const char* section, const char* key, int fallback, const SettingHeld& held);
 void SettingSet(SettingFile file, const char* section, const char* key, int value, bool boolean = false);
 std::string SettingGetString(SettingFile file, const char* section, const char* key);  // "" if unset
 void SettingSetString(SettingFile file, const char* section, const char* key, const std::string& value);

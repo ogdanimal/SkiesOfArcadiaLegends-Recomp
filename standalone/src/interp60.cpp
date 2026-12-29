@@ -5713,7 +5713,8 @@ int Mode()
     const char* v = std::getenv("SKIES_INTERP");
     return v ? std::atoi(v) : -1;
   }();
-  const int mode = env >= 0 ? env : SettingGet(SettingFile::Main, "Skies", "FrameMode", -1);
+  static const SettingHeld held{};
+  const int mode = env >= 0 ? env : SettingGet(SettingFile::Main, "Skies", "FrameMode", -1, held);
   return std::clamp(mode, 0, 2);
 }
 

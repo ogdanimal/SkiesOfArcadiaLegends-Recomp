@@ -2604,7 +2604,8 @@ void VideoFrameEnd()
   if (!end.unseen)
     s_shown_field = s_fields;
   s_retrace_presents_wanted = end.interp.wanted && !end.interp.display;
-  s_disp_cap.store(SettingGet(SettingFile::Main, "Skies", "MaxFrameRate", 0), std::memory_order_relaxed);
+  static const SettingHeld s_cap_held{};
+  s_disp_cap.store(SettingGet(SettingFile::Main, "Skies", "MaxFrameRate", 0, s_cap_held), std::memory_order_relaxed);
   if (PictureLogOn())
     VideoPost([end, posted = std::chrono::steady_clock::now(), game_ms = Now() * 1000 / CPU_HZ,
                waited = VideoWaited()] {

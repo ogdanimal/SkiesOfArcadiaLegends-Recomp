@@ -221,6 +221,7 @@ struct Key
   const char* name;
   int fallback;
   bool boolean = false;
+  SettingHeld held{};  // its number, for Get
 };
 constexpr Key WIDESCREEN{SettingFile::Main, "Skies", "Widescreen", -1};
 constexpr Key HUD{SettingFile::Main, "Skies", "Hud", -1};
@@ -314,7 +315,7 @@ constexpr Key UNCENSORED{SettingFile::Main, "Skies", "Uncensored", 0};
 
 int Get(const Key& key)
 {
-  return SettingGet(key.file, key.section, key.name, key.fallback);
+  return SettingGet(key.file, key.section, key.name, key.fallback, key.held);
 }
 
 void Set(const Key& key, int value)
