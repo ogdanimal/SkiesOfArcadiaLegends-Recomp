@@ -179,6 +179,8 @@ foreach(_skies_index RANGE ${_skies_game_count})
   endif()
   list(GET SKIES_RELEASE_DISC_IDS ${_skies_index} _skies_id)
   list(GET SKIES_RELEASE_DOL_PATCHES ${_skies_index} _skies_patch)
+  # Read here, so a changed patch file has to configure again: else a build folder keeps the old sum
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_skies_patch}")
   file(STRINGS "${_skies_patch}" _skies_sha REGEX "^output-sha256 ")
   string(REGEX REPLACE "^output-sha256 +([0-9a-fA-F]+).*" "\\1" _skies_sha "${_skies_sha}")
   get_filename_component(_skies_patch_name "${_skies_patch}" NAME)
