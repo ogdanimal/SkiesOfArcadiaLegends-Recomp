@@ -8,6 +8,7 @@
 #include <algorithm>
 
 #include "dsphle/hle_common.h"
+#include "dsphle/sound_blocks.h"
 #include "state.h"
 
 namespace host::dsphle
@@ -246,6 +247,66 @@ u16 Accelerator::ReadSample(const s16* coefs)
 
   SetCurrentAddress(m_current_address);
   return val;
+}
+
+void Accelerator::ReadSamples(const s16* coefs, const u8* aram, u32 aram_size, s16* out, u32 count)
+{
+  while (count != 0)
+  {
+    if (m_reads_stopped)
+    {
+      std::fill_n(out, count, static_cast<s16>(0));
+      return;
+    }
+
+    // A piece: neither a block's last sample nor the sound's last is in it, so only the two samples before change. It never leaves its
+    // block; one that isn't in the memory (ReadSample wraps the address) is left to ReadSample.
+    const u32 at = m_current_address;
+    u32 piece = std::min(count, 15 - (at & 15));
+    if (m_end_address >= at)
+      piece = std::min(piece, m_end_address - at);
+    if (at >= aram_size * 2)
+      piece = 0;
+    if (piece != 0)
+    {
+      const u32 pair = ((m_pred_scale >> 4) & 7) * 2;
+      const s32 coef1 = coefs[pair], coef2 = coefs[pair + 1], scale = 1 << (m_pred_scale & 15);
+      s32 before = m_yn1, before2 = m_yn2;
+      for (u32 i = 0; i < piece; ++i)
+      {
+        const u8 both = aram[(at + i) >> 1];
+        const s32 half = (at + i) & 1 ? both & 15 : both >> 4;
+        const s32 raw = half >= 8 ? half - 16 : half;
+        const s32 sample =
+            std::clamp<s32>(scale * raw + ((0x400 + coef1 * before + coef2 * before2) >> 11), -0x7FFF, 0x7FFF);
+        before2 = before;
+        before = sample;
+        out[i] = static_cast<s16>(sample);
+      }
+      m_yn1 = static_cast<s16>(before);
+      m_yn2 = static_cast<s16>(before2);
+      m_current_address = at + piece;
+      out += piece;
+      count -= piece;
+      ++soundblocks::pieces;
+      soundblocks::samples += piece;
+    }
+
+    if (count != 0)
+    {
+      *out++ = static_cast<s16>(ReadSample(coefs));
+      --count;
+      ++soundblocks::singles;
+    }
+  }
+}
+
+bool Accelerator::SameState(const Accelerator& other) const
+{
+  return m_start_address == other.m_start_address && m_end_address == other.m_end_address &&
+         m_current_address == other.m_current_address && m_sample_format.hex == other.m_sample_format.hex &&
+         m_gain == other.m_gain && m_yn1 == other.m_yn1 && m_yn2 == other.m_yn2 && m_pred_scale == other.m_pred_scale &&
+         m_input == other.m_input && m_reads_stopped == other.m_reads_stopped;
 }
 
 constexpr u32 START_END_ADDRESS_MASK = 0x3fffffff;

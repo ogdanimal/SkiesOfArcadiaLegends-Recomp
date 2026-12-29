@@ -7,8 +7,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "host.h"
 
+#include <atomic>
 #include <cctype>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -19,6 +21,9 @@ namespace host
 {
 namespace
 {
+std::atomic<u32> s_edition{1};  // another one after each change of a file's lines
+int s_held_mode = 1;             // SKIES_SETTINGS_HELD: 0 off, 1 on, 2 verify
+
 struct IniFile
 {
   std::filesystem::path path;
@@ -35,6 +40,7 @@ struct IniFile
         line.pop_back();
       lines.push_back(line);
     }
+    s_edition.fetch_add(1, std::memory_order_release);
   }
 
   static std::string Trim(const std::string& s)
@@ -117,6 +123,7 @@ struct IniFile
       lines.push_back(line);
     }
     dirty = true;
+    s_edition.fetch_add(1, std::memory_order_release);
   }
 
   // False: the file keeps what it had, and the next save tries again
@@ -160,8 +167,11 @@ std::string s_user_dir;
 
 void SettingsInit(const std::string& user_dir)
 {
+  const char* held = std::getenv("SKIES_SETTINGS_HELD");
+  s_held_mode = held && held[0] == '0' ? 0 : held && !std::strcmp(held, "verify") ? 2 : 1;
   for (IniFile& f : s_files)
     f = {};
+  s_edition.fetch_add(1, std::memory_order_release);
   s_config_dir.clear();
   s_user_dir = user_dir;
   if (user_dir.empty())
@@ -198,6 +208,28 @@ int SettingGet(SettingFile file, const char* section, const char* key, int fallb
   // Base 0 as Dolphin's TryParse: it writes u32 settings (MSAA) as 0x hex
   const long v = std::strtol(value.c_str(), &end, 0);
   return end && end != value.c_str() ? static_cast<int>(v) : fallback;
+}
+
+int SettingGet(SettingFile file, const char* section, const char* key, int fallback, const SettingHeld& held)
+{
+  // The edition first: a change while the lines are read leaves an old edition here, and the next call reads again
+  const u32 edition = s_edition.load(std::memory_order_acquire);
+  const u64 was = held.at.load(std::memory_order_relaxed);
+  const bool kept = (was >> 32) == edition && s_held_mode != 0;
+  if (kept && s_held_mode == 1)
+    return static_cast<int>(static_cast<u32>(was));
+  const int value = SettingGet(file, section, key, fallback);
+  if (kept)
+  {
+    static std::atomic<u64> s_checked{0}, s_differ{0};
+    if (value != static_cast<int>(static_cast<u32>(was)) && s_edition.load(std::memory_order_acquire) == edition && ++s_differ <= 10)
+      Log("[settings] %s/%s: kept %d, in the file %d\n", section, key, static_cast<int>(static_cast<u32>(was)), value);
+    if (const u64 checked = ++s_checked; checked % 100000 == 0)
+      Log("[settings] %llu kept numbers compared, %llu differ\n", static_cast<unsigned long long>(checked),
+          static_cast<unsigned long long>(s_differ.load()));
+  }
+  held.at.store(u64{edition} << 32 | static_cast<u32>(value), std::memory_order_relaxed);
+  return value;
 }
 
 void SettingSet(SettingFile file, const char* section, const char* key, int value, bool boolean)

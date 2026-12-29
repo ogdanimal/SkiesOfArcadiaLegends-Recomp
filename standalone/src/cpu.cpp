@@ -4,8 +4,12 @@
 #include "dolphin_state.h"
 #include "dsp_wait.h"
 #include "host.h"
+#include "cacheloop.h"
 #include "copyloop.h"
+#include "partsearch.h"
+#include "reverbloop.h"
 #include "vertexloop.h"
+#include "dsphle/sound_blocks.h"
 #include "state.h"
 
 #include "StaticRecompABI.h"
@@ -426,6 +430,18 @@ constexpr u32 LC_BASE = 0xE0000000u;
 bool s_quit = false;
 u32 s_idle_pc = 0;
 FrameWait s_wait;
+// The places the main loop looks for by their address, as one bit each (by the address's low 14 bits, so another place may share one:
+// then the loop looks as before). SKIES_PLACES_FILTER=0: every bit set.
+struct SpecialPlaces
+{
+  std::array<u64, 64> rows{};
+  void Add(u32 pc)
+  {
+    if (pc)
+      rows[pc >> 8 & 63] |= 1ull << (pc >> 2 & 63);
+  }
+  bool Maybe(u32 pc) const { return rows[pc >> 8 & 63] >> (pc >> 2 & 63) & 1; }
+} s_special;
 u64 s_wait_skips = 0;
 bool s_external_asserted = false;
 bool s_decrementer_pending = false;
@@ -1130,7 +1146,8 @@ void DecrementerWritten()
     Schedule(EV_DEC, static_cast<u64>(value) * TIMER_RATIO, DecrementerDue);
 }
 
-static void WatchChanged(u32 pc, u32 address)
+// (kept out of Watch: with it the compiler made every dispatch a call)
+SKIES_RARE static void WatchChanged(u32 pc, u32 address)
 {
   static u32 last = Read32(address);
   static int logged = 0;
@@ -1237,11 +1254,12 @@ struct LoadWait
     return true;
   }
 };
-// Its places: a 64-bit filter first, as the main loop asks at every return of a function
+// Its places: two 64-bit filters first, as the main loop asks at every return of a function. (One alone let about a
+// quarter of them through to the search.)
 struct LoadWaits
 {
   u32 places[16] = {};
-  u64 filter = 0;
+  u64 filter = 0, filter_high = 0;
   u32 asks[2] = {}, queue = 0, card = 0;
 
   // The game patch's unpack_wait (unpack.c): it moves with the patch, so from the game's call to it (USA 0x801C6DF0) to the
@@ -1284,14 +1302,15 @@ struct LoadWaits
     card = option && std::string_view(option) == "0" ? 0 : disc.reset_look;
     queue = disc.sound_queue;
     filter = 1ull << (queue >> 2 & 63);
+    filter_high = 1ull << (queue >> 8 & 63);
     for (const u32 pc : places)
-      filter |= 1ull << (pc >> 2 & 63);
+      filter |= 1ull << (pc >> 2 & 63), filter_high |= 1ull << (pc >> 8 & 63);
   }
 
   // c.lr == pc: just back from the call before it
   bool At(const CPUState& c, u32 pc) const
   {
-    if (!(filter >> (pc >> 2 & 63) & 1))
+    if (!(filter >> (pc >> 2 & 63) & filter_high >> (pc >> 8 & 63) & 1))
       return false;
     if (pc == queue)
       return true;
@@ -1463,6 +1482,39 @@ void DispatchCopy(CPUState& c, u32 pc, copyloop::Loop* copy)
   c.program_exception = 0;
 }
 
+// A dispatch at cacheloop.h's loop that the module does itself: the first one, the last one of a range, all with verify
+#if defined(_MSC_VER) && !defined(__clang__)
+__declspec(noinline)
+#else
+__attribute__((noinline))
+#endif
+void DispatchCacheLines(CPUState& c, u32 pc)
+{
+  const u32 address = c.gpr[3], count = c.ctr;
+  const bool check = cacheloop::mode == 2 && cacheloop::Whole(c);
+  CPUState want;
+  if (check)
+  {
+    std::memcpy(&want, &c, sizeof(want));
+    cacheloop::Turn(want, cacheloop::turns);
+    want.downcount = c.downcount - static_cast<s64>(cacheloop::cycles);
+  }
+  if (!s_module->dispatch(&c, pc))
+    Fatal("no recompiled code at %08x\n", pc);
+  const s64 charge = -c.downcount;
+  cacheloop::Learn(address, count, c, charge);
+  if (check)
+  {
+    ++cacheloop::checked;
+    if (std::memcmp(&want, &c, sizeof(want)) && ++cacheloop::errors <= 4)
+      Log("[cacheloop] differs: from %08x, %u lines left; now %08x, %u, pc %08x\n", address, count, c.gpr[3], c.ctr, c.pc);
+  }
+  c.downcount = 0;
+  Charge(c, charge > 0 ? static_cast<u64>(charge) : 1);
+  c.exception = 0;
+  c.program_exception = 0;
+}
+
 // SKIES_VERTEX_LOOP=verify: a dispatch where vertexloop.h could take over
 #if defined(_MSC_VER) && !defined(__clang__)
 __declspec(noinline)
@@ -1483,11 +1535,146 @@ void CheckVertices(CPUState& c, u32 pc)
   c.program_exception = 0;
 }
 
+// SKIES_PART_SEARCH=verify: a dispatch where partsearch.h could take over
+#if defined(_MSC_VER) && !defined(__clang__)
+__declspec(noinline)
+#else
+__attribute__((noinline))
+#endif
+void CheckPartSearch(CPUState& c, u32 pc)
+{
+  partsearch::Check check;
+  check.Predict(c, g_ram);
+  if (!s_module->dispatch(&c, pc))
+    Fatal("no recompiled code at %08x\n", pc);
+  check.Compare(c, g_ram);
+  const s64 charge = -c.downcount;
+  c.downcount = 0;
+  Charge(c, charge > 0 ? static_cast<u64>(charge) : 1);
+  c.exception = 0;
+  c.program_exception = 0;
+}
+
+// SKIES_REVERB_LOOP=verify: a dispatch at the reverb's loop, or the second one of a go
+#if defined(_MSC_VER) && !defined(__clang__)
+__declspec(noinline)
+#else
+__attribute__((noinline))
+#endif
+void CheckReverb(CPUState& c, u32 pc)
+{
+  if (pc == reverbloop::place.top)
+    reverbloop::check.Predict(c, g_ram);
+  if (!s_module->dispatch(&c, pc))
+    Fatal("no recompiled code at %08x\n", pc);
+  const s64 charge = -c.downcount;
+  c.downcount = 0;
+  reverbloop::check.Compare(c, g_ram, charge);
+  Charge(c, charge > 0 ? static_cast<u64>(charge) : 1);
+  c.exception = 0;
+  c.program_exception = 0;
+}
+
+// The reverb's whole goes from its loop's top, as many as lie before the next event: the number of dispatches they stand for
+#if defined(_MSC_VER) && !defined(__clang__)
+__declspec(noinline)
+#else
+__attribute__((noinline))
+#endif
+u32 RunReverb(CPUState& c)
+{
+  reverb::State state;
+  if (!reverb::Take(c, g_ram, state))
+  {
+    ++reverbloop::declined;
+    return 0;
+  }
+  reverb::Written written;
+  u32 done = 0;
+  while (g_cycles < g_next_event)
+  {
+    const reverb::Go go = reverb::Plan(state, reverbloop::place);
+    if (!go.slices)
+      break;
+    // The event may not lie between the two slices: the module would let it in there
+    const u64 first = g_overclock == 1.0f ? go.cycles[0] : (s_overclock_left + go.cycles[0] * OverclockShare()) >> 32;
+    if (go.slices == 2 && g_cycles + first >= g_next_event)
+      break;
+    if (!reverb::Do(state, go, written))
+    {
+      ++reverbloop::declined;
+      break;
+    }
+    for (u32 i = 0; i < go.slices; ++i)
+      Charge(c, go.cycles[i]);
+    done += go.slices;
+    ++reverbloop::goes;
+  }
+  if (done)
+    reverb::Give(c, g_ram, state);
+  reverbloop::dispatches += done;
+  reverbloop::turns += state.turns;
+  return done;
+}
+
+// One dispatch of the module, as it is
+inline void RunModule(CPUState& c, u32 pc)
+{
+  if (!s_module->dispatch(&c, pc))
+    Fatal("no recompiled code at %08x\n", pc);
+  Watch(pc);
+
+  // The module's per-block cycle charges, at least one cycle per dispatch.
+  const s64 charge = -c.downcount;
+  c.downcount = 0;
+  Charge(c, charge > 0 ? static_cast<u64>(charge) : 1);
+
+  // The module already moved pc/msr/srr to the vector; the flags only report it.
+  c.exception = 0;
+  c.program_exception = 0;
+
+  // The scheduler's idle spin (game ini StaticRecompIdlePC): nothing can change until the next
+  // event, so time jumps there. After a dispatch, not before: the spin's own code checks the run
+  // queue (an interrupt may have readied a thread) and turns interrupts on.
+  if (c.pc == s_idle_pc && s_idle_pc != 0 && g_next_event > g_cycles && g_next_event != ~0ull)
+    SkipTo(c, g_next_event);
+}
+
+// Every place the main loop looks for by its address
+void AddPlaces(const TuningDisc& disc, const LoadWaits& waits)
+{
+  const char* env = std::getenv("SKIES_PLACES_FILTER");
+  if (env && env[0] == '0')
+    s_special.rows.fill(~0ull);
+  for (const u32 pc : {s_wait.head, s_wait.loader, s_wait.after_loader, disc.poll, waits.queue, copyloop::SEARCH, cacheloop::top,
+                       reverbloop::place.top, reverbloop::place.edge, vertexloop::edge})
+    s_special.Add(pc);
+  for (const u32 pc : disc.dsp_wait)
+    s_special.Add(pc);
+  for (const u32 pc : disc.music_wait)
+    s_special.Add(pc);
+  for (const u32 pc : waits.places)
+    s_special.Add(pc);
+  for (const copyloop::Loop& loop : copyloop::loops)
+    s_special.Add(loop.pc);
+  for (const u32 pc : vertexloop::tops)
+    s_special.Add(pc);
+  if (partsearch::start)
+  {
+    s_special.Add(partsearch::start);
+    s_special.Add(partsearch::start + partsearch::TOP);
+  }
+}
+
 void RunCpu()
 {
   CPUState& c = g_cpu;
   copyloop::Setup();
+  cacheloop::Setup();
+  partsearch::Setup();
   vertexloop::Setup();
+  reverbloop::Setup();
+  dsphle::soundblocks::Setup();
   if (s_module->on_state_loaded)
     s_module->on_state_loaded(&c);
   u64 pollTick=0,pollRuns=0,pollEnd=0,pollStride=0,folded=0;
@@ -1500,6 +1687,7 @@ void RunCpu()
   waits.Setup(disc);
   if (FindTuningDisc(ModuleGameId()))
     LogPlaces(disc, waits);
+  AddPlaces(disc, waits);
   u64 dispatches = 0;
   while (!s_quit)
   {
@@ -1526,6 +1714,14 @@ void RunCpu()
     {
       RunVector(pc);
       Watch(pc);
+      continue;
+    }
+
+    // None of the places below: nearly every one of the millions of dispatches a second
+    if (!s_special.Maybe(pc)) [[likely]]
+    {
+      RunModule(c, pc);
+      ++dispatches;
       continue;
     }
 
@@ -1660,6 +1856,30 @@ void RunCpu()
       continue;
     }
 
+    // [cacheloop.h] The drawing buffer out of the cache, the same way
+    if (pc == cacheloop::top && !s_watch_address)
+    {
+      const u32 most = cacheloop::mode == 1 && g_next_event > g_cycles && g_next_event != ~0ull ? cacheloop::Whole(c) : 0;
+      if (most)
+      {
+        u32 done = 0;
+        do
+        {
+          Charge(c, cacheloop::cycles);
+          ++done;
+        } while (done < most && g_cycles < g_next_event);
+        cacheloop::Turn(c, done * cacheloop::turns);
+        dispatches += done;
+        ++cacheloop::goes;
+        cacheloop::dispatches += done;
+        continue;
+      }
+      DispatchCacheLines(c, pc);
+      ++dispatches;
+      Watch(pc);
+      continue;
+    }
+
     // [vertexloop.h] The model vertices' loops, the same way
     if (vertexloop::Here(pc) && !s_watch_address)
     {
@@ -1685,25 +1905,53 @@ void RunCpu()
       }
     }
 
-    if (!s_module->dispatch(&c, pc))
-      Fatal("no recompiled code at %08x\n", pc);
+    // [partsearch.h] A body part's question in a fight. One dispatch for one of the module's, so no event is passed.
+    if (partsearch::Here(pc) && !s_watch_address)
+    {
+      if (partsearch::mode == 1)
+      {
+        if (const u32 cycles = partsearch::Once(c, g_ram))
+        {
+          Charge(c, cycles);
+          ++dispatches;
+          ++partsearch::dispatches;
+          continue;
+        }
+        ++partsearch::left;
+      }
+      else
+      {
+        CheckPartSearch(c, pc);
+        ++dispatches;
+        continue;
+      }
+    }
+
+    // [reverbloop.h] The sound driver's reverb, the same way
+    if (pc == reverbloop::place.top && !s_watch_address)
+    {
+      if (reverbloop::mode == 1 && g_next_event > g_cycles && g_next_event != ~0ull)
+        if (const u32 done = RunReverb(c))
+        {
+          dispatches += done;
+          continue;
+        }
+      if (reverbloop::mode == 2)
+      {
+        CheckReverb(c, pc);
+        ++dispatches;
+        continue;
+      }
+    }
+    else if (reverbloop::check.armed && pc == reverbloop::place.edge)
+    {
+      CheckReverb(c, pc);
+      ++dispatches;
+      continue;
+    }
+
+    RunModule(c, pc);
     ++dispatches;
-    Watch(pc);
-
-    // The module's per-block cycle charges, at least one cycle per dispatch.
-    const s64 charge = -c.downcount;
-    c.downcount = 0;
-    Charge(c, charge > 0 ? static_cast<u64>(charge) : 1);
-
-    // The module already moved pc/msr/srr to the vector; the flags only report it.
-    c.exception = 0;
-    c.program_exception = 0;
-
-    // The scheduler's idle spin (game ini StaticRecompIdlePC): nothing can change until the next
-    // event, so time jumps there. After a dispatch, not before: the spin's own code checks the run
-    // queue (an interrupt may have readied a thread) and turns interrupts on.
-    if (c.pc == s_idle_pc && s_idle_pc != 0 && g_next_event > g_cycles && g_next_event != ~0ull)
-      SkipTo(c, g_next_event);
   }
   Log("[mapfold] %llu trips\n", static_cast<unsigned long long>(folded));
   Log("[copyloop] mode %d: %u and %u bytes a dispatch, %llu dispatches in %llu goes; %llu checked, %llu differ\n", copyloop::mode,
@@ -1731,6 +1979,23 @@ void RunCpu()
     if (n[6])
       Log("[vertices] the first difference: kind %llu, routine %08llx, %llu vertices\n", n[7], n[8], n[9]);
   }
+  Log("[reverbloop] mode %d at %08x: %llu turns, %llu dispatches in %llu goes; %llu declined; %llu checked, %llu differ\n",
+      reverbloop::mode, reverbloop::place.top, static_cast<unsigned long long>(reverbloop::turns),
+      static_cast<unsigned long long>(reverbloop::dispatches), static_cast<unsigned long long>(reverbloop::goes),
+      static_cast<unsigned long long>(reverbloop::declined), static_cast<unsigned long long>(reverbloop::checked),
+      static_cast<unsigned long long>(reverbloop::errors));
+  Log("[cacheloop] mode %d at %08x: %u lines a dispatch, %llu dispatches in %llu goes; %llu checked, %llu differ\n",
+      cacheloop::mode, cacheloop::top, cacheloop::turns, static_cast<unsigned long long>(cacheloop::dispatches),
+      static_cast<unsigned long long>(cacheloop::goes), static_cast<unsigned long long>(cacheloop::checked),
+      static_cast<unsigned long long>(cacheloop::errors));
+  Log("[partsearch] mode %d at %08x: %llu dispatches, %llu entries, the longest list %u; %llu left; %llu checked, %llu differ\n",
+      partsearch::mode, partsearch::start, static_cast<unsigned long long>(partsearch::dispatches),
+      static_cast<unsigned long long>(partsearch::entries), partsearch::longest, static_cast<unsigned long long>(partsearch::left),
+      static_cast<unsigned long long>(partsearch::checked), static_cast<unsigned long long>(partsearch::errors));
+  Log("[soundblocks] mode %d: %llu pieces with %llu samples, %llu samples alone; %llu checked, %llu differ\n",
+      dsphle::soundblocks::mode, static_cast<unsigned long long>(dsphle::soundblocks::pieces),
+      static_cast<unsigned long long>(dsphle::soundblocks::samples), static_cast<unsigned long long>(dsphle::soundblocks::singles),
+      static_cast<unsigned long long>(dsphle::soundblocks::checked), static_cast<unsigned long long>(dsphle::soundblocks::errors));
   Log("[copyloop] heap search: %llu dispatches in %llu goes\n", static_cast<unsigned long long>(copyloop::search_dispatches),
       static_cast<unsigned long long>(copyloop::search_goes));
   Log("[places] in use: the edge %llu by the patch, %llu by us; cuts held %llu in scenes, %llu in battles\n",

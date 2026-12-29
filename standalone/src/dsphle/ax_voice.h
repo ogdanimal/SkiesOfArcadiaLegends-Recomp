@@ -24,6 +24,7 @@
 #include "dsphle/ax.h"
 #include "dsphle/ax_structs.h"
 #include "dsphle/hle_common.h"
+#include "dsphle/sound_blocks.h"
 
 namespace host::dsphle
 {
@@ -337,18 +338,15 @@ u32 ResampleAudio(InputCallback&& input_callback, s16* output, u32 count, s16* l
   return curr_pos;
 }
 
-// Read <count> input samples from ARAM, decoding and converting rate
-// if required.
-void GetInputSamples(HLEAccelerator* accelerator, PB_TYPE& pb, s16* samples, u16 count,
-                     const s16* coeffs)
+// The rest of GetInputSamples, over what gives the input samples
+template <typename InputCallback>
+void ConvertInputSamples(HLEAccelerator* accelerator, PB_TYPE& pb, s16* samples, u16 count,
+                         const s16* coeffs, InputCallback&& input_callback)
 {
-  AcceleratorSetup(accelerator, &pb);
-
   if (coeffs)
     coeffs += pb.coef_select * 0x200;
-  u32 curr_pos = ResampleAudio([accelerator](u32) { return AcceleratorGetSample(accelerator); },
-                               samples, count, pb.src.last_samples, pb.src.cur_addr_frac,
-                               HILO_TO_32(pb.src.ratio), pb.src_type, coeffs);
+  u32 curr_pos = ResampleAudio(input_callback, samples, count, pb.src.last_samples,
+                               pb.src.cur_addr_frac, HILO_TO_32(pb.src.ratio), pb.src_type, coeffs);
   pb.src.cur_addr_frac = (curr_pos & 0xFFFF);
 
   // Update current position, YN1, YN2 and pred scale in the PB.
@@ -357,6 +355,73 @@ void GetInputSamples(HLEAccelerator* accelerator, PB_TYPE& pb, s16* samples, u16
   pb.adpcm.yn1 = accelerator->GetYn1();
   pb.adpcm.yn2 = accelerator->GetYn2();
   pb.adpcm.pred_scale = accelerator->GetPredScale();
+}
+
+// [sound_blocks.h] How many input samples ResampleAudio will ask for: exactly those are read ahead, as the voice's place goes back to the
+// game. 0: none, or a voice for the old way.
+u32 SamplesToReadAhead(const PB_TYPE& pb, u16 count)
+{
+  if (soundblocks::mode == 0 || pb.audio_addr.sample_format != 0 || count > MAX_SAMPLES_PER_FRAME || !HostAram())
+    return 0;
+  if (pb.src_type != SRCTYPE_POLYPHASE && pb.src_type != SRCTYPE_LINEAR)
+    return count;
+  const u32 ratio = HILO_TO_32(pb.src.ratio);
+  return ratio > soundblocks::MOST_RATIO << 16 ? 0 : (pb.src.cur_addr_frac + ratio * count) >> 16;
+}
+
+void GetInputSamplesOneByOne(HLEAccelerator* accelerator, PB_TYPE& pb, s16* samples, u16 count,
+                             const s16* coeffs)
+{
+  AcceleratorSetup(accelerator, &pb);
+  ConvertInputSamples(accelerator, pb, samples, count, coeffs,
+                      [accelerator](u32) { return AcceleratorGetSample(accelerator); });
+}
+
+void GetInputSamplesAhead(HLEAccelerator* accelerator, PB_TYPE& pb, s16* samples, u16 count,
+                          const s16* coeffs, u32 wanted)
+{
+  AcceleratorSetup(accelerator, &pb);
+  s16 ahead[MAX_SAMPLES_PER_FRAME * soundblocks::MOST_RATIO];
+  accelerator->ReadSamples(pb.adpcm.coefs, HostAram(), HostAramSize(), ahead, wanted);
+  ConvertInputSamples(accelerator, pb, samples, count, coeffs, [&ahead](u32 i) { return ahead[i]; });
+}
+
+// SKIES_SOUND_BLOCKS=verify: ahead on a copy of the voice, then the old way on the voice itself
+void CheckInputSamples(HLEAccelerator* accelerator, PB_TYPE& pb, s16* samples, u16 count,
+                       const s16* coeffs, u32 wanted)
+{
+  static HLEAccelerator other;
+  PB_TYPE copy = pb;
+  s16 ahead[MAX_SAMPLES_PER_FRAME];
+  const u32 place = HILO_TO_32(pb.audio_addr.cur_addr);
+  other.SetInput(accelerator->GetInput());
+  GetInputSamplesAhead(&other, copy, ahead, count, coeffs, wanted);
+  GetInputSamplesOneByOne(accelerator, pb, samples, count, coeffs);
+
+  ++soundblocks::checked;
+  const bool same_samples = std::memcmp(ahead, samples, count * sizeof(s16)) == 0;
+  const bool same_voice = std::memcmp(&copy, &pb, sizeof(pb)) == 0;
+  const bool same_state = other.SameState(*accelerator);
+  if ((!same_samples || !same_voice || !same_state) && ++soundblocks::errors <= 8)
+    Log("[soundblocks] differs: samples %s, voice %s, state %s; from %08x, loop %08x, end %08x, %u wanted, now %08x for %08x\n",
+        same_samples ? "same" : "not", same_voice ? "same" : "not", same_state ? "same" : "not", place,
+        other.GetStartAddress(), other.GetEndAddress(), wanted, other.GetCurrentAddress(),
+        accelerator->GetCurrentAddress());
+  other.acc_pb = nullptr;
+}
+
+// Read <count> input samples from ARAM, decoding and converting rate
+// if required.
+void GetInputSamples(HLEAccelerator* accelerator, PB_TYPE& pb, s16* samples, u16 count,
+                     const s16* coeffs)
+{
+  const u32 wanted = SamplesToReadAhead(pb, count);
+  if (wanted == 0)
+    GetInputSamplesOneByOne(accelerator, pb, samples, count, coeffs);
+  else if (soundblocks::mode == 2)
+    CheckInputSamples(accelerator, pb, samples, count, coeffs, wanted);
+  else
+    GetInputSamplesAhead(accelerator, pb, samples, count, coeffs, wanted);
 }
 
 s16 ClampS16(s64 sample)

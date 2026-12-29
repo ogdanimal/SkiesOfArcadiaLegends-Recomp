@@ -200,6 +200,7 @@ in the decomp's `docs/camera.md`. B + X + Start held for half a second is the ga
 | `Encounters` | percent of the encounter chance: 0, 25, 50, 100, 200, 400 (100) | `SkiesMenu.cpp` -> `qol_input` (0x80002EA0) |
 | `Exp`, `Gold`, `MagicExp` | percent of what battles give: 0, 50, 100, 200, 300, 400 (100) | same |
 | `ItemDrops` | percent of the chance that a beaten enemy leaves an item: 100, 500 = more often, 10000 = always (100); the new engine only | `menu.cpp` `qol::WriteDrops` (*Item drops*, at the end) |
+| `WorldView` | 1 = the world map is drawn from almost twice as far, 0 = the game's (0); the new engine only | `menu.cpp` `qol::WriteWorldView` (*World map view*, at the end) |
 | `BattleSpeed` | 1-4 (1) | same |
 | `FieldSpeed` | percent: 100, 150, 200, 300 (100) | same (ws26: `QOL_SPEED_FIELD` and the speed in quarters in the speed word) |
 | `Invincible` | 0 / 1 (0) | same |
@@ -225,7 +226,7 @@ every boot, so a change in game is written back there too. Any key can be set fr
 windows: a rounded navy window over the dimmed game, **tabs** Saves (Save state, Load state, Auto-save),
 Graphics (Picture, HUD, Frame rate, Resolution 1 / 2 / 3 / 4 / 6x, Anti-aliasing = the backend's MSAA modes,
 Texture filtering, Anisotropic filtering, Scaling (since 2026-10-21, *Texture filtering, anisotropic
-filtering, scaling*), HD textures (since 2026-10-17; Off with a hint until a pack is imported), V-Sync, Show FPS), Gameplay (Camera, Battle speed, Field speed, Encounters, Hold B, EXP, Gold, Magic EXP, Item drops, Invincible),
+filtering, scaling*), HD textures (since 2026-10-17; Off with a hint until a pack is imported), V-Sync, Show FPS), Gameplay (Camera, Battle speed, Field speed, Encounters, Hold B, EXP, Gold, Magic EXP, Item drops, World map view, Invincible),
 Language (since 2026-10-18; the European disc's four, a second A restarts the game in a new one), Sound (Volume), Dreamcast (since 2026-10-20: Music once a Dreamcast disc is imported, Uncensored once the game has converted files), Controls
 (Stick dead zone, Rumble, Button mapping since 0.10); each row a label, a value box (the selected one gold-edged
 with arrows) and the launchers' one-line description; a hint line for the selected row. **L / R** (digital,
@@ -547,7 +548,7 @@ SDL's own environment is case-sensitive, Windows spells it `windir`). **Settings
 window over the dimmed home screen, tabs **Graphics** (Picture, Frame rate, Anti-aliasing, V-Sync; since 2026-10-21 also Texture
 filtering, Anisotropic filtering, Scaling),
 **Display** (Screen windowed / fullscreen, Resolution, Show FPS, FPS in title bar, Graphics backend),
-**Gameplay** (Camera, Battle speed, Field speed, Encounters, Hold B, EXP, Gold, Magic EXP, Item drops, Invincible), **Language** (since
+**Gameplay** (Camera, Battle speed, Field speed, Encounters, Hold B, EXP, Gold, Magic EXP, Item drops, World map view, Invincible), **Language** (since
 2026-10-18: English / Deutsch / Français / Español with the European disc, else a line saying the USA disc
 is English only), **Sound** (Volume), **Dreamcast** (since 2026-10-20: Music, Import a Dreamcast disc..., Remove, Intro music, Uncensored with its conversion state: *Dreamcast music*, *Uncensored*),
 **Controls** (Controller: picking one moves controller 1 to it and keeps the bindings; a table of
@@ -6140,10 +6141,15 @@ imitated there: `MODERNGEKKO_NO_FMA3=1`, and FMA and AVX2 off in glibc. Medians.
 - **Trap:** 100 % for the first entry would take the rare second one away. So each entry keeps its share: 3 % and 1 % become 76 % and 24 %.
 - The game uses only the chance's low byte. The high one keeps the game's own number, so Normal puts everything back, also in a save state. An older version that loads a state from
   the middle of such a fight keeps the raised chances until the area's files are loaded anew.
-- The results screen has room for three different items; a fourth is lost, as in the game. Ship battles have a table of their own and stay as they are.
+- The results screen has room for three different items; a fourth is lost, as in the game.
 - The game's four entries were read from three discs: 664 records, the same on each. `ScaleDrops` was tried with all of them: no item gets rarer. **[not run]:** a fight.
 - Log, once a fight while it isn't Normal: `[drops] Always: unit 4: item 240 3% > 76%, item 258 1% > 100%`. The second number counts only when the first roll fails, so 100 % there means 24 %.
   Enemies of one kind share a record and stand there once.
+- **Ship battles (2026-12-29):** a ship has up to three items, each rolled for itself by one of eight rules (list at USA `802E5D50`, EU `802E4A10`, JP `802E5870`): always, 1, 10, 20 or 50 %, our own ship's
+  state, or a crew member on duty. `qol::WriteShipDrops` puts the rule nearest to the setting into the four chance places while a ship battle runs, and the game's own list back outside. 45 ships: 50 items are
+  sure, 15 need Kalifa or Osman on duty, 13 go by chance. More often and Always differ for one of them.
+  - A save state from the middle of a ship battle holds the changed list. An older version that loads it keeps those 13 items frequent until the game is started anew.
+  - Log: `[drops] ship battle, Always: 1% > 100% 10% > 100% 20% > 100% 50% > 100%`. The list was read from three discs. **[not run]** yet.
 - Android 7 and 8 use the older engine and have no such row.
 
 ## A speed profile that doesn't fit stops the build (2026-12-28)
@@ -6197,3 +6203,123 @@ imitated there: `MODERNGEKKO_NO_FMA3=1`, and FMA and AVX2 off in glibc. Medians.
   - Cost while turning in the town: less than equal runs differ among themselves.
 - A new piece larger than a quarter of its distance still stands at its new place (`MoveNewcomers`): seen only behind the camera.
 - **[not run]** Europe, Japan, Windows, Linux, macOS; a fade in a cutscene.
+
+## Less work in our own program (2026-12-29)
+- On a phone in a fight our own library takes about a quarter of the game's thread (Thor, 24.7 %), the main loop 8.6 % and the sound 4.9 % of it.
+- Android: `libskies.so` is linked with `-Bsymbolic`. A shared library calls its own functions through a table otherwise; the other systems have a normal program.
+- `LoadWaits::At` (cpu.cpp) has a second quick filter. 16 places in one filter of 64 bits let about one return in four through to a search in the list, for nothing.
+- **The cache loop (`cacheloop.h`):** once a picture the game throws its drawing buffer of 1.5 MB out of the data cache: 47,088 turns, 368 dispatches, 1.25 % of the game's thread in that fight. No cache is
+  modelled here, so whole dispatches are done at once, as in `copyloop.h`: same registers, cycles and number of dispatches. Places USA `80232E54`, EU `802360F4`, JP `802329D8`, their words are checked first.
+  `SKIES_CACHE_LOOP=0`: off; `=verify`: each dispatch compared with the module's own.
+- All of them give the same results by design. **[not run]** yet.
+
+## 60 fps in fights: the camera says itself whether it glides (2026-12-29)
+- Between two fighters who stand far apart (a fight on the world map) the order camera's glide begins with a step of up to a quarter of the distance. By the numbers that was a cut, and the step after it
+  counted as from rest too: 5 and 6 pictures in a row without an in-between (old log `cm-wm`). Its jumps can be smaller than any swing (6 to 27 degrees) and were blended.
+- `NextOrderStep` (interp60.cpp) reads the camera's own notes: `battle_camera` + 0x44 is its view, a pointer at +0x6C there leads to them: +0x00 what it is busy with (1 = orders), +0x02 the fighter, +0x08 the
+  angle, +0x2C the steps left of a glide, +0x30 the stage. The steps count only in stages 2 and 3 of orders. The same on three discs. What stands there at a picture's end belongs to the next picture.
+- A glide step is a cut only over 75 degrees; a jump is one from 2 degrees or 3 % of the distance on. `SKIES_INTERP_ORDER_CAMERA=0`: as before. `SKIES_INTERP_CUT_LOG=1` ends its lines with `order` 0, 1 (glide) or 2 (jump).
+- **[not run]** yet.
+
+## Smooth edges on leaves and fences with anti-aliasing (`recompcore-aurora-cutout-edges.patch`, 2026-12-29)
+- Leaves, fences and ropes are flat pictures with holes. Anti-aliasing smooths a polygon's own edges only; inside it the shader ran once a pixel.
+- Two kinds are drawn. Some ask for an alpha of 0x80 or more: the test took or dropped whole pixels. Most (the slim jungle leaves) ask for more than 0, blend, and write depth: a faint pixel at the rim kept what is drawn later out of the whole pixel.
+- With more than one sample, a draw that has an alpha test and writes depth now runs its shader for every sample (`@interpolate(perspective, sample)` in place of `centroid`): each sample has its own alpha, test and depth.
+- It follows from the pipeline's own fields, so the stored list and its keys don't change, and a change during play works. Without anti-aliasing the shaders' text is the same as before.
+- It costs the graphics chip time, only with anti-aliasing. OpenGL stays as it was. `AURORA_CUTOUT_EDGES=0`: as before.
+- A first try set the sample mask from the alpha, for a limit of 0x40 or more only: hardly a leaf changed.
+- **[not run]** yet.
+
+## The sound driver's reverb in the program (`reverb.h`, `reverbloop.h`, 2026-12-29)
+- The loop over one channel's samples (USA 80286124, Europe 80288910, Japan 80285BD4) takes 3.7 % of the game's thread on the Thor. It is found by a hash of its 102 words, the same on the three discs.
+- As in `vertexloop.h`: whole goes from the loop's top to its top are done at once, 7 samples and two time slices (USA, Europe) or 4 samples and one (Japan), with the same registers, memory, cycles and number of
+  dispatches. No go passes an event, and none is done when an event lies between its two slices.
+- A number that is neither zero nor between 2^-40 and 2^40, or a sum that x86 might round differently, takes the whole go back; the module does it.
+- `SKIES_REVERB_LOOP=0`: off; `=verify`: each go against the module's own. Log at the end: `[reverbloop]`.
+- **[not run]** yet.
+
+## Sharp letters without a texture pack, a trial (`sharp_text.cpp`, issue 29, 2026-12-29)
+- The game writes its text with pictures of 24x24 points from `FontData`, two narrow letters in each. `SKIES_SHARP_TEXT=1` draws the same letters from the program's own font (DejaVu Sans) for the picture's height,
+  `=2` to `=10` at that many times the size, and hands them to Aurora's texture replacement, below a texture pack's. Off without it.
+- Each letter stands where the game's stands in its box of 12x24, so widths and line breaks stay. What hangs below the line (g, p, Q) is made shorter where the box ends. Only the narrow letters; only the three discs' own `FontData` (by hash), as a translation's may hold other signs.
+- Not reached: painted texts (the command wheel, headings of the camp menu, the big damage digits), kana and kanji.
+- To find out: the look in play, and what the search for replacements costs on a phone. The log: `[letters]`.
+- **[not run]** yet.
+- The capital I (and Ì Í Î Ï) gets the bars that the game's has and our font's lacks: 6 points wide, 2 thick. Without them "Item" began like an l (seen on the Pocket 5, both discs). **[not run]** yet.
+
+## A full store says so (`recompcore-aurora-store-sizes.patch`, 2026-12-29)
+- Each picture has fixed stores for vertices (12 MB), uniforms (24), indices (8) and storage (8). One that runs over ends the program; the log had only `[crash] abort()`. Now it says how much was needed.
+- From more than half on, the log names the store and its size, once for each further eighth. Whether a scene of the game comes near is **not known** yet.
+- **[not run]** yet.
+
+## "Who wants this part's place?" in the program (`partsearch.h`, 2026-12-29)
+- In a fight the game asks for every body part whether an effect or a weapon wants its place (USA 8007629C, Europe 800765B0, Japan 800762E4), through a pointer, so each question is a dispatch of its own. It walks a
+  list and nearly always finds nobody: 1.35 % of the game's thread on the Thor.
+- The program answers "nobody" itself, with the same registers, stack words and cycles, one dispatch for one. Somebody found, or anything out of the ordinary: the module does it. Found by a hash, the same on the three discs.
+- `SKIES_PART_SEARCH=0`: off; `=verify`: each one against the module's. The log: `[partsearch]`, with the longest list.
+- Recording the compiler's speed profiles: `SKIES_CACHE_LOOP=0`, `SKIES_REVERB_LOOP=0` and `SKIES_PART_SEARCH=0` as well as the older switches, or the modules' own routines count as never used.
+- **[not run]** yet.
+
+## One look instead of thirty in the main loop (`SpecialPlaces`, `cpu.cpp`, 2026-12-29)
+- `RunCpu` compared every dispatch's address with some forty places (waits, the loops the program does itself). It takes 5.7 % of the game's thread on the Thor, `LoadWaits::At` 1.7 %.
+- Now one bit says whether an address can be one of them; the others, nearly all, go straight to the module. An address that shares a bit takes the old way, so nothing changes but the work.
+- **A new place that `RunCpu` looks for must be added in `AddPlaces`, or it is never found.**
+- `SKIES_PLACES_FILTER=0`: as before. Proof: the same run with and without ends with the same dispatches and cycles, and the same counts in every line of the log's end.
+- **[not run]** yet.
+
+## Sounds decoded in pieces (`sound_blocks.h`, 2026-12-29)
+- All sounds of the game are 4-bit ones, 14 samples to a block. Each sample was a call of `ReadSample` with two more inside: 2.1 % of the game's thread on the Thor, so that is the most this can save.
+- `GetInputSamples` now works out how many samples the voice needs for its millisecond and reads exactly those ahead. `Accelerator::ReadSamples` does them in pieces, up to the sample before a block's last or the
+  sound's last; that one goes through `ReadSample` as before, with the next block's scale, the loop and the end.
+- Other formats, more than 16 samples read for one heard, and places outside the sound memory: the old way.
+- `SKIES_SOUND_BLOCKS=0`: off; `=verify`: each voice's millisecond both ways, the samples, the voice and the decoder's state compared. The log: `[soundblocks]`.
+- `tools/sa-sound-blocks-test.cpp`: made-up voices both ways, without the game.
+- **[not run]** yet.
+
+## Questions that nearly always say no (`SKIES_RARE`, 2026-12-29)
+- On the phone `InterpCommand` saved 15 registers and took 736 bytes of stack for each drawing command before it asked whether a frame is recorded, and `Watch` made each dispatch a call to find that no address is watched: 0.66 and 0.58 % of the game's thread on the Thor.
+- The rare halves are functions of their own now (`RecordCommand`, `WatchChanged`, `TraceCommand`), and the question stays with the caller.
+- `ProcessCommands` looks for the note "who drew this" from where the last command's was, not from the first one each time. The place only grows, so it finds the same.
+- The note goes on to `interp60.cpp` only when it is another one than the last command's, and an empty note after an empty one isn't written: with 60 fps off all of them are.
+- Nothing to switch off: the same steps in the same order. Proof: the same dispatches, cycles, draw-dones and tokens; with 60 fps on the same in-between counters.
+- **[not run]** yet.
+
+## Settings asked every picture keep their number (`SettingHeld`, `settings.cpp`, 2026-12-29)
+- About 30 settings a picture were each looked up in the file's lines by text: 0.14 % of the game's thread on the Thor.
+- Now each place keeps the number with the edition of the settings it came from; `Load`, `Set` and `SettingsInit` make a new edition. The place lies in the key itself (`menu.cpp`), so two keys can't share one.
+- `SKIES_SETTINGS_HELD=0`: as before, `=verify`: both ways compared, `[settings]` in the log.
+- **[not run]** yet.
+
+## Smooth 30 on Windows: the pictures keep the screen's time (`screen_clock_win.cpp`, `refresh_grid.h`, 2026-12-29, a trial)
+- Without V-Sync a picture went up at whatever refresh came next. The game's 29.97 against the screen's 60.025 Hz and our wobble of 0.75 ms gave 27 to 40 pictures a minute that stayed 50 ms (laptop, PresentMon).
+- As on Android: the game takes the screen's rate (here within 0.25 %), and each picture gets a fixed place between two refreshes. The clock is a small thread that waits for the refreshes of the window's screen.
+- `SKIES_FOLLOW_SCREEN`: 0 or unset off, 1 at 30 fps without V-Sync, 2 also with V-Sync, 60 fps and Display refresh. Off above 130 Hz, at 50, 75 and 144 Hz, with Vulkan, hidden or minimised. Android's measuring moved to `refresh_grid.h` and is the same.
+- Open: a variable refresh rate that runs in step with us can't be told apart (way back: 5 minutes off); Linux and macOS have no clock yet.
+- **[not run]** yet.
+
+## The deck's flash at the first fight: a longer shader list (`release/initial_pipeline_cache.db`, 2026-12-29)
+- As the first fight began after an install, the ship's deck was missing for a picture or two: draws whose pipeline isn't ready are left out, and two of them weren't on the shipped list.
+- 134 pipelines from our own runs added, one row each without anti-aliasing (the program puts the player's own count in). 1,644 -> 1,778 rows, the old ones as they were.
+- Pocket 5, empty store, `AURORA_LOG_SKIPPED=1`: old list 2 pictures with draws left out, new list none. The first start takes 36.8 s instead of 35.2 s.
+
+## World map view: the world map from almost twice as far (2026-12-29, off)
+- Menu, launcher and Android settings, **Gameplay**, row **World map view**: Original, Far. `[Skies] WorldView` = 0, 1. Off is the default.
+- Far: land, clouds, birds, scenery and other ships to 2250 instead of 1200, the haze from 420 to 2400 instead of 1280.
+- No game patch and no new files to load: the limits are nine numbers among the game's constants (addresses for the three discs in `WORLD_VIEW_NUMBERS`), read by the world map's things only. The game keeps
+  all land up to 2400 around the ship in memory anyway. `qol::WriteWorldView` changes them on the world map only and puts them back elsewhere; it does nothing when a number is neither the game's nor ours.
+- **Other ships:** the game draws and moves them within the same distance, one number for both. With Far they set out sooner, so one meets them at another place of their path. Fights with them start by the
+  distance to the player as before. Discoveries are seen earlier but found as before; places and random fights don't ask these numbers.
+- **The clock:** a world map frame needs about 15.3 of its 16.7 ms of the emulated processor, and Far adds about a tenth. The 60 fps mode's 1.2x there has room for it; with Far the 30 fps mode gets the same 1.2x.
+  **[not run]:** the fullest places. To count: `SKIES_INTERP_TRACE=1`, `retrace 3 of frame N`; `SKIES_MAP_CLOCK` sets another number.
+- A save state made on the world map with Far holds the numbers. This version puts them right when it loads it; an older one keeps the far view until the game is started anew.
+- `SKIES_POKE` lines for the same addresses no longer work: the setting puts its own numbers back.
+- Log, at each change: `[map] world map view: far (2250)`.
+- **[run]** with pokes instead of this code, on a Windows laptop and a Thor (USA): 1.00x on both. Thor: the game's thread 8.8 % more instructions, the chip 43 -> 48 % busy, no late pictures.
+- **[not run]:** this code, Europe, Japan, weaker phones, other ships between 1200 and 2250.
+
+## Android: the game opened while the last one still ends (2026-12-29)
+- **Seen in the code, not on a device:** SDL runs its main once per process and ends a second start there with `System.exit(0)`. After Quit game the process lives on for a moment, until Android destroys its screen.
+  The launcher then shows "Game in progress", and pressing Continue put the new start into the old process: the app closed without a word.
+- Now `SkiesGameActivity.waitForLastGame` lets the old game end (up to 3 s, if its main still runs), leaves the file `skies-start-again`, and SDL ends the process as before. The launcher finds the file when it comes
+  back (younger than 15 s, once only), waits for the process and starts the game anew, at its title screen.
+- The system log says `started while the last game is still ending`, `the last game has ended`, `starting the game again`. **[not run].**

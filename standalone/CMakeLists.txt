@@ -97,6 +97,7 @@ set(SKIES_STANDALONE_SOURCES
   src/hw_memcard.cpp
   src/hw_ai.cpp
   src/video.cpp
+  src/screen_clock_win.cpp
   src/settings.cpp
   src/menu.cpp
   src/input.cpp
@@ -132,6 +133,9 @@ if(ANDROID)
   add_library(skies-standalone SHARED ${SKIES_STANDALONE_SOURCES})
   set_target_properties(skies-standalone PROPERTIES OUTPUT_NAME skies)
   target_link_libraries(skies-standalone PRIVATE android log)
+  # Calls and variables between our own files go straight, not through the library's tables (14,582 of its 14,995 doors led
+  # back to itself). Every name stays exported: SDL's Java glue and crash reports look them up.
+  target_link_options(skies-standalone PRIVATE -Wl,-Bsymbolic)
   # Custom GPU drivers (Mesa Turnip on Adreno) through libadrenotools, as the Dolphin build loads them (its hook
   # libraries are in the APK already, from Dolphin's build), and the libvulkan.so shim Dawn loads to reach it
   # (src/android_vkshim.c, libskiesvk.so)
@@ -238,7 +242,7 @@ if(SKIES_STANDALONE_AURORA)
   # The HD texture pack import (texture_pack.cpp, the Dolphin build's TexturePackImport.cpp): .zip
   # packs through Dolphin's minizip-ng on Aurora's zlib, .7z packs through the LZMA SDK's decoder
   # (public domain; the repo's lib/lzma-sdk), as VideoCommon/CMakeLists.txt builds them there.
-  target_sources(skies-standalone PRIVATE src/texture_pack.cpp src/hd_textures.cpp)
+  target_sources(skies-standalone PRIVATE src/texture_pack.cpp src/hd_textures.cpp src/sharp_text.cpp)
   # Controller 1's bindings in the Dolphin build's GCPadNew.ini (input.cpp): its expressions and key
   # names, dev's Core/SkiesBindings.cpp as it is
   target_sources(skies-standalone PRIVATE src/skies_bindings/Core/SkiesBindings.cpp)

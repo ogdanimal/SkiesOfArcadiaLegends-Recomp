@@ -108,4 +108,8 @@ aurora-device-motor
 aurora-device-search
 aurora-msaa-in-play
 aurora-msaa-ready
+aurora-cutout-edges
+aurora-store-sizes
 android-item-drops
+android-world-view
+android-second-start

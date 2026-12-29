@@ -30,7 +30,7 @@ index 78953a9..96cedfc 100644
                              "Magic experience from battles, for learning new spells.");
 +#ifdef MODERNGEKKO_STANDALONE_RUNNER
 +                setting_row("Item drops", "##item_drops", item_drops, ITEM_DROP_CHOICES,
-+                            "How often beaten enemies leave an item. Rare items stay rarer. Not for ship battles.");
++                            "How often beaten enemies and ships leave an item. Rare items stay rarer.");
 +#endif
                  setting_row("Invincible", "##invincible", invincible, INVINCIBLE_CHOICES,
                              "Keeps the party's HP and MP full. Press L3 or R3 in game to switch it.");

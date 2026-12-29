@@ -184,6 +184,14 @@ struct Draw
   u32 arrays_begin, arrays_end;
 };
 
+// [Skies] What the battle's own camera (orders, a round's start and end) did for a picture (NextOrderStep)
+enum class OrderStep : u8
+{
+  None,    // nothing special, or an attack's or spell's camera shows
+  Glides,  // one of the ten equal steps to the next fighter: never a cut
+  Jumps,   // it was put somewhere else: a cut, if that is far enough to be seen
+};
+
 struct Frame
 {
   ByteStream stream;
@@ -217,6 +225,7 @@ struct Frame
   // [Skies] The game's own camera of this picture (NoteCamera): the game's mode it belongs to (0 not known), the eye, the
   // direction, and in battle which attack's or spell's camera it is
   u32 camera_mode = 0, shot = 0;
+  OrderStep order = OrderStep::None;
   float eye[3] = {};
   double look[3] = {};
   bool around = false;  // the world map's camera behind the ship, which turns around it: `pivot`
@@ -241,6 +250,7 @@ struct Frame
     has_start = false;
     texture_frame = 0;
     camera_mode = 0, shot = 0;
+    order = OrderStep::None;
     around = view_known = false;
   }
 };
@@ -3873,6 +3883,21 @@ void BuildPlan(const Frame& cur_frame, const Frame& prev_frame, BlendPlan* plan)
       }();
       if (far_cuts && cur_frame.camera_mode == 7)
         plan->cut |= turn > 75.0 || move > 0.25;
+      // The battle's own camera says itself what it did. A glide between two fighters who stand far apart moves by up to a
+      // quarter of the distance in its first step, from rest: taken for a cut, the next step counted as from rest too, 5 or
+      // 6 pictures in a row without an in-between. And its jumps can be smaller than any swing (6 to 27 degrees).
+      // SKIES_INTERP_ORDER_CAMERA=0: by the numbers alone, as before.
+      static const bool order_camera = [] {
+        const char* env = std::getenv("SKIES_INTERP_ORDER_CAMERA");
+        return !env || env[0] != '0';
+      }();
+      if (order_camera && cur_frame.camera_mode == 7 && cur_frame.shot == prev_frame.shot)
+      {
+        if (cur_frame.order == OrderStep::Glides)
+          plan->cut = turn > 75.0;
+        else if (cur_frame.order == OrderStep::Jumps)
+          plan->cut |= turn > 2.0 || move > 0.03;
+      }
       // In every mode, by the game's own two views only (a fit can be wrong). Where the look didn't turn at all the view
       // read was another one (the last picture before a fight): not this. The camera goes on through it, so the step
       // counts as movement for the next picture's rule, not as a cut (the field's would take the rest of a swing for cuts).
@@ -3894,10 +3919,11 @@ void BuildPlan(const Frame& cur_frame, const Frame& prev_frame, BlendPlan* plan)
     }
     static const bool cut_log = std::getenv("SKIES_INTERP_CUT_LOG") != nullptr;  // (a test)
     if (cut_log)
-      Log("[cutlog] %llu have %d angle %.2f part %.4f rest %d cut %d known %d shot %d turn %.3f move %.5f prims %zu\n",
+      Log("[cutlog] %llu have %d angle %.2f part %.4f rest %d cut %d known %d shot %d turn %.3f move %.5f prims %zu order %d\n",
                    static_cast<unsigned long long>(cur_frame.serial), have ? 1 : 0,
                    std::acos(std::clamp(cos_angle, -1.0f, 1.0f)) * 57.29578f, part, rest_before ? 1 : 0, plan->cut ? 1 : 0,
-                   known ? static_cast<int>(cur_frame.camera_mode) : 0, cur_frame.shot != prev_frame.shot ? 1 : 0, turn, move, cur_frame.prims.size());
+                   known ? static_cast<int>(cur_frame.camera_mode) : 0, cur_frame.shot != prev_frame.shot ? 1 : 0, turn, move, cur_frame.prims.size(),
+                   static_cast<int>(cur_frame.order));
     s_stat_camera_cuts += plan->cut ? 1 : 0;
     s_last_serial = cur_frame.serial;
     s_last_part = part;
@@ -5118,11 +5144,69 @@ bool ApplyPlan(const Frame& cur_frame, const Frame& prev_frame, const BlendPlan&
   return enough && !plan.cut;
 }
 
+// [Skies] What the battle's own camera has just done for the next picture. Its view stands in the second place of the
+// camera block (+0x44; an attack's or spell's in the first, +0x40, goes before it), and behind the view a pointer to its
+// notes: what it is busy with, the fighter, the angle around it, the steps left of a glide and where it is in its work.
+// The same offsets on the three discs.
+OrderStep NextOrderStep(const TuningDisc* disc)
+{
+  struct Notes
+  {
+    u32 at = 0;
+    int busy = 0, fighter = 0, stage = 0, steps_left = 0;
+    float around = 0.0f;
+    bool due = false;  // the next step puts it somewhere else
+  };
+  constexpr int ORDERS = 1;                                             // busy with
+  constexpr int GLIDE_ONE = 2, GLIDE_ALL = 3, AT_ONE = 4, AT_ALL = 5;  // the stages of that
+  constexpr float FASTEST = 10.0f;  // degrees: by stick or trigger at most 8.5 a step, more is the reset (L and R)
+  static Notes s_last;
+  const Notes last = std::exchange(s_last, Notes{});
+  const auto in_ram = [](u32 at) { return at >= 0x80003000u && at < 0x817FFF00u && at % 4 == 0; };
+  const u32 view = Read32(disc->battle_camera + 0x44);
+  const u32 at = in_ram(view) ? Read32(view + 0x6C) : 0;
+  if (!in_ram(at))
+    return OrderStep::None;
+  Notes now;
+  const u32 head = Read32(at);
+  now.at = at;
+  now.busy = static_cast<s8>(head >> 24);
+  now.fighter = static_cast<s16>(head & 0xFFFF);
+  now.around = std::bit_cast<float>(Read32(at + 0x08));
+  now.steps_left = static_cast<s16>(Read32(at + 0x2C) >> 16);
+  now.stage = static_cast<s16>(Read32(at + 0x30) >> 16);
+  const auto glides = [](const Notes& n) { return n.busy == ORDERS && (n.stage == GLIDE_ONE || n.stage == GLIDE_ALL); };
+  OrderStep step = OrderStep::None;
+  if (glides(now))
+  {
+    // (A goes to the end at once: none left, and more than one before)
+    const bool last_step = last.at == at && glides(last) && last.steps_left <= 1;
+    step = now.steps_left > 0 || last_step ? OrderStep::Glides : OrderStep::Jumps;
+    now.due = last.at == at && glides(last) && (last.due || now.fighter != last.fighter);
+  }
+  else if (last.at != at)
+  {
+    // (a new fight)
+  }
+  else if (now.busy == ORDERS && last.busy == ORDERS)
+  {
+    const float turned = std::fabs(std::remainder(now.around - last.around, 360.0f));
+    if (last.due || (now.stage == AT_ONE && now.fighter != last.fighter) || (now.stage == last.stage && turned > FASTEST))
+      step = OrderStep::Jumps;
+    now.due = now.stage == AT_ONE && last.stage == AT_ALL;  // back from the view of all, without a glide
+  }
+  else if (now.busy != last.busy || now.stage != last.stage)
+    step = OrderStep::Jumps;
+  s_last = now;
+  return Read32(disc->battle_camera + 0x40) == 0 ? step : OrderStep::None;
+}
+
 // [Skies] The camera the game drew this picture with: the field's (towns, dungeons, cutscenes, ship battles, world map) or
 // the battle's
 void NoteCamera(Frame* frame)
 {
   static u32 s_next_shot = 0;  // read at a picture's end, the battle's camera in charge is the next picture's
+  static OrderStep s_next_order = OrderStep::None;  // and so are its notes
   const TuningDisc* disc = FindTuningDisc(ModuleGameId());
   if (!disc)
     return;
@@ -5144,6 +5228,7 @@ void NoteCamera(Frame* frame)
     const u32 state = Read32(disc->battle_state);
     frame->shot = s_next_shot;
     s_next_shot = Read32(disc->battle_camera + 0x40);
+    frame->order = std::exchange(s_next_order, NextOrderStep(disc));
     if (state < 4 || state > 7)
       return;
     eye = disc->battle_camera + 0x4C;
@@ -5629,7 +5714,8 @@ int Mode()
     const char* v = std::getenv("SKIES_INTERP");
     return v ? std::atoi(v) : -1;
   }();
-  const int mode = env >= 0 ? env : SettingGet(SettingFile::Main, "Skies", "FrameMode", -1);
+  static const SettingHeld held{};
+  const int mode = env >= 0 ? env : SettingGet(SettingFile::Main, "Skies", "FrameMode", -1, held);
   return std::clamp(mode, 0, 2);
 }
 
@@ -5861,10 +5947,9 @@ void InterpTopLevelTask(const InterpObject& object)
   s_top_task = object;
 }
 
-void InterpCommand(const u8* p, u32 len)
+// InterpCommand while a frame is recorded
+SKIES_NOINLINE static void RecordCommand(const u8* p, u32 len)
 {
-  if (!s_recording)
-    return;
   Frame& frame = *s_current;
   switch (p[0])
   {
@@ -5915,6 +6000,13 @@ void InterpCommand(const u8* p, u32 len)
     frame.Clear();  // an empty frame is never replayed
     s_recording = false;
   }
+}
+
+// Every command comes here, 60 fps on or not: only the question, so that a "no" costs no stack
+void InterpCommand(const u8* p, u32 len)
+{
+  if (s_recording)
+    RecordCommand(p, len);
 }
 
 void InterpAudioPush(int queue_ms)

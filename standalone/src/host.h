@@ -7,6 +7,7 @@
 
 #include "core/cpu.h"
 
+#include <atomic>
 #include <cstdarg>
 #include <cstdint>
 #include <chrono>
@@ -17,6 +18,15 @@
 #include <string_view>
 #include <utility>
 #include <vector>
+
+// The rare half of something asked very often: not built into its caller, or the caller saves registers for it each time
+#if defined(_MSC_VER) && !defined(__clang__)
+#define SKIES_NOINLINE __declspec(noinline)
+#define SKIES_RARE SKIES_NOINLINE
+#else
+#define SKIES_NOINLINE __attribute__((noinline))
+#define SKIES_RARE __attribute__((noinline, cold))
+#endif
 
 namespace host
 {
@@ -199,6 +209,7 @@ void DiscFightAhead(u32 arena);
 void DiscAhead(const std::vector<std::string>& names, bool first);
 std::string DiscPathAt(u64 offset, u64* place = nullptr);  // the file at a disc offset, relative to the game folder (traces)
 const u8* DiscHeader();  // boot.bin (0x440 bytes)
+bool DiscFile(std::string_view name, std::vector<u8>& out);  // a whole file of the game folder, by its name alone
 // The console region the game boots on: the disc's, except the European game, which runs as an NTSC-U
 // game as in the Dolphin build (SConfig::SetPathsAndGameMetadata): its render mode follows the TV format
 // and only NTSC gives it the 60 Hz mode the port is built for. Its card lives in GC/USA there too.
@@ -407,8 +418,10 @@ std::unique_lock<std::recursive_timed_mutex> VideoPadsUnlessBusy();
 bool VideoGamescope();  // the Steam Deck's Gaming Mode
 void VideoFrameEnd();                         // the game's display copy (EFB to XFB)
 void VideoRetrace();                          // a VI field
-// The display's refresh period in ns, 0 when not known (Android: Choreographer's; video.cpp)
+// The display's refresh period in ns, 0 when not known or not asked for (Android: Choreographer's; screen_clock.h)
 s64 VideoRefreshPeriodNs();
+// PC: the game keeps the screen's time now (main.cpp FollowDisplay), so the pictures may too
+void VideoScreenFits(bool fits);
 // V-Sync by the screen's rate (SKIES_VSYNC_AUTO=1, a trial; menu.cpp asks once a second). The video thread
 void VideoVsyncAuto(double field_hz, bool display_mode);
 bool VideoQuitRequested();
@@ -438,6 +451,8 @@ std::string TexturesDir();
 bool TexturePackImported();  // something to load in TexturesDir (TexturePackImport::Describe)
 int TexturePackBc7Skipped();  // the pack's BC7 textures when this GPU can't draw them, else 0
 void VideoHdTextures(bool on);
+// Sharp letters without a texture pack (sharp_text.cpp, a trial: SKIES_SHARP_TEXT), for a picture this many lines high
+void SharpText(u32 picture_height);
 void HdTexturesLog();  // video.cpp, every 600 frames: how many are in use
 // --import-texture-pack / --remove-texture-packs: the exit code
 int TexturePackCommand(const std::string& pack, bool remove);
@@ -520,6 +535,13 @@ const std::string& SettingsConfigDir();
 // USER itself (empty without --user)
 const std::string& SettingsUserDir();
 int SettingGet(SettingFile file, const char* section, const char* key, int fallback);
+// The same for a setting asked every picture: its number stays in `held` until any setting changes, so the file's lines aren't
+// searched each time. One `held` for one key and fallback. SKIES_SETTINGS_HELD=0 searches always, =verify does both and compares.
+struct SettingHeld
+{
+  mutable std::atomic<u64> at{0};  // the settings' edition (high half; 0: nothing yet) and the number
+};
+int SettingGet(SettingFile file, const char* section, const char* key, int fallback, const SettingHeld& held);
 void SettingSet(SettingFile file, const char* section, const char* key, int value, bool boolean = false);
 std::string SettingGetString(SettingFile file, const char* section, const char* key);  // "" if unset
 void SettingSetString(SettingFile file, const char* section, const char* key, const std::string& value);

@@ -50,6 +50,32 @@ public class SkiesGameActivity extends SDLActivity {
   /** A touch no touch control took, at (x, y) as fractions of the screen: true when the in-game menu took it. */
   static native boolean nativeMenuTap(float x, float y);
 
+  // SDL runs main once per process: a start that lands in the process of a game that is still ending (Quit game,
+  // then Continue at once) was ended by SDL, without a word. Now a main that still runs gets time to
+  // write its card, and this file tells the launcher (SkiesGame.takeStartAgain) to start the game in a new process.
+  private static final String START_AGAIN = "skies-start-again";
+  private static final long LAST_GAME_MS = 3000;  // Android calls an app hung after 5 s
+  private static boolean sProcessUsed = false;
+
+  private void waitForLastGame() {
+    Log.w(TAG, "started while the last game is still ending: waiting for it, then again in a new process");
+    final Thread last = SDLActivity.mSDLThread;
+    if (last != null) {
+      SDLActivity.nativeSendQuit();
+      try {
+        last.join(LAST_GAME_MS);
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+      }
+      Log.i(TAG, last.isAlive() ? "the last game didn't end in time" : "the last game has ended");
+    }
+    try {
+      java.nio.file.Files.write(new java.io.File(getFilesDir(), START_AGAIN).toPath(), new byte[] {'1'});
+    } catch (java.io.IOException e) {
+      Log.w(TAG, "couldn't ask for the new start", e);
+    }
+  }
+
   private final Handler mHandler = new Handler(Looper.getMainLooper());
   private boolean mClosing = false;
   private boolean mStopped = false;
@@ -114,6 +140,11 @@ public class SkiesGameActivity extends SDLActivity {
 
   @Override
   protected void onCreate(Bundle savedInstanceState) {
+    if (sProcessUsed)
+      waitForLastGame();  // super.onCreate then ends this process
+    else
+      new java.io.File(getFilesDir(), START_AGAIN).delete();
+    sProcessUsed = true;
     // For the custom GPU driver (main.cpp LoadCustomGpuDriver): where libadrenotools' hook libraries and the shim
     // are, and the launcher's driver folder (Dolphin's DirectoryInitialization: files/GPUDrivers)
     try {
