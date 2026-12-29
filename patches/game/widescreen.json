@@ -23,7 +23,7 @@
     "turn.c",
     "wide56.c", "uv_scroll.S",
     "skin.c", "pieces.c", "shards.S", "search.c",
-    "late_tasks.S",
+    "late_tasks.S", "farthest.S", "trees.c",
     "behind.S", "shots.S"
   ],
   "symbols": {
@@ -64,6 +64,16 @@
     "fn_801CBE38": "0x801CBE38"
   },
   "redirect_sites": [
+    {
+      "sites": [
+        "0x80287348", "0x8028735C", "0x80287390", "0x802873A4", "0x80287BA0", "0x80287BB4",
+        "0x80287BE8", "0x80287BFC", "0x80289030", "0x80289044", "0x80289078", "0x8028908C",
+        "0x8028AAD4", "0x8028AAE8", "0x8028AB1C", "0x8028AB30", "0x80230F98", "0x80230FB0"
+      ],
+      "target": "fn_80288DE4",
+      "to": "ws_tree",
+      "why": "the walk through a thing's parts, in the four functions that draw a tree (four calls each) and in the storm's (two): a thing wholly outside the picture isn't walked (trees.c, ws62)"
+    },
     {
       "site": "0x80047B00",
       "target": "fn_80286EE8",

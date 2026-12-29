@@ -13,7 +13,7 @@ SECTIONS
   .text : {
     *(.text .text.*)
     /* (ws56: the area is full; turn.c's and wide56.c's numbers are in the fifth one) */
-    *(EXCLUDE_FILE(*turn.c.o *wide56.c.o *skin.c.o *pieces.c.o) .rodata EXCLUDE_FILE(*turn.c.o *wide56.c.o *skin.c.o *pieces.c.o) .rodata.* .sdata2 .sdata2.*)
+    *(EXCLUDE_FILE(*turn.c.o *wide56.c.o *skin.c.o *pieces.c.o *trees.c.o) .rodata EXCLUDE_FILE(*turn.c.o *wide56.c.o *skin.c.o *pieces.c.o *trees.c.o) .rodata.* .sdata2 .sdata2.*)
   }
   ASSERT(. <= 0x80002A00, "patch code doesn't fit below 0x80002A00")
   . = 0x80002A00;
@@ -42,6 +42,10 @@ SECTIONS
     KEEP(*(.late_bss_ws56))
     /* ws59: skin.c's. */
     KEEP(*(.late_bss_ws59))
+    /* trees.c's switches and counters, at a fixed address for tests (ws62; free before, so 0 in an older build's save
+     * state). */
+    . = 0x80002E60;
+    KEEP(*(.late_bss_ws62))
     /* widescreen.c's HUD width, then qol.c's and camera.c's input blocks, at fixed addresses
      * the frontend writes (Core/SkiesSettings.cpp, VideoCommon/SkiesMenu.cpp). */
     ASSERT(. <= 0x80002E78, "patch data runs into ws_turn at 0x80002E78")
@@ -175,8 +179,24 @@ SECTIONS
     /* skin.c, ws59 */
     *(.trkcave4_ws59)
     *(.trkcave4_ws59_rodata)
-    /* shots.S: last, the list grows */
+    /* shots.S: last, the list grows. Where ws61 had it: skin.c has become shorter (ws62), and this code keeps its speed
+     * profile. */
+    ASSERT(. <= ADDR(.trkcave4) + 0x1818, "code runs into shots.S")
+    . = ADDR(.trkcave4) + 0x1818;
     *(.trkcave4_ws61_shots)
   }
   ASSERT(. <= 0x80259480, "code doesn't fit in the fifth area (0x80257C00-0x80259480)")
+  /* ws62: a seventh code area, 0x80262C00-0x80263350 (0x750 bytes): the driver of the debugger's serial cable (DBWrite
+   * through the transfer routine). Only InitMetroTRKCommTable holds its addresses, for MetroTRK, which runs only with a
+   * debugger (checked on the three discs: no other branch, no pointer, no other address made in code). It begins and ends
+   * so that no 0x200 piece of it holds code of the game's on any disc: the sine next to it keeps its speed profile. */
+  .trkcave6 0x80262C00 : {
+    /* farthest.S */
+    *(.trkcave6_farthest)
+    /* trees.c */
+    *(.trkcave6_trees)
+    *(.trkcave6_trees_rodata)
+    *trees.c.o(.rodata .rodata.*)
+  }
+  ASSERT(. <= 0x80263350, "code doesn't fit in the seventh area (0x80262C00-0x80263350)")
 }

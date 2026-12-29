@@ -20,7 +20,7 @@ typedef unsigned int u32;
 typedef unsigned short u16;
 
 typedef struct {
-  const u32 *vertices; /* chunks: type (low byte), size in words (high half); count (high half), first; the vertices */
+  u32 *vertices; /* chunks: type (low byte), size in words (high half); count (high half), first; the vertices */
   const u16 *strips;   /* chunks, up to 0x00FF */
   float centre[3], radius;
 } Model;
@@ -42,18 +42,28 @@ extern volatile float ws_edge; /* widescreen.c */
 extern float ws_sides[4];      /* turn.c */
 extern float ws_step;          /* the same */
 
+/* farthest.S: looks for a list's farthest vertex and keeps the distance in the list's end word */
+extern float ws_farthest(u32 *list, u32 *end, float zero);
+/* trees.c; the last word: 1 = look for it anew each time (tests) */
+extern volatile struct {
+  u32 off, left_out, asked, wrong, farthest_off;
+} ws_trees;
+/* A shape motion writes a model's vertices anew into this buffer in every picture, and copies the end word of the model's
+ * own list behind them: a distance kept there isn't theirs. */
+#define SHAPE_BUFFER (*(u32 *volatile *)0x80347FB8)
+
 #pragma clang section text = ".trkcave4_ws59" rodata = ".trkcave4_ws59_rodata"
 
 __attribute__((aligned(4))) static const u16 ws_no_strips[2] = {0x00FF, 0x00FF};
 
 /* The sides that all of this node's vertices are beyond, by a sphere around its origin that holds them: the game's form
  * (fn_80288C68), the sides as ws_model_outside has them. */
-static u32 ws_node_beyond(const u32 *chunk) {
+static u32 ws_node_beyond(u32 *const list) {
   const float *const m = *(const float *const *)0x80347EB4; /* the node's matrix, object to view */
   const float *const block = (const float *)0x80345850;
   const u32 edge = *(volatile u32 *)&ws_edge;
   const float deep = -m[11], margin = MARGIN + ws_step;
-  float past[5], slope[5], reach = 0.0f, stretch = 0.0f;
+  float past[5], slope[5], reach, stretch = 0.0f;
   u32 beyond = 0;
   int i;
 
@@ -80,29 +90,13 @@ static u32 ws_node_beyond(const u32 *chunk) {
   if (beyond == 0)
     return 0;
 
-  for (; (*chunk & 0xFF) != 0xFF;) {
-    const u32 head = *chunk, size = head >> 16;
-    if ((head & 0xFF) == 0) {
-      chunk++;
-      continue;
-    }
-    {
-      const u32 count = chunk[1] >> 16;
-      const float *at = (const float *)(chunk + 2);
-      u32 step = 0, left = size - 1, n;
-      if (count == 0 || size < 2)
-        return 0;
-      while (left >= count) { /* (size - 1) / count */
-        left -= count;
-        step++;
-      }
-      for (n = 0; n < count; n++, at += step) {
-        const float far = at[0] * at[0] + at[1] * at[1] + at[2] * at[2];
-        if (far > reach)
-          reach = far;
-      }
-    }
-    chunk += size + 1;
+  {
+    u32 *end = list;
+    while ((*end & 0xFF) != 0xFF)
+      end += (*end & 0xFF) == 0 ? 1 : (*end >> 16) + 1;
+    if (list == SHAPE_BUFFER)
+      *end = 0xFF;
+    reach = (*end >> 16) != 0 && ws_trees.farthest_off != 1 ? *(const float *)end : ws_farthest(list, end, 0.0f);
   }
   /* never less than the matrix stretches a length, squared */
   for (i = 0; i < 3; i++) {

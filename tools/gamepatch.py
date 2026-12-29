@@ -51,7 +51,10 @@ TRK_CAVE4 = (0x80257C00, 0x80259480)
 # ws61: MetroTRK's event queue, welcome, end and start, right before the fourth area, called only from TRKNubMainLoop and
 # TRK_main, which run only with a debugger (InitMetroTRK). The sixth code area (".trkcave5").
 TRK_CAVE5 = (0x80253560, 0x802537EC)
-PATCH_SECTIONS = (".text", ".data", ".trkcave", ".trkcave2", ".trkcave3", ".trkcave4", ".trkcave5")
+# ws62: the driver of the debugger's serial cable, whose addresses only InitMetroTRKCommTable holds (MetroTRK's start). The
+# seventh code area (".trkcave6").
+TRK_CAVE6 = (0x80262C00, 0x80263350)
+PATCH_SECTIONS = (".text", ".data", ".trkcave", ".trkcave2", ".trkcave3", ".trkcave4", ".trkcave5", ".trkcave6")
 # A C suffix (0x80302F94u) must not hide an address: the European and Japanese builds once kept the
 # USA one that way (review D1). Every match is translated, and one missing from the table stops the
 # build, so only the table's identity entries (0x80000000) pass through unchanged.
@@ -241,6 +244,7 @@ def main():
     trk_cave3 = (region.address(TRK_CAVE3[0]), region.address(TRK_CAVE3[1]))
     trk_cave4 = (region.address(TRK_CAVE4[0]), region.address(TRK_CAVE4[1]))
     trk_cave5 = (region.address(TRK_CAVE5[0]), region.address(TRK_CAVE5[1]))
+    trk_cave6 = (region.address(TRK_CAVE6[0]), region.address(TRK_CAVE6[1]))
     dol = Dol(original)
     os.makedirs(args.out_root, exist_ok=True)
     with tempfile.TemporaryDirectory() as work:
@@ -300,9 +304,9 @@ def main():
             dol.set_word(site, bl(site, symbols[r["to"]]))
             log.append(f"0x{site:08X}  0x{word:08X} -> bl {r['to']}")
 
-    # The second to sixth code areas (cave.ld) overwrite dead game code in place.
+    # The second to seventh code areas (cave.ld) overwrite dead game code in place.
     for name, area in ((".trkcave", trk_cave), (".trkcave2", trk_cave2), (".trkcave3", trk_cave3),
-                       (".trkcave4", trk_cave4), (".trkcave5", trk_cave5)):
+                       (".trkcave4", trk_cave4), (".trkcave5", trk_cave5), (".trkcave6", trk_cave6)):
         if name in sections and sections[name][1]:
             base, code = sections[name]
             if base < area[0] or base + len(code) > area[1] or len(code) % 4:
