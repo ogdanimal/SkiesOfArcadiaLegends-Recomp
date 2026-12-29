@@ -1,0 +1,25 @@
+diff --git a/GXRuntime/graphics/aurora/lib/gfx/pipeline_cache.cpp b/GXRuntime/graphics/aurora/lib/gfx/pipeline_cache.cpp
+index c4796bb..bb2e8a2 100644
+--- a/GXRuntime/graphics/aurora/lib/gfx/pipeline_cache.cpp
++++ b/GXRuntime/graphics/aurora/lib/gfx/pipeline_cache.cpp
+@@ -1022,6 +1022,7 @@ static bool prepare_pipeline_cache_db() {
+     pipeline_cache_abort();
+     return false;
+   }
++  sqlite3_busy_timeout(g_pipelineCacheDb, 3000);  // another copy of the program may be writing just now
+ 
+   ret = sqlite::exec(g_pipelineCacheDb, "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;");
+   if (ret != SQLITE_OK) {
+diff --git a/GXRuntime/graphics/aurora/lib/webgpu/gpu_cache.cpp b/GXRuntime/graphics/aurora/lib/webgpu/gpu_cache.cpp
+index acfa041..8587644 100644
+--- a/GXRuntime/graphics/aurora/lib/webgpu/gpu_cache.cpp
++++ b/GXRuntime/graphics/aurora/lib/webgpu/gpu_cache.cpp
+@@ -109,6 +109,8 @@ static bool cache_init_core() {
+     Log.error("Failed to open database: {}", sqlite3_errmsg(db));
+     return false;
+   }
++  // Another copy of the program may be writing just now: waited for, else there is no store for the whole run.
++  sqlite3_busy_timeout(db, 3000);
+ 
+   // WAL mode + NORMAL = no need for disk syncs, consistent but not durable is fine.
+   ret = sqlite::exec(db, "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;");
