@@ -5,8 +5,6 @@
     {13, 0x170A6197, 3049},  // me013b: appears
     {17, 0x57494D53, 30002},  // me017h: vanishes
     {17, 0x96C6BC0C, 30002},  // me017i: vanishes
-    {32, 0xABAF9A7C, 30100},  // me032a: appears
-    {32, 0xABAF9A7C, 31000},  // me032a: appears
     {101, 0x884CA063, 3900},  // me101c: appears
     {101, 0x884CA063, 3998},  // me101c: only wider than 16:9
     {101, 0x884CA063, 3999},  // me101c: only wider than 16:9
