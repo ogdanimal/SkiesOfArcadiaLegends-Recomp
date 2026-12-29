@@ -104,6 +104,7 @@ enum class Option
   Gold,
   MagicExp,
   ItemDrops,
+  WorldView,
   Invincible,
   Cheats,
   Volume,
@@ -142,12 +143,13 @@ constexpr std::array GRAPHICS_ROWS{
 constexpr std::array GAMEPLAY_ROWS{Option::Camera,     Option::BattleSpeed, Option::FieldSpeed,
                                    Option::Encounters, Option::HoldB,       Option::Exp,
                                    Option::Gold,       Option::MagicExp,    Option::ItemDrops,
-                                   Option::Invincible, Option::Cheats};
+                                   Option::WorldView,  Option::Invincible,  Option::Cheats};
 #else
 constexpr std::array GAMEPLAY_ROWS{Option::Camera,     Option::MouseCamera, Option::BattleSpeed,
                                    Option::FieldSpeed, Option::Encounters,  Option::HoldB,
                                    Option::Exp,        Option::Gold,        Option::MagicExp,
-                                   Option::ItemDrops,  Option::Invincible,  Option::Cheats};
+                                   Option::ItemDrops,  Option::WorldView,   Option::Invincible,
+                                   Option::Cheats};
 #endif
 constexpr std::array LANGUAGE_ROWS{Option::Language};
 constexpr std::array SOUND_ROWS{Option::Volume};
@@ -242,6 +244,7 @@ constexpr Key EXP{SettingFile::Main, "Skies", "Exp", 100};
 constexpr Key GOLD{SettingFile::Main, "Skies", "Gold", 100};
 constexpr Key MAGIC_EXP{SettingFile::Main, "Skies", "MagicExp", 100};
 constexpr Key ITEM_DROPS{SettingFile::Main, "Skies", "ItemDrops", 100};
+constexpr Key WORLD_VIEW{SettingFile::Main, "Skies", "WorldView", 0};  // 1 = the world map from almost twice as far
 constexpr Key BATTLE_SPEED{SettingFile::Main, "Skies", "BattleSpeed", 1};
 constexpr Key FIELD_SPEED{SettingFile::Main, "Skies", "FieldSpeed", 100};
 constexpr Key INVINCIBLE{SettingFile::Main, "Skies", "Invincible", 0};
@@ -349,6 +352,7 @@ struct Values
   int gold = 100;
   int magic_exp = 100;
   int item_drops = 100;
+  int world_view = 0;
   int battle_speed = 1;
   int field_speed = 100;
   int invincible = 0;
@@ -667,6 +671,7 @@ Values ReadValues()
   values.gold = Get(GOLD);
   values.magic_exp = Get(MAGIC_EXP);
   values.item_drops = Get(ITEM_DROPS);
+  values.world_view = Get(WORLD_VIEW) != 0 ? 1 : 0;
   values.battle_speed = Get(BATTLE_SPEED);
   values.field_speed = std::clamp(Get(FIELD_SPEED), 100, FIELD_SPEEDS.back());
   values.invincible = Get(INVINCIBLE) != 0 ? 1 : 0;
@@ -733,6 +738,7 @@ void Apply(const Values& values, const Values& before)
   set(GOLD, values.gold, before.gold);
   set(MAGIC_EXP, values.magic_exp, before.magic_exp);
   set(ITEM_DROPS, values.item_drops, before.item_drops);
+  set(WORLD_VIEW, values.world_view, before.world_view);
   set(BATTLE_SPEED, values.battle_speed, before.battle_speed);
   set(FIELD_SPEED, values.field_speed, before.field_speed);
   set(INVINCIBLE, values.invincible, before.invincible);
@@ -1057,6 +1063,9 @@ void Change(Option option, int direction, bool wrap)
     break;
   case Option::ItemDrops:
     v.item_drops = Step(DROP_RATES, v.item_drops, direction, wrap);
+    break;
+  case Option::WorldView:
+    v.world_view = v.world_view ? 0 : 1;
     break;
   case Option::BattleSpeed:
     v.battle_speed = Step(BATTLE_SPEEDS, v.battle_speed, direction, wrap);
@@ -1711,6 +1720,49 @@ void WriteShipDrops()
              percent >= DROPS_ALWAYS ? "Always" : percent > 100 ? "More often" : "Normal", told.c_str());
 }
 
+// World map view. How far the world map is drawn stands in nine numbers among the game's constants, at other addresses on
+// each disc, and only the world map's things read them, anew for every picture: seven limits, the distance at which
+// another ship is drawn and moves on (one number for both), and the end of the haze. Nothing has to be loaded for it: the
+// game keeps all land up to 2400 around the ship in memory. Off the world map the game's own numbers stand.
+struct WorldViewNumber
+{
+  RegionAddress at;
+  u32 own, wide;
+};
+constexpr u32 VIEW_OWN = 0xC4960000, VIEW_WIDE = 0xC50CA000;  // -1200, -2250
+const std::array<WorldViewNumber, 9> WORLD_VIEW_NUMBERS{{
+    {{0x80349174, 0x8034CA14, 0x80348C1C}, VIEW_OWN, VIEW_WIDE},      // islands, drifting rocks, clouds
+    {{0x80348C38, 0x8034C4D8, 0x803486E0}, VIEW_OWN, VIEW_WIDE},      // the sea of clouds
+    {{0x803491B8, 0x8034CA58, 0x80348C60}, VIEW_OWN, VIEW_WIDE},      // birds and fish
+    {{0x803494B8, 0x8034CD58, 0x80348F60}, VIEW_OWN, VIEW_WIDE},      // small clouds
+    {{0x80349570, 0x8034CE10, 0x80349008}, VIEW_OWN, VIEW_WIDE},      // other scenery
+    {{0x803495D0, 0x8034CE70, 0x80349068}, VIEW_OWN, VIEW_WIDE},      // rock walls, storms, discoveries
+    {{0x80349A94, 0x8034D334, 0x80349534}, VIEW_OWN, VIEW_WIDE},      // other ships
+    {{0x80349AA8, 0x8034D348, 0x80349548}, 0x44960000, 0x450CA000},   // where they are drawn and move: 1200, 2250
+    {{0x80348CE8, 0x8034C588, 0x80348790}, 0xC4A00000, 0xC5160000}}}; // the haze is full: -1280, -2400
+bool s_world_wide = false;
+
+void WriteWorldView()
+{
+  const bool map = Read32(camera::MAP_ID) == camera::WORLD_MAP;
+  const bool wide = map && Get(WORLD_VIEW) != 0;
+  s_world_wide = false;
+  bool differs = false;
+  for (const WorldViewNumber& n : WORLD_VIEW_NUMBERS)
+  {
+    const u32 now = Read32(n.at);
+    if (now != n.own && now != n.wide)
+      return;  // the game isn't loaded yet, or something else has changed them
+    differs |= now != (wide ? n.wide : n.own);
+  }
+  s_world_wide = wide;
+  if (!differs)
+    return;
+  for (const WorldViewNumber& n : WORLD_VIEW_NUMBERS)
+    Write32(n.at, wide ? n.wide : n.own);
+  LogLater("[map] world map view: %s\n", wide ? "far (2250)" : "the game's (1200)");
+}
+
 bool InBattle()
 {
   return Read32(GAME_MODE) == 7 || InShipBattle();
@@ -2142,7 +2194,9 @@ void Write()
     const char* env = std::getenv("SKIES_MAP_CLOCK");
     return env ? std::clamp(static_cast<float>(std::atof(env)), 1.0f, 2.0f) : 1.2f;
   }();
-  g_overclock_yields = !fast && place == Place::Field && InterpMode() >= 1 && Read32(MAP_ID) == camera::WORLD_MAP;
+  // With the world map view on Far a frame there takes about a tenth longer: the same clock at 30 fps too.
+  g_overclock_yields = !fast && place == Place::Field && (InterpMode() >= 1 || s_world_wide) &&
+                       Read32(MAP_ID) == camera::WORLD_MAP;
   if (g_overclock_yields)
     g_overclock = map_clock;
   // 60 fps is held off while the game runs fast, as in the Dolphin build: its frames come quicker
@@ -2222,6 +2276,7 @@ PadStatus FilterClosed(const PadStatus& raw)
 
   qol::WriteDrops();
   qol::WriteShipDrops();
+  qol::WriteWorldView();
   const bool qol_present = qol::Present();
   if (qol_present)
     qol::Write();
@@ -3668,6 +3723,9 @@ void Draw(float scale)
     case Option::ItemDrops:
       return {"Item drops", v.item_drops >= DROPS_ALWAYS ? "Always" : v.item_drops > 100 ? "More often" : "Normal",
               "How often beaten enemies and ships leave an item. Rare items stay rarer."};
+    case Option::WorldView:
+      return {"World map view", v.world_view ? "Far" : "Original",
+              "Far shows islands and ships on the world map from almost twice as far away. Needs more power."};
     case Option::Invincible:
       return {"Invincible", v.invincible ? "On" : "Off",
               "Keeps HP and MP full. Change or clear its shortcut in Controls > Button mapping."};

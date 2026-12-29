@@ -1,0 +1,30 @@
+diff --git a/tools/moderngekko_launcher.cpp b/tools/moderngekko_launcher.cpp
+index 436229e..6a6295d 100644
+--- a/tools/moderngekko_launcher.cpp
++++ b/tools/moderngekko_launcher.cpp
+@@ -253,6 +253,7 @@ constexpr std::array<LauncherChoice, 6> REWARD_CHOICES{
+     {{0, "Off"}, {50, "1/2"}, {100, "Normal"}, {200, "2x"}, {300, "3x"}, {400, "4x"}}};
+ #ifdef MODERNGEKKO_STANDALONE_RUNNER
+ constexpr std::array<LauncherChoice, 3> ITEM_DROP_CHOICES{{{100, "Normal"}, {500, "More often"}, {10000, "Always"}}};
++constexpr std::array<LauncherChoice, 2> WORLD_VIEW_CHOICES{{{0, "Original"}, {1, "Far"}}};
+ #endif
+ constexpr std::array<LauncherChoice, 4> SPEED_CHOICES{{{1, "Normal (Z in battle)"},
+                                                        {2, "2x (Z in battle)"},
+@@ -1668,6 +1669,7 @@ int RunLauncher(int argc, char** argv, LauncherRestart* restart)
+   SettingValue item_drops = setting({"Dolphin.ini", "Skies", "ItemDrops"}, 100);
+   // A number typed into the file (300 = three times as often) shows as the choice it acts like, as in the game's menu
+   item_drops.value = item_drops.value >= 10000 ? 10000 : item_drops.value > 100 ? 500 : 100;
++  SettingValue world_view = setting({"Dolphin.ini", "Skies", "WorldView"}, 0);
+ #endif
+   SettingValue battle_speed = setting({"Dolphin.ini", "Skies", "BattleSpeed"}, 1);
+   SettingValue field_speed = setting({"Dolphin.ini", "Skies", "FieldSpeed"}, 100);
+@@ -3961,6 +3963,9 @@ int RunLauncher(int argc, char** argv, LauncherRestart* restart)
+ #ifdef MODERNGEKKO_STANDALONE_RUNNER
+                 setting_row("Item drops", "##item_drops", item_drops, ITEM_DROP_CHOICES,
+                             "How often beaten enemies and ships leave an item. Rare items stay rarer.");
++                setting_row("World map view", "##world_view", world_view, WORLD_VIEW_CHOICES,
++                            "Far shows islands and ships on the world map from almost twice as far away. "
++                            "Needs more power.");
+ #endif
+                 setting_row("Invincible", "##invincible", invincible, INVINCIBLE_CHOICES,
+                             "Keeps the party's HP and MP full. Press L3 or R3 in game to switch it.");
