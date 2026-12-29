@@ -1,0 +1,48 @@
+--- a/GXRuntime/graphics/aurora/lib/gfx/common.cpp
++++ b/GXRuntime/graphics/aurora/lib/gfx/common.cpp
+@@ -449,6 +449,25 @@
+   };
+ }
+ 
++// Local (fork): the log says when a picture fills more than half of one of its stores, and again for each further
++// eighth: a full one ends the program
++static void note_high_water(const StagingHighWater& now) noexcept {
++  struct Store {
++    const char* name;
++    uint64_t size;
++    uint64_t eighths = 4;
++  };
++  static std::array<Store, 4> stores{
++      {{"vertices", VertexBufferSize}, {"uniforms", UniformBufferSize}, {"indices", IndexBufferSize}, {"storage", StorageBufferSize}}};
++  const std::array<uint64_t, 4> used{now.verts, now.uniforms, now.indices, now.storage};
++  for (size_t i = 0; i < stores.size(); ++i) {
++    if (const uint64_t eighths = used[i] * 8 / stores[i].size; eighths > stores[i].eighths) {
++      stores[i].eighths = eighths;
++      Log.warn("A picture uses {} of {} bytes for {}", used[i], stores[i].size, stores[i].name);
++    }
++  }
++}
++
+ static FrameOp capture_frame_op(FramePacket& frame, FrameOpType type, uint32_t index) {
+   FrameOp op{
+       .type = type,
+@@ -460,6 +479,7 @@
+                          : nullptr,
+       .highWater = current_high_water(frame),
+   };
++  note_high_water(op.highWater);
+   op.textureUploads.reserve(op.highWater.textureUploadCount);
+   for (size_t i = 0; i < op.highWater.textureUploadCount; ++i) {
+     op.textureUploads.push_back(&frame.textureUploads[i]);
+--- a/GXRuntime/graphics/aurora/lib/gfx/common.hpp
++++ b/GXRuntime/graphics/aurora/lib/gfx/common.hpp
+@@ -152,7 +152,8 @@
+       m_owned = true;
+     } else if (size > m_capacity) {
+       if (!m_owned) {
+-        abort();
++        // Local (fork): one of the picture's stores is full. It ended without a word before
++        Module("aurora::gfx").fatal("A picture needs {} bytes where there is room for {}", size, m_capacity);
+       }
+       // Exponential expansion to avoid O(n^2) time complexity.
+       if (size < m_capacity * 2) {
