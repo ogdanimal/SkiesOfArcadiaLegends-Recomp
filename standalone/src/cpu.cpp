@@ -6,6 +6,7 @@
 #include "host.h"
 #include "cacheloop.h"
 #include "copyloop.h"
+#include "reverbloop.h"
 #include "vertexloop.h"
 #include "state.h"
 
@@ -1519,12 +1520,75 @@ void CheckVertices(CPUState& c, u32 pc)
   c.program_exception = 0;
 }
 
+// SKIES_REVERB_LOOP=verify: a dispatch at the reverb's loop, or the second one of a go
+#if defined(_MSC_VER) && !defined(__clang__)
+__declspec(noinline)
+#else
+__attribute__((noinline))
+#endif
+void CheckReverb(CPUState& c, u32 pc)
+{
+  if (pc == reverbloop::place.top)
+    reverbloop::check.Predict(c, g_ram);
+  if (!s_module->dispatch(&c, pc))
+    Fatal("no recompiled code at %08x\n", pc);
+  const s64 charge = -c.downcount;
+  c.downcount = 0;
+  reverbloop::check.Compare(c, g_ram, charge);
+  Charge(c, charge > 0 ? static_cast<u64>(charge) : 1);
+  c.exception = 0;
+  c.program_exception = 0;
+}
+
+// The reverb's whole goes from its loop's top, as many as lie before the next event: the number of dispatches they stand for
+#if defined(_MSC_VER) && !defined(__clang__)
+__declspec(noinline)
+#else
+__attribute__((noinline))
+#endif
+u32 RunReverb(CPUState& c)
+{
+  reverb::State state;
+  if (!reverb::Take(c, g_ram, state))
+  {
+    ++reverbloop::declined;
+    return 0;
+  }
+  reverb::Written written;
+  u32 done = 0;
+  while (g_cycles < g_next_event)
+  {
+    const reverb::Go go = reverb::Plan(state, reverbloop::place);
+    if (!go.slices)
+      break;
+    // The event may not lie between the two slices: the module would let it in there
+    const u64 first = g_overclock == 1.0f ? go.cycles[0] : (s_overclock_left + go.cycles[0] * OverclockShare()) >> 32;
+    if (go.slices == 2 && g_cycles + first >= g_next_event)
+      break;
+    if (!reverb::Do(state, go, written))
+    {
+      ++reverbloop::declined;
+      break;
+    }
+    for (u32 i = 0; i < go.slices; ++i)
+      Charge(c, go.cycles[i]);
+    done += go.slices;
+    ++reverbloop::goes;
+  }
+  if (done)
+    reverb::Give(c, g_ram, state);
+  reverbloop::dispatches += done;
+  reverbloop::turns += state.turns;
+  return done;
+}
+
 void RunCpu()
 {
   CPUState& c = g_cpu;
   copyloop::Setup();
   cacheloop::Setup();
   vertexloop::Setup();
+  reverbloop::Setup();
   if (s_module->on_state_loaded)
     s_module->on_state_loaded(&c);
   u64 pollTick=0,pollRuns=0,pollEnd=0,pollStride=0,folded=0;
@@ -1746,6 +1810,29 @@ void RunCpu()
       }
     }
 
+    // [reverbloop.h] The sound driver's reverb, the same way
+    if (pc == reverbloop::place.top && !s_watch_address)
+    {
+      if (reverbloop::mode == 1 && g_next_event > g_cycles && g_next_event != ~0ull)
+        if (const u32 done = RunReverb(c))
+        {
+          dispatches += done;
+          continue;
+        }
+      if (reverbloop::mode == 2)
+      {
+        CheckReverb(c, pc);
+        ++dispatches;
+        continue;
+      }
+    }
+    else if (reverbloop::check.armed && pc == reverbloop::place.edge)
+    {
+      CheckReverb(c, pc);
+      ++dispatches;
+      continue;
+    }
+
     if (!s_module->dispatch(&c, pc))
       Fatal("no recompiled code at %08x\n", pc);
     ++dispatches;
@@ -1792,6 +1879,11 @@ void RunCpu()
     if (n[6])
       Log("[vertices] the first difference: kind %llu, routine %08llx, %llu vertices\n", n[7], n[8], n[9]);
   }
+  Log("[reverbloop] mode %d at %08x: %llu turns, %llu dispatches in %llu goes; %llu declined; %llu checked, %llu differ\n",
+      reverbloop::mode, reverbloop::place.top, static_cast<unsigned long long>(reverbloop::turns),
+      static_cast<unsigned long long>(reverbloop::dispatches), static_cast<unsigned long long>(reverbloop::goes),
+      static_cast<unsigned long long>(reverbloop::declined), static_cast<unsigned long long>(reverbloop::checked),
+      static_cast<unsigned long long>(reverbloop::errors));
   Log("[cacheloop] mode %d at %08x: %u lines a dispatch, %llu dispatches in %llu goes; %llu checked, %llu differ\n",
       cacheloop::mode, cacheloop::top, cacheloop::turns, static_cast<unsigned long long>(cacheloop::dispatches),
       static_cast<unsigned long long>(cacheloop::goes), static_cast<unsigned long long>(cacheloop::checked),

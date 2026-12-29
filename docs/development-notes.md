@@ -6229,3 +6229,11 @@ imitated there: `MODERNGEKKO_NO_FMA3=1`, and FMA and AVX2 off in glibc. Medians.
   shaders does change: they are prepared once more after the update, also with anti-aliasing off.
 - OpenGL ES stays as it was (no sample mask). `AURORA_CUTOUT_EDGES=0`: as before.
 - **[not run]** yet.
+
+## The sound driver's reverb in the program (`reverb.h`, `reverbloop.h`, 2026-12-29)
+- The loop over one channel's samples (USA 80286124, Europe 80288910, Japan 80285BD4) takes 3.7 % of the game's thread on the Thor. It is found by a hash of its 102 words, the same on the three discs.
+- As in `vertexloop.h`: whole goes from the loop's top to its top are done at once, 7 samples and two time slices (USA, Europe) or 4 samples and one (Japan), with the same registers, memory, cycles and number of
+  dispatches. No go passes an event, and none is done when an event lies between its two slices.
+- A number that is neither zero nor between 2^-40 and 2^40, or a sum that x86 might round differently, takes the whole go back; the module does it.
+- `SKIES_REVERB_LOOP=0`: off; `=verify`: each go against the module's own. Log at the end: `[reverbloop]`.
+- **[not run]** yet.
