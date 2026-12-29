@@ -9,6 +9,7 @@
 #include "partsearch.h"
 #include "reverbloop.h"
 #include "vertexloop.h"
+#include "dsphle/sound_blocks.h"
 #include "state.h"
 
 #include "StaticRecompABI.h"
@@ -1672,6 +1673,7 @@ void RunCpu()
   partsearch::Setup();
   vertexloop::Setup();
   reverbloop::Setup();
+  dsphle::soundblocks::Setup();
   if (s_module->on_state_loaded)
     s_module->on_state_loaded(&c);
   u64 pollTick=0,pollRuns=0,pollEnd=0,pollStride=0,folded=0;
@@ -1989,6 +1991,10 @@ void RunCpu()
       partsearch::mode, partsearch::start, static_cast<unsigned long long>(partsearch::dispatches),
       static_cast<unsigned long long>(partsearch::entries), partsearch::longest, static_cast<unsigned long long>(partsearch::left),
       static_cast<unsigned long long>(partsearch::checked), static_cast<unsigned long long>(partsearch::errors));
+  Log("[soundblocks] mode %d: %llu pieces with %llu samples, %llu samples alone; %llu checked, %llu differ\n",
+      dsphle::soundblocks::mode, static_cast<unsigned long long>(dsphle::soundblocks::pieces),
+      static_cast<unsigned long long>(dsphle::soundblocks::samples), static_cast<unsigned long long>(dsphle::soundblocks::singles),
+      static_cast<unsigned long long>(dsphle::soundblocks::checked), static_cast<unsigned long long>(dsphle::soundblocks::errors));
   Log("[copyloop] heap search: %llu dispatches in %llu goes\n", static_cast<unsigned long long>(copyloop::search_dispatches),
       static_cast<unsigned long long>(copyloop::search_goes));
   Log("[places] in use: the edge %llu by the patch, %llu by us; cuts held %llu in scenes, %llu in battles\n",

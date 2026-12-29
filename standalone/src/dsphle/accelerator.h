@@ -22,6 +22,9 @@ public:
   virtual ~Accelerator() = default;
 
   u16 ReadSample(const s16* coefs);
+  // As `count` calls of ReadSample, for 4-bit sound (format 0) only [sound_blocks.h]
+  void ReadSamples(const s16* coefs, const u8* aram, u32 aram_size, s16* out, u32 count);
+  bool SameState(const Accelerator& other) const;
   // Zelda ucode reads ARAM through 0xffd3.
   u16 ReadRaw();
   void WriteRaw(u16 value);

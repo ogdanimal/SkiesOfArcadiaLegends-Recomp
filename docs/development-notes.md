@@ -6266,3 +6266,12 @@ imitated there: `MODERNGEKKO_NO_FMA3=1`, and FMA and AVX2 off in glibc. Medians.
 - **A new place that `RunCpu` looks for must be added in `AddPlaces`, or it is never found.**
 - `SKIES_PLACES_FILTER=0`: as before. Proof: the same run with and without ends with the same dispatches and cycles, and the same counts in every line of the log's end.
 - **[not run]** yet.
+
+## Sounds decoded in pieces (`sound_blocks.h`, 2026-12-29)
+- All sounds of the game are 4-bit ones, 14 samples to a block. Each sample was a call of `ReadSample` with two more inside: 2.1 % of the game's thread on the Thor, so that is the most this can save.
+- `GetInputSamples` now works out how many samples the voice needs for its millisecond and reads exactly those ahead. `Accelerator::ReadSamples` does them in pieces, up to the sample before a block's last or the
+  sound's last; that one goes through `ReadSample` as before, with the next block's scale, the loop and the end.
+- Other formats, more than 16 samples read for one heard, and places outside the sound memory: the old way.
+- `SKIES_SOUND_BLOCKS=0`: off; `=verify`: each voice's millisecond both ways, the samples, the voice and the decoder's state compared. The log: `[soundblocks]`.
+- `tools/sa-sound-blocks-test.cpp`: made-up voices both ways, without the game.
+- **[not run]** yet.
