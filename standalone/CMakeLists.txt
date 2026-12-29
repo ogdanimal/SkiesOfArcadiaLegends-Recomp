@@ -132,6 +132,9 @@ if(ANDROID)
   add_library(skies-standalone SHARED ${SKIES_STANDALONE_SOURCES})
   set_target_properties(skies-standalone PROPERTIES OUTPUT_NAME skies)
   target_link_libraries(skies-standalone PRIVATE android log)
+  # Calls and variables between our own files go straight, not through the library's tables (14,582 of its 14,995 doors led
+  # back to itself). Every name stays exported: SDL's Java glue and crash reports look them up.
+  target_link_options(skies-standalone PRIVATE -Wl,-Bsymbolic)
   # Custom GPU drivers (Mesa Turnip on Adreno) through libadrenotools, as the Dolphin build loads them (its hook
   # libraries are in the APK already, from Dolphin's build), and the libvulkan.so shim Dawn loads to reach it
   # (src/android_vkshim.c, libskiesvk.so)

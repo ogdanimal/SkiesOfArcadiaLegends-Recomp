@@ -1237,11 +1237,12 @@ struct LoadWait
     return true;
   }
 };
-// Its places: a 64-bit filter first, as the main loop asks at every return of a function
+// Its places: two 64-bit filters first, as the main loop asks at every return of a function. (One alone let about a
+// quarter of them through to the search.)
 struct LoadWaits
 {
   u32 places[16] = {};
-  u64 filter = 0;
+  u64 filter = 0, filter_high = 0;
   u32 asks[2] = {}, queue = 0, card = 0;
 
   // The game patch's unpack_wait (unpack.c): it moves with the patch, so from the game's call to it (USA 0x801C6DF0) to the
@@ -1284,14 +1285,15 @@ struct LoadWaits
     card = option && std::string_view(option) == "0" ? 0 : disc.reset_look;
     queue = disc.sound_queue;
     filter = 1ull << (queue >> 2 & 63);
+    filter_high = 1ull << (queue >> 8 & 63);
     for (const u32 pc : places)
-      filter |= 1ull << (pc >> 2 & 63);
+      filter |= 1ull << (pc >> 2 & 63), filter_high |= 1ull << (pc >> 8 & 63);
   }
 
   // c.lr == pc: just back from the call before it
   bool At(const CPUState& c, u32 pc) const
   {
-    if (!(filter >> (pc >> 2 & 63) & 1))
+    if (!(filter >> (pc >> 2 & 63) & filter_high >> (pc >> 8 & 63) & 1))
       return false;
     if (pc == queue)
       return true;

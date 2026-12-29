@@ -6201,3 +6201,9 @@ imitated there: `MODERNGEKKO_NO_FMA3=1`, and FMA and AVX2 off in glibc. Medians.
   - Cost while turning in the town: less than equal runs differ among themselves.
 - A new piece larger than a quarter of its distance still stands at its new place (`MoveNewcomers`): seen only behind the camera.
 - **[not run]** Europe, Japan, Windows, Linux, macOS; a fade in a cutscene.
+
+## Less work in our own program (2026-12-29)
+- On a phone in a fight our own library takes about a quarter of the game's thread (Thor, 24.7 %), the main loop 8.6 % and the sound 4.9 % of it.
+- Android: `libskies.so` is linked with `-Bsymbolic`. A shared library calls its own functions through a table otherwise; the other systems have a normal program.
+- `LoadWaits::At` (cpu.cpp) has a second quick filter. 16 places in one filter of 64 bits let about one return in four through to a search in the list, for nothing.
+- Both give the same results by design. **[not run]** yet.
