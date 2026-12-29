@@ -829,14 +829,15 @@ static u32 LegacyFrameEndSlot()
   return 0;
 }
 
-// How far the five playable people run, jog and walk in a picture. The European disc has 1.2 times the way for its 50 Hz,
-// which the game patch puts right in the DOL (widescreen.json, ws65); a state made before that brings the old words back.
-// Each map gives them to the player anew, so after a load the pace is right from the next door on.
+// The pace of the five playable people: the way in a picture with the stick fully pushed, and from which way on they run and
+// jog. The European disc has 1.2 times America's for its 50 Hz, which the game patch puts right in the DOL
+// (widescreen.json, ws65); a state made before that brings the old words back, in the table and in the player's copies.
 static void RestoreWalk(const std::vector<u8>& dol)
 {
   if (DiscHeader()[3] != 'P')
     return;
   constexpr u32 TABLE = 0x802E4170, ROWS = 5, ROW = 0xA4, FIRST = 0x94;
+  constexpr u32 COPIES[] = {0x8034AB40, 0x8034AB44, 0x8034AB48, 0x8034AB4C};
   for (u32 i = 0; i < 11; ++i)
   {
     const u32 offset = BE32(dol.data() + 0x1C + i * 4), address = BE32(dol.data() + 0x64 + i * 4),
@@ -848,11 +849,15 @@ static void RestoreWalk(const std::vector<u8>& dol)
     for (u32 word = 0; word < ROWS * 3; ++word)
     {
       const u32 at = TABLE + word / 3 * ROW + FIRST + word % 3 * 4, ours = BE32(dol.data() + offset + (at - address));
-      if (Read32(at) != ours)
-      {
-        Write32(at, ours);
-        ++changed;
-      }
+      const u32 theirs = Read32(at);
+      if (theirs == ours)
+        continue;
+      Write32(at, ours);
+      ++changed;
+      // None of the old words is one of the new, so no copy changes twice
+      for (const u32 copy : COPIES)
+        if (Read32(copy) == theirs)
+          Write32(copy, ours);
     }
     if (changed)
       Log("[cpu] state load: %u walking speeds of the European disc's 50 Hz put right\n", changed);
