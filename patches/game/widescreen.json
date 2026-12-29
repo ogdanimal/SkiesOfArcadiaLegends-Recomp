@@ -25,7 +25,7 @@
     "skin.c", "pieces.c", "shards.S", "search.c",
     "late_tasks.S", "farthest.S", "trees.c",
     "behind.S", "shots.S",
-    "left_out.S"
+    "left_out.S", "again.S"
   ],
   "symbols": {
     "FontIsReady": "0x801E34AC",
@@ -78,6 +78,14 @@
       "target": "fn_8015F3B0",
       "to": "cs_person",
       "why": "fn_8015E600 (what a script has one person do in a frame): his copy is drawn, unless the shot leaves him out (left_out.S, ws63)"
+    },
+    {
+      "sites": [
+        "0x801E66FC"
+      ],
+      "target": "fn_801E676C",
+      "to": "ws_again",
+      "why": "fn_801E66E0 (draws a thing of the map without a motion): in some cutscene shots a piece of the set is drawn once more beside itself (again.S, ws64)"
     },
     {
       "sites": [

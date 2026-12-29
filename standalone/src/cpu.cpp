@@ -1700,8 +1700,8 @@ void RunCpu()
   u64 dispatches = 0;
   while (!s_quit)
   {
-    // A save state taken or put back here, between dispatches
-    if (g_state_request)
+    // A save state taken or put back here, between dispatches (not while a piece of a set stands in a copy's place)
+    if (g_state_request && !TwinDrawing())
       StateRun();
     if (g_next_event <= g_cycles)
       RunDue();

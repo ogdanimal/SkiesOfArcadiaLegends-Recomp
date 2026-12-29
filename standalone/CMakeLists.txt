@@ -87,6 +87,7 @@ set(SKIES_STANDALONE_SOURCES
   src/disc.cpp
   src/mmio.cpp
   src/shots.cpp
+  src/twins.cpp
   src/run_id.cpp
   src/hw_pi.cpp
   src/hw_vi.cpp

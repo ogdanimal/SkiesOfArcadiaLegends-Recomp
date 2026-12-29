@@ -8,6 +8,7 @@
 //                     The shot is now the one in the picture.
 //   0xCC00700C write  a person's or thing's number in the scripts, the low half (0xFFFF = the player)
 //   0xCC007010 read   1 = left out of the shot in the picture
+//   0xCC007014, 0xCC007018: a piece of the set drawn once more (twins.cpp)
 //
 // For tests, without a new build:
 //   SKIES_SHOT_LIST=0               no list, as before
@@ -143,9 +144,12 @@ bool FindOut(u32 id)
 
 u32 ShotRead(u32 offset)
 {
+  if (offset == 0x18)
+    return TwinAgain();
   if (offset == 0x08)
   {
     const u32 aspect = FindWide();
+    TwinShot(s_map, s_key);
     if (s_map != s_shown_map || s_key != s_shown_key)
     {
       s_shown_map = s_map;
@@ -177,5 +181,7 @@ void ShotWrite(u32 offset, u32 value)
     s_key = value;
   else if (offset == 0x0C)
     s_id = value & 0xFFFF;
+  else if (offset == 0x14)
+    TwinObject(value);
 }
 }  // namespace host
