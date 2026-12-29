@@ -1,0 +1,119 @@
+diff --git a/GXRuntime/backends/aurora/audio_cushion.h b/GXRuntime/backends/aurora/audio_cushion.h
+new file mode 100644
+index 0000000..eb52853
+--- /dev/null
++++ b/GXRuntime/backends/aurora/audio_cushion.h
+@@ -0,0 +1,38 @@
++// SPDX-License-Identifier: GPL-3.0-or-later
++#pragma once
++
++#include <algorithm>
++#include <cstdint>
++
++namespace gx_aurora {
++// How much more sound is kept ready than usual. On a computer that is only just fast enough the game comes late again and
++// again by 40 to 100 ms: more than the sound kept ready, so each time it is heard. After the second such stop within two
++// minutes 20 ms more are kept, up to 60; after five minutes without one 20 ms fewer. A lone stop changes nothing.
++// The queue fills by itself: the game makes up for a stop at once, and its sound then stays in the queue.
++struct AudioCushion {
++    static constexpr int STEP = 20, MOST = 60;
++    static constexpr std::int64_t AGAIN = 120000, BACK = 300000;
++    static constexpr std::int64_t ONE_STOP = 250;  // empty again this soon: the same stop
++    static constexpr std::int64_t PAUSE = 500;     // no sound for this long: the program stood still (loading a state, the window)
++    int extra = 0;
++    bool started = false, any = false;
++    std::int64_t last_push = 0, last_empty = 0, quiet_since = 0;
++
++    // Before each packet: whether the queue is empty. Returns the milliseconds to keep on top
++    int Push(bool empty, std::int64_t now_ms) {
++        const bool paused = !started || now_ms - last_push > PAUSE;
++        started = true;
++        last_push = now_ms;
++        if (empty && !paused) {
++            if (any && now_ms - last_empty >= ONE_STOP && now_ms - last_empty <= AGAIN)
++                extra = std::min(extra + STEP, MOST);
++            any = true;
++            last_empty = quiet_since = now_ms;
++        } else if (extra && now_ms - quiet_since >= BACK) {
++            extra -= STEP;
++            quiet_since = now_ms;
++        }
++        return extra;
++    }
++};
++} // namespace gx_aurora
+diff --git a/GXRuntime/backends/aurora/aurora_audio.cpp b/GXRuntime/backends/aurora/aurora_audio.cpp
+index d284749..f9b16bb 100644
+--- a/GXRuntime/backends/aurora/aurora_audio.cpp
++++ b/GXRuntime/backends/aurora/aurora_audio.cpp
+@@ -8,6 +8,7 @@ void aurora_backend_audio_set_sample_rate(u32 sample_rate) { gx_aurora::g_audio_
+ void aurora_backend_audio_push(const s16*, u32) {}
+ void aurora_backend_audio_reserve_next_push(void) {}
+ int aurora_backend_audio_last_queue_ms(void) { return -1; }
++int aurora_backend_audio_target_ms(void) { return -1; }
+ unsigned aurora_backend_audio_generation(void) { return 0; }
+ void aurora_backend_audio_new_stream(void) {}
+ bool aurora_backend_audio_prefix(const s16*) { return false; }
+@@ -20,6 +21,7 @@ void aurora_backend_audio_tail(const s16*) {}
+ #include <algorithm>
+ #include <atomic>
+ #include <cstdlib>
++#include "audio_cushion.h"
+ #include "audio_recovery.h"
+ #include <cmath>
+ #include <cstdio>
+@@ -39,6 +41,16 @@ thread_local int last_queue_ms = -1;
+ unsigned stream_generation = 0;
+ double s_level = -1.0;
+ double s_ratio = 1.0;
++gx_aurora::AudioCushion s_cushion;
++
++// DOL_AUDIO_CUSHION=0: always the same
++bool cushion_enabled() {
++    static const bool enabled = [] {
++        const char* value = std::getenv("DOL_AUDIO_CUSHION");
++        return !value || value[0] != '0';
++    }();
++    return enabled;
++}
+ 
+ bool recovery_enabled() {
+     static const bool enabled = [] {
+@@ -112,6 +124,10 @@ void aurora_backend_audio_reserve_next_push(void) {
+ 
+ int aurora_backend_audio_last_queue_ms(void) { return last_queue_ms; }
+ 
++int aurora_backend_audio_target_ms(void) {
++    return std::min(gx_aurora::g_audio_target_ms + s_cushion.extra, std::max(gx_aurora::g_audio_target_ms, gx_aurora::g_audio_max_queue_ms));
++}
++
+ unsigned aurora_backend_audio_generation(void) { return stream_generation; }
+ 
+ void aurora_backend_audio_new_stream(void) {
+@@ -176,9 +192,12 @@ static void push_packet(const s16* samples, u32 frames, int accepted_bytes) {
+     // (a stall and the catch-up) it kept 80-250 ms and every sound came that late against the picture
+     // (an S-move's hits on Windows: ~90 ms). The playback rate follows the queue's smoothed level, up to
+     // 0.5% fast or slow (not heard), and over by 30 ms (a stall's catch-up, a state load) a pushed block is dropped.
++    // Where the sound runs out again and again, more is kept (audio_cushion.h).
+     if (gx_aurora::g_audio_playing && queued >= 0) {
+         static unsigned long long s_dropped = 0;
+-        const double target = bytes_per_second * gx_aurora::g_audio_target_ms / 1000.0;
++        if (cushion_enabled())
++            s_cushion.Push(queued < bytes_per_second / 500 && !accepted_bytes, static_cast<std::int64_t>(SDL_GetTicks()));
++        const double target = bytes_per_second * aurora_backend_audio_target_ms() / 1000.0;
+         s_level = s_level < 0 ? queued : s_level + (queued - s_level) * 0.05;
+         if (!accepted_bytes && s_level > target + bytes_per_second * 0.03) {
+             s_dropped++;
+diff --git a/GXRuntime/include/gxruntime/aurora_backend.h b/GXRuntime/include/gxruntime/aurora_backend.h
+index e5041cd..b47c22a 100644
+--- a/GXRuntime/include/gxruntime/aurora_backend.h
++++ b/GXRuntime/include/gxruntime/aurora_backend.h
+@@ -45,6 +45,8 @@ void dol_aurora_shutdown(void);
+ void aurora_backend_audio_reserve_next_push(void);
+ /* Pre-submit depth from this thread's last push. Negative when playback is inactive. */
+ int aurora_backend_audio_last_queue_ms(void);
++/* The sound kept ready, in ms: more where it ran out again and again. */
++int aurora_backend_audio_target_ms(void);
+ /* Single audio producer. A successful prefix consumes exactly 256 stereo
+  * frames. Submit only the remainder to finish. A reset invalidates the packet. */
+ unsigned aurora_backend_audio_generation(void);

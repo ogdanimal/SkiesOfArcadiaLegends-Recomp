@@ -3664,6 +3664,9 @@ void AudioPushSamples(const s16* samples, u32 frames)
       dol_platform_audio_push(block, count);
     InterpAudioPush(aurora_backend_audio_last_queue_ms());
     CountSoundGap(aurora_backend_audio_last_queue_ms());
+    static int s_kept_ms = aurora_backend_audio_target_ms();
+    if (const int kept_ms = aurora_backend_audio_target_ms(); kept_ms != s_kept_ms)
+      LogLater("[sound] %d ms kept ready, %d before\n", kept_ms, std::exchange(s_kept_ms, kept_ms));
     SoundTrace(aurora_backend_audio_last_queue_ms());
   };
   static const bool early = [] {

@@ -5652,6 +5652,15 @@ Before, the game said "Saving completed." although the file never reached the di
 - `game` near 100% with a speed below 1x: the processor, with the game's own work. `pictures` near 100%, or long waits: the processor, with our drawing.
 - `present` up, and much slower at 4x than at 1x: the graphics card or its driver.
 
+## Sound on a computer that is only just fast enough (2026-12-29)
+- A player's v0.95.5 log (i7-3770, no FMA; "audio cutouts"): in 44 minutes the game came late 32 times by 43 to 196 ms, half of them under 64 ms. 40 ms of sound
+  are kept ready (Android 60), so each of them was heard.
+- Now the amount grows where the sound runs out again and again: 20 ms more after the second time in two minutes, up to 60 more, 20 fewer after five quiet
+  minutes (`GXRuntime/backends/aurora/audio_cushion.h`). A lone stop (a loading place on a fast computer) changes nothing: the sound isn't later there.
+- **[calculated]** with that player's moments: 32 heard before, 11 after. It doesn't help where the game is too slow all the time: the queue never fills there.
+- The price: up to 60 ms later sound against the picture, only there. `DOL_AUDIO_CUSHION=0` turns it off; the log says `[sound] 60 ms kept ready, 40 before`.
+- The rule's test: `tools/sa-audio-cushion-test.cpp`. **[not run]**
+
 ## The same Dawn, the same id: players keep their prepared shaders (v0.95.2, 2026-12-27)
 - Dawn puts its own commit id in front of every key in the shader cache (`dawn_cache.db`). `git am` writes the time into a commit, so each build of our
   patched Dawn had a new id. Every update made all shaders new: 35 to 40 s on a Pocket 5.
