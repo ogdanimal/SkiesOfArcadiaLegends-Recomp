@@ -6315,3 +6315,10 @@ imitated there: `MODERNGEKKO_NO_FMA3=1`, and FMA and AVX2 off in glibc. Medians.
 - Log, at each change: `[map] world map view: far (2250)`.
 - **[run]** with pokes instead of this code, on a Windows laptop and a Thor (USA): 1.00x on both. Thor: the game's thread 8.8 % more instructions, the chip 43 -> 48 % busy, no late pictures.
 - **[not run]:** this code, Europe, Japan, weaker phones, other ships between 1200 and 2250.
+
+## Android: the game opened while the last one still ends (2026-12-29)
+- **Seen in the code, not on a device:** SDL runs its main once per process and ends a second start there with `System.exit(0)`. After Quit game the process lives on for a moment, until Android destroys its screen.
+  The launcher then shows "Game in progress", and pressing Continue put the new start into the old process: the app closed without a word.
+- Now `SkiesGameActivity.waitForLastGame` lets the old game end (up to 3 s, if its main still runs), leaves the file `skies-start-again`, and SDL ends the process as before. The launcher finds the file when it comes
+  back (younger than 15 s, once only), waits for the process and starts the game anew, at its title screen.
+- The system log says `started while the last game is still ending`, `the last game has ended`, `starting the game again`. **[not run].**

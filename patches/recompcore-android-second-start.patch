@@ -1,0 +1,39 @@
+diff --git a/Source/Android/app/src/main/java/org/dolphinemu/dolphinemu/skies/SkiesGame.kt b/Source/Android/app/src/main/java/org/dolphinemu/dolphinemu/skies/SkiesGame.kt
+index cd64262..d6992c5 100644
+--- a/Source/Android/app/src/main/java/org/dolphinemu/dolphinemu/skies/SkiesGame.kt
++++ b/Source/Android/app/src/main/java/org/dolphinemu/dolphinemu/skies/SkiesGame.kt
+@@ -67,6 +67,18 @@ object SkiesGame {
+         }
+     }
+ 
++    // SkiesGameActivity.START_AGAIN: a start that came into the process of a game that was just ending
++    private const val START_AGAIN = "skies-start-again"
++    private const val START_AGAIN_MS = 15_000L
++
++    /** True once after such a start: the launcher then starts the game again, in a process of its own. */
++    fun takeStartAgain(context: Context): Boolean {
++        val marker = File(context.filesDir, START_AGAIN)
++        val written = marker.lastModified()  // 0 when there is none
++        if (written == 0L || !marker.delete()) return false
++        return System.currentTimeMillis() - written in 0..START_AGAIN_MS
++    }
++
+     /**
+      * The intent that starts the game: the host's command line (main.cpp) with the launcher's choices, [state] to
+      * load (Continue from a save state) or none. A memory card Continue goes through [Skies] AutoLoadCard as before.
+diff --git a/Source/Android/app/src/main/java/org/dolphinemu/dolphinemu/skies/SkiesLauncherActivity.kt b/Source/Android/app/src/main/java/org/dolphinemu/dolphinemu/skies/SkiesLauncherActivity.kt
+index 3327a43..9b476f7 100644
+--- a/Source/Android/app/src/main/java/org/dolphinemu/dolphinemu/skies/SkiesLauncherActivity.kt
++++ b/Source/Android/app/src/main/java/org/dolphinemu/dolphinemu/skies/SkiesLauncherActivity.kt
+@@ -436,7 +436,10 @@ class SkiesLauncherActivity : FragmentActivity() {
+             return
+         }
+         // The in-game menu ended the game to start it again in a new language (European disc)
+-        if (SkiesNative.takeRestartRequest() && DirectoryInitialization.areDolphinDirectoriesReady() &&
++        // or the game was opened while its last process was still ending (SkiesGameActivity.onCreate)
++        val again = SkiesGame.takeStartAgain(this)
++        if (again) Log.i("SkiesLauncher", "the last game had to end first: starting the game again")
++        if ((SkiesNative.takeRestartRequest() || again) && DirectoryInitialization.areDolphinDirectoriesReady() &&
+             !dataFolderBlocked && gameReady()
+         ) {
+             message.text = "Restarting the game…"
