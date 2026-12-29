@@ -6117,6 +6117,14 @@ imitated there: `MODERNGEKKO_NO_FMA3=1`, and FMA and AVX2 off in glibc. Medians.
 - After each one the thread rests as long as it took, so it needs at most half a core: 40 to 80 s on a phone, about 7 s on a Deck (calculated).
 - **[run]:** the threads' test, 12 orders of changes, the thread checker without a warning. **[not run]:** the game, a phone.
 - `AURORA_MSAA_PREPARE=0`: off.
+- **The change itself waits** (`pipeline_cache_prepare_samples`): taken at once, a Pocket Nova showed about 0.6 s of pictures with missing parts. Now the old setting stays while the
+  programs of the pictures being drawn are made for the new one. When 30 pictures in a row had all of theirs, it changes. After 300 pictures it changes anyway.
+  - A pause without draws doesn't count. Choosing another setting meanwhile starts anew; choosing the old one ends it.
+  - Draws that are joined (`join_sides`, `join_piece`) are drawn one by one meanwhile: else the program of the second one would never be asked for.
+  - **[run]:** the real file with stand-ins for the graphics, a scene of 40 programs of 3 ms: at once 26 pictures with missing parts, waiting none. **[not run]:** the game, a phone.
+  - Log: `MSAA 4x: 40 pipelines of 40 made beforehand, 0 missing, after 58 pictures, ... ms`. `AURORA_MSAA_WAIT=0`: at once.
+- **The first start with another setting takes longer once** ("Preparing shaders"): the list we ship fits every setting, but each device's driver has to make its own programs from it. After
+  each start `cache_prune` throws away what the driver made for other settings, so going back costs the same time again.
 
 ## Item drops (issue 5, 2026-12-28)
 - Menu, launcher and Android settings, **Gameplay**, row **Item drops**: Normal, More often (5 times), Always. `[Skies] ItemDrops` = 100, 500, 10000. A number in between works as typed (300 = 3 times) and
