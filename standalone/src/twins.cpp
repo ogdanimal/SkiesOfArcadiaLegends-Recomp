@@ -119,7 +119,7 @@ constexpr u32 MOST_PARTS = 4096;
 u32 s_object = 0;
 u32 s_map = 0, s_key = 0;  // the shot in the picture
 u32 s_asked = 0;           // how often the game has asked for its width: once a picture while it shows
-std::vector<std::pair<u32, u32>> s_drawn;  // object -> s_asked when it was here last
+std::vector<std::pair<const Twin*, u32>> s_drawn;  // a copy -> s_asked when it was drawn last
 std::vector<std::pair<u32, u32>> s_old;    // what a copy has changed: address, the word before
 std::vector<const Twin*> s_todo;           // the copies of this object still to come
 std::vector<std::pair<const Twin*, u32>> s_logged;
@@ -194,14 +194,15 @@ u32 ChooseParts(u32 model, const char* parts)
 }
 
 // The game's words here, per disc: its two tables for which way round a strip is seen (ten words each, one behind the
-// other), and how many points it has sent
+// other), how many points it has sent, and the map we are on
 struct Words
 {
-  u32 sides, points;
+  u32 sides, points, map;
 };
 const Words& GetWords()
 {
-  static constexpr Words USA{0x80300898, 0x80347EF0}, EUR{0x80303EF8, 0x8034B5D0}, JAP{0x80300318, 0x80347970};
+  static constexpr Words USA{0x80300898, 0x80347EF0, 0x80311AC4}, EUR{0x80303EF8, 0x8034B5D0, 0x80315154},
+      JAP{0x80300318, 0x80347970, 0x80311544};
   const u8 region = DiscHeader()[3];
   return region == 'P' ? EUR : region == 'J' ? JAP : USA;
 }
@@ -264,7 +265,8 @@ void Note(const Twin* twin, const char* wrong, u32 points)
 void Find()
 {
   s_todo.clear();
-  if (s_asked == 0)
+  // The last shot asked for stays known after its scene. The ground of nearly every map has the number 100
+  if (s_asked == 0 || Read32(GetWords().map) != s_map)
     return;
   const Tests& tests = GetTests();
   const u32 number = Read16(s_object + NUMBER);
@@ -283,14 +285,18 @@ void Find()
   }
   if (s_todo.empty())
     return;
-  // Here a second time without a question for the shot between: it is over, and the picture is another one's
-  const auto seen = std::find_if(s_drawn.begin(), s_drawn.end(), [](const auto& one) { return one.first == s_object; });
-  if (seen == s_drawn.end())
-    s_drawn.emplace_back(s_object, s_asked);
-  else if (seen->second == s_asked)
-    s_todo.clear();
-  else
-    seen->second = s_asked;
+  // Drawn before without a question for the shot since: it is over, and the picture is another one's. By the copy, not by
+  // the object: a map loaded anew has its objects at other addresses
+  std::erase_if(s_todo, [](const Twin* twin) {
+    const auto seen = std::find_if(s_drawn.begin(), s_drawn.end(), [&](const auto& one) { return one.first == twin; });
+    if (seen == s_drawn.end())
+      s_drawn.emplace_back(twin, s_asked);
+    else if (seen->second == s_asked)
+      return true;
+    else
+      seen->second = s_asked;
+    return false;
+  });
   std::reverse(s_todo.begin(), s_todo.end());
 }
 }  // namespace
@@ -340,6 +346,13 @@ u32 TwinAgain()
     Note(twin, wrong, 0);
   }
   return 0;
+}
+
+// A state is loaded: the shot in the picture is another one, until the game asks for its width
+void TwinForget()
+{
+  s_asked = 0;
+  s_drawn.clear();
 }
 
 // A state must not be saved with a copy's place in it, nor loaded over one

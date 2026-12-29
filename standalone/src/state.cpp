@@ -458,6 +458,7 @@ void Loaded(const std::string& path, double guest_seconds, std::chrono::steady_c
 #ifdef SKIES_STANDALONE_AURORA
   DreamcastStateLoaded();
 #endif
+  TwinForget();
   DffReloadAurora();
   ThrottleRestart();
   if (recover)

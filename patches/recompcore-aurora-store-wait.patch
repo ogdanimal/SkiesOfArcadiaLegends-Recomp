@@ -11,7 +11,7 @@ index c4796bb..bb2e8a2 100644
    ret = sqlite::exec(g_pipelineCacheDb, "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;");
    if (ret != SQLITE_OK) {
 diff --git a/GXRuntime/graphics/aurora/lib/webgpu/gpu_cache.cpp b/GXRuntime/graphics/aurora/lib/webgpu/gpu_cache.cpp
-index acfa041..8587644 100644
+index acfa041..13fd804 100644
 --- a/GXRuntime/graphics/aurora/lib/webgpu/gpu_cache.cpp
 +++ b/GXRuntime/graphics/aurora/lib/webgpu/gpu_cache.cpp
 @@ -109,6 +109,8 @@ static bool cache_init_core() {
@@ -23,3 +23,12 @@ index acfa041..8587644 100644
  
    // WAL mode + NORMAL = no need for disk syncs, consistent but not durable is fine.
    ret = sqlite::exec(db, "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;");
+@@ -136,6 +138,8 @@ static bool cache_init_core() {
+     return false;
+   }
+ 
++  // From here on the drawing thread can stand behind a write, at cache_mutex: one shader not stored is the smaller harm.
++  sqlite3_busy_timeout(db, 100);
+   return true;
+ }
+ 

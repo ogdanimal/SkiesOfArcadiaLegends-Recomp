@@ -230,6 +230,7 @@ void TwinShot(u32 map, u32 key);
 void TwinObject(u32 object);
 u32 TwinAgain();
 bool TwinDrawing();
+void TwinForget();
 
 // ---- devices -------------------------------------------------------------------------------------
 // PI: interrupt cause/mask (bit numbers as Dolphin's ProcessorInterface)

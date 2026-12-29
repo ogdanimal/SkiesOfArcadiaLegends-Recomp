@@ -53,7 +53,7 @@ parts() {  # parts COMPILER [FLAGS...]: the C++ compiler; the module's functions
 }
 if [ -n "${NDK:-}" ]; then
   parts "$CLANG++" --target=aarch64-linux-android24
-  FLAGS=(--target=aarch64-linux-android24 -std=c++20 -O2 -ffp-contract=off "${ROUTINES[@]}" "${CALLS[@]}" -Ilib/ModernGekko/include)
+  FLAGS=(--target=aarch64-linux-android24 -std=c++20 -O2 -ffp-contract=off "${ROUTINES[@]}" ${CALLS[@]+"${CALLS[@]}"} -Ilib/ModernGekko/include)
   "$CLANG++" "${FLAGS[@]}" -c tools/sa-affine-test.cpp -o "$T/unit.o"
   "$CLANG++" "${FLAGS[@]}" -c tools/sa-copy-test.cpp -o "$T/copy.o"
   "$CLANG++" "${FLAGS[@]}" -c tools/sa-sine-test.cpp -o "$T/sine.o"
