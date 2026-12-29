@@ -87,6 +87,7 @@ set(SKIES_STANDALONE_SOURCES
   src/disc.cpp
   src/mmio.cpp
   src/shots.cpp
+  src/run_id.cpp
   src/hw_pi.cpp
   src/hw_vi.cpp
   src/hw_gpu.cpp
@@ -171,6 +172,13 @@ else()
     endif()
   endif()
 endif()
+# build_id.h: the commit this is built from, looked at in every build (src/run_id.cpp writes it into the log)
+add_custom_target(skies-build-id
+  COMMAND ${CMAKE_COMMAND} "-DSRC=${CMAKE_CURRENT_SOURCE_DIR}/.." "-DOUT=${CMAKE_CURRENT_BINARY_DIR}/build_id/build_id.h"
+          -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/build_id.cmake"
+  BYPRODUCTS "${CMAKE_CURRENT_BINARY_DIR}/build_id/build_id.h" VERBATIM)
+add_dependencies(skies-standalone skies-build-id)
+set_property(SOURCE src/run_id.cpp APPEND PROPERTY INCLUDE_DIRECTORIES "${CMAKE_CURRENT_BINARY_DIR}/build_id")
 # release_games.inc, as ModernGekko's CMakeLists.txt writes it for the runner
 set(_skies_release_games "")
 list(LENGTH SKIES_RELEASE_DISC_IDS _skies_game_count)

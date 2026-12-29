@@ -1329,6 +1329,7 @@ int main(int argc, char** argv)
     LogAlsoToFile((logs / "skies-standalone.log").string());
   }
   CrashHandlerInstall(logs.string());
+  LogRunId();
   LogLaterStart();
   ExiSetUserDir(user);
   SettingsInit(user);

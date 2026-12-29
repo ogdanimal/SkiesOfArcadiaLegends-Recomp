@@ -6429,3 +6429,10 @@ imitated there: `MODERNGEKKO_NO_FMA3=1`, and FMA and AVX2 off in glibc. Medians.
 - The buffer a large texture is handed over in can be refused too, without an error: then the texture goes the direct way.
 - Log: `no graphics memory for ...; N MB of the pack are loaded, N MB from now on`, and `N refused` in the `[textures]` line. For tests: `AURORA_HD_REFUSE=N` (every Nth counts as refused),
   `AURORA_HD_CACHE_MB=N` (a smaller limit). **[not run]** Still the end of the game: no memory for the game's own pictures, and a card that is lost.
+
+## A log says which build ran, with which switches (2026-12-29)
+- Two tests of one day proved nothing. A run of the new build was taken for one of the old. And on Android twelve `AURORA_` switches did nothing, as they were read before `main()`, where `env.txt` sets them.
+- The log now begins with `[run] build <commit>` (`+`: changed files; the submodules don't count) and one `[run] switch NAME=VALUE` for each `SKIES_`, `AURORA_` and `DOL_` switch. The home folder is written as `~`, as everywhere in the log.
+- The line shows what the program was given, not that it was used: that needs a line only this side can write.
+- `tools/check-runs.py` reads the logs of a comparison before anyone looks at its numbers: only the named thing may differ, and the proof has to be there.
+- `tools/check-early-switches.py FOLDER` lists switches read before `main()`. Left: `AURORA_DRAW_LOG`, `AURORA_NO_DEREF`. **[not compiled]**

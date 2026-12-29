@@ -50,6 +50,7 @@ std::chrono::milliseconds WaitNoteFrom();  // the shortest wait that gets a line
 std::chrono::steady_clock::duration WaitsNoted();  // all of them so far, the short ones too
 // From now on the log also goes to this file (the data folder's Logs/skies-standalone.log), as well as stderr
 void LogAlsoToFile(const std::string& path);
+void LogRunId();  // run_id.cpp: the build's commit and the switches it got
 int LogFileFd();  // the log file's descriptor (-1: none; stderr is 2)
 // crash.cpp: a crash's report into the log (and a minidump on Windows) beside USER/Logs
 void CrashHandlerInstall(const std::string& logs_dir);
