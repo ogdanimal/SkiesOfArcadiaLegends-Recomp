@@ -39,6 +39,7 @@
 // SKIES_INTERP_NEW_PIECES (pieces of the map that just came into the picture move with it),
 // SKIES_INTERP_NEWCOMERS (=0 off: pieces that follow no object take the camera's motion, MoveNewcomers),
 // SKIES_INTERP_COPIES (a trail's newest copy comes out of the one before it),
+// SKIES_INTERP_LETTERS (=0: the text's letters paired like other draws, not by the line),
 // SKIES_INTERP_COLOURS (=0 off, or a mask, default 31: 4 direct vertex colours, 8 indexed colours and texture coordinates,
 // 16 direct texture coordinates, of paired draws blended like the positions, a coordinate that jumps (a flipbook cell) taking
 // the previous frame's for the first half of the way: the pyramid's torch glow quads scroll their coordinates through an
@@ -157,6 +158,8 @@ struct Prim
   bool in_view = false;
   // [Skies] In the flat projection: its positions are the screen's
   bool on_screen = false;
+  // [Skies] A letter of the game's text: which one (its picture and the half of it that is shown), 0 if none (NoteLetter)
+  u64 letter = 0;
 };
 
 // Vertex array data a draw reads by index, copied when it was drawn.
@@ -1092,6 +1095,334 @@ int Align(int n_cur, int n_prev, const Distance& distance, const PairFn& pair, c
   return unpaired;
 }
 
+// [Skies] The game's text (decomp text.c, TextFlush): one quad a letter, straight on the screen, all with the same key. A
+// letter was paired with whatever letter stood in its place in the order or was nearest: when a text changed (the shop's
+// cursor on another line), its letters stood halfway to other letters' places, and before the middle showed the other half
+// of their picture (two letters share one: "Oarr" for "Nasr"; issue #59). So text is paired by the line: the same letters
+// at the same distances. SKIES_INTERP_LETTERS=0: as other draws (to compare).
+bool PairsText()
+{
+  static const bool on = [] {
+    const char* env = std::getenv("SKIES_INTERP_LETTERS");
+    return !env || env[0] != '0';
+  }();
+  return on;
+}
+
+struct TextLine
+{
+  u64 name = 0;             // of its letters, in order
+  u32 first = 0, count = 0;  // in the list of the frame's letters
+  float x = 0.0f, y = 0.0f;  // its first letter's corner
+};
+
+const u8* Corner(const Frame& frame, const Prim& prim)
+{
+  return frame.stream.data() + prim.data_offset + prim.pos_offset;
+}
+
+// The frame's letters (indices in Frame::prims) and its lines: letters one after the other at one height, at most a space
+// between them (so the columns of a table are lines of their own)
+void FindLines(const Frame& frame, std::vector<u32>* letters, std::vector<TextLine>* lines)
+{
+  letters->clear();
+  lines->clear();
+  float end = 0.0f, width = 0.0f;
+  for (u32 i = 0; i < frame.prims.size(); ++i)
+  {
+    const Prim& prim = frame.prims[i];
+    if (prim.letter == 0)
+      continue;
+    const u8* p = Corner(frame, prim);
+    const float x = ReadFloat(p), y = ReadFloat(p + 4);
+    const bool goes_on = !lines->empty() && std::fabs(y - lines->back().y) < 0.01f && x > end - 0.5f * width &&
+                         x <= end + 1.5f * width && frame.prims[letters->back()].task == prim.task;
+    if (!goes_on)
+      lines->push_back({0, static_cast<u32>(letters->size()), 0, x, y});
+    TextLine& line = lines->back();
+    line.name = (line.name ^ prim.letter) * 0x9E3779B97F4A7C15u;
+    ++line.count;
+    letters->push_back(i);
+    end = ReadFloat(p + prim.vertex_size);  // the second corner: top right
+    width = end - x;
+  }
+}
+
+// How far a window and its text go in one step at most to glide (a menu's 57). Further: another place, as before
+constexpr float SLIDE_MOST = 120.0f;
+
+// A window that slides (the camp menu's, out of 14 to 23 quads): its alike tiles were paired by place, but in one step it
+// moves further than a tile is wide, so they took their neighbour's, or none, and it stood at its new place while its text
+// was halfway. When a flat object has as many draws as before and at least three quarters of them, taken in their order,
+// went exactly the same way, that is it: those are paired so and glide as one. slides: by cur_frame.prims index, 1: such a
+// draw. False: no such window. SKIES_INTERP_SLIDES=0: off.
+bool FindSlides(const Frame& cur_frame, const Frame& prev_frame, const std::vector<std::pair<u32, u32>>& cur_tasks,
+                const std::vector<std::pair<u32, u32>>& prev_tasks, std::vector<const Prim*>* partner, std::vector<u8>* exact,
+                std::vector<u8>* slides)
+{
+  static const bool on = [] {
+    const char* env = std::getenv("SKIES_INTERP_SLIDES");
+    return !env || env[0] != '0';
+  }();
+  slides->assign(cur_frame.prims.size(), 0);
+  if (!on)
+    return false;
+  static std::vector<u32> mine, theirs;
+  static std::vector<std::array<float, 2>> ways;  // by place in mine; NaN: not moved as a whole, or another shape
+  constexpr float NONE = std::numeric_limits<float>::quiet_NaN();
+  bool any = false;
+  for (size_t a = 0, b = 0; a < cur_tasks.size(); a = b)
+  {
+    const u32 task = cur_tasks[a].first;
+    mine.clear(), theirs.clear();
+    for (b = a; b < cur_tasks.size() && cur_tasks[b].first == task; ++b)
+      if (const Prim& prim = cur_frame.prims[cur_tasks[b].second]; prim.on_screen && prim.letter == 0 && prim.num_vertices != 0)
+        mine.push_back(cur_tasks[b].second);
+    if (task == 0 || mine.size() < 3)
+      continue;
+    for (auto it = std::lower_bound(prev_tasks.begin(), prev_tasks.end(), std::make_pair(task, 0u)); it != prev_tasks.end() && it->first == task; ++it)
+      if (const Prim& prim = prev_frame.prims[it->second]; prim.on_screen && prim.letter == 0 && prim.num_vertices != 0)
+        theirs.push_back(it->second);
+    if (theirs.size() != mine.size() || cur_frame.prims[mine[0]].func != prev_frame.prims[theirs[0]].func)
+      continue;
+    ways.assign(mine.size(), {NONE, NONE});
+    for (size_t k = 0; k < mine.size(); ++k)
+    {
+      const Prim &prim = cur_frame.prims[mine[k]], &old = prev_frame.prims[theirs[k]];
+      if (prim.num_vertices != old.num_vertices || prim.vertex_size != old.vertex_size || prim.pos_offset != old.pos_offset ||
+          prim.pos_format != FORMAT_FLOAT || old.pos_format != FORMAT_FLOAT || prim.pos_count != 3 || old.pos_count != 3)
+        continue;
+      const u8 *c = Corner(cur_frame, prim), *q = Corner(prev_frame, old);
+      const float x = ReadFloat(c) - ReadFloat(q), y = ReadFloat(c + 4) - ReadFloat(q + 4);
+      bool whole = std::fabs(x) <= SLIDE_MOST && std::fabs(y) <= SLIDE_MOST;
+      for (u32 v = 1; v < prim.num_vertices && whole; ++v)
+        whole = std::fabs(ReadFloat(c + v * prim.vertex_size) - ReadFloat(q + v * old.vertex_size) - x) < 0.1f &&
+                std::fabs(ReadFloat(c + v * prim.vertex_size + 4) - ReadFloat(q + v * old.vertex_size + 4) - y) < 0.1f;
+      if (whole)
+        ways[k] = {x, y};
+    }
+    // (false for NONE. The game cuts text and icons to whole pixels, their window's frame not: up to 1.33 apart)
+    const auto alike = [](const std::array<float, 2>& x, const std::array<float, 2>& y) {
+      return std::fabs(x[0] - y[0]) < 1.5f && std::fabs(x[1] - y[1]) < 1.5f;
+    };
+    // (Three quarters agree: the first of them is among the first quarter and one)
+    const size_t enough = std::max<size_t>(3, (mine.size() * 3 + 3) / 4);
+    for (size_t k = 0; k + enough <= mine.size(); ++k)
+    {
+      const std::array<float, 2> way = ways[k];
+      if (!(std::fabs(way[0]) + std::fabs(way[1]) > 0.01f) ||
+          static_cast<size_t>(std::count_if(ways.begin(), ways.end(), [&](const std::array<float, 2>& w) { return alike(w, way); })) < enough)
+        continue;
+      for (size_t n = 0; n < mine.size(); ++n)
+        if (alike(ways[n], way))
+        {
+          (*partner)[mine[n]] = &prev_frame.prims[theirs[n]];
+          (*exact)[mine[n]] = (*slides)[mine[n]] = 1;
+        }
+      any = true;
+      break;
+    }
+  }
+  return any;
+}
+
+// SKIES_INTERP_TEXT_LOG=1 (a test): each moved line and each flat draw of a frame in which text moved: its corner, its way
+bool LogsText()
+{
+  static const bool on = std::getenv("SKIES_INTERP_TEXT_LOG") != nullptr;
+  return on;
+}
+
+void LogFlat(const Frame& cur_frame, const Frame& prev_frame, const std::vector<const Prim*>& partner, const std::vector<u8>& slides)
+{
+  for (size_t i = 0; i < cur_frame.prims.size(); ++i)
+  {
+    const Prim& prim = cur_frame.prims[i];
+    if (!prim.on_screen || prim.letter != 0 || prim.num_vertices == 0)
+      continue;
+    const Prim* old = partner[i];
+    if (prim.pos_format != FORMAT_FLOAT)
+    {
+      Log("[textlog]   flat %zu: %u vertices, format %u, partner %d\n", i, prim.num_vertices, prim.pos_format, old ? 1 : 0);
+      continue;
+    }
+    float lo[2] = {1e30f, 1e30f}, hi[2] = {-1e30f, -1e30f}, least[2] = {1e30f, 1e30f}, most[2] = {-1e30f, -1e30f};
+    const bool alike = old && old->pos_format == FORMAT_FLOAT && old->num_vertices == prim.num_vertices && old->pos_count == prim.pos_count;
+    u32 jumps = 0;
+    for (u32 v = 0; v < prim.num_vertices; ++v)
+    {
+      const u8* a = Corner(cur_frame, prim) + v * prim.vertex_size;
+      const u8* b = alike ? Corner(prev_frame, *old) + v * old->vertex_size : a;
+      for (u32 k = 0; k < 2; ++k)
+      {
+        const float x = ReadFloat(a + k * 4), way = x - ReadFloat(b + k * 4);
+        lo[k] = std::min(lo[k], x), hi[k] = std::max(hi[k], x), least[k] = std::min(least[k], way), most[k] = std::max(most[k], way);
+      }
+      jumps += alike && VertexJumps(a, b, prim.pos_count) ? 1 : 0;
+    }
+    Log("[textlog]   flat %zu: %u vertices, task %08x %.1f %.1f to %.1f %.1f, %s %lld, way %.1f %.1f to %.1f %.1f, %u jump%s\n", i,
+        prim.num_vertices, prim.task, lo[0], lo[1], hi[0], hi[1], alike ? "with" : old ? "unlike" : "alone",
+        old ? static_cast<long long>(old - prev_frame.prims.data()) : -1ll, least[0], least[1], most[0], most[1], jumps,
+        slides[i] ? ", slides" : "");
+  }
+}
+
+// Pairs the letters, line by line. A line goes with the same line of the previous frame when that stood in the same place,
+// or moved by a little, or moved as the line before or after it did (a list that scrolls), or as something else flat did
+// (the window it is on). Else the same words only turned up in another place ("Already Equipped" one row lower): like a
+// changed line it has no partner and stands where it is now. When no word on the whole page changed, its lines go in their
+// order: windows slide, and "5/ 5" holds the same line twice. `swing`: the camera swings around the ship, flat signs jump.
+// slides: FindSlides'
+void PairText(const Frame& cur_frame, const Frame& prev_frame, bool swing, const std::vector<u8>& slides,
+              std::vector<const Prim*>* partner, std::vector<u8>* exact)
+{
+  static const bool cut_log = std::getenv("SKIES_INTERP_CUT_LOG") != nullptr;
+  static std::vector<u32> cur_letters, prev_letters;
+  static std::vector<TextLine> cur_lines, prev_lines;
+  FindLines(cur_frame, &cur_letters, &cur_lines);
+  for (const u32 index : cur_letters)
+    (*partner)[index] = nullptr;
+  if (cur_letters.empty())
+    return;
+  FindLines(prev_frame, &prev_letters, &prev_lines);
+  const auto same_text = [&](const TextLine& c, const TextLine& q) {
+    if (c.name != q.name || c.count != q.count)
+      return false;
+    // (not the key: it holds the texture of unit 0, which is whatever was drawn before the text)
+    for (u32 k = 0; k < c.count; ++k)
+    {
+      const Prim &a = cur_frame.prims[cur_letters[c.first + k]], &b = prev_frame.prims[prev_letters[q.first + k]];
+      if (a.letter != b.letter || a.vertex_size != b.vertex_size || a.pos_offset != b.pos_offset ||
+          !(std::fabs((ReadFloat(Corner(cur_frame, a)) - c.x) - (ReadFloat(Corner(prev_frame, b)) - q.x)) <= 0.1f))
+        return false;
+    }
+    return true;
+  };
+  static std::vector<u8> taken;
+  taken.assign(prev_lines.size(), 0);
+  u32 glide = 0, stand = 0;
+  const auto pair_line = [&](const TextLine& c, size_t j) {
+    taken[j] = 1;
+    for (u32 k = 0; k < c.count; ++k)
+    {
+      const u32 index = cur_letters[c.first + k];
+      (*partner)[index] = &prev_frame.prims[prev_letters[prev_lines[j].first + k]];
+      (*exact)[index] = 1;
+    }
+  };
+  bool same_page = !swing && cur_lines.size() == prev_lines.size();
+  for (size_t i = 0; i < cur_lines.size() && same_page; ++i)
+    same_page = same_text(cur_lines[i], prev_lines[i]) && std::fabs(cur_lines[i].x - prev_lines[i].x) <= SLIDE_MOST &&
+                std::fabs(cur_lines[i].y - prev_lines[i].y) <= SLIDE_MOST;
+  if (same_page)
+  {
+    for (size_t i = 0; i < cur_lines.size(); ++i)
+    {
+      const TextLine &c = cur_lines[i], &q = prev_lines[i];
+      const bool moved = std::fabs(c.x - q.x) + std::fabs(c.y - q.y) > 0.01f;
+      glide += moved ? 1 : 0;
+      if (moved && LogsText())
+        Log("[textlog] %llu page line %zu: %u letters at %.1f %.1f, way %.1f %.1f\n", static_cast<unsigned long long>(cur_frame.serial), i,
+            c.count, c.x, c.y, c.x - q.x, c.y - q.y);
+      pair_line(c, i);
+    }
+    if (glide != 0 && LogsText())
+      LogFlat(cur_frame, prev_frame, *partner, slides);
+    if (cut_log)
+      Log("[cutlog] %llu text: %zu lines, %u glide, 0 stand (same page)\n", static_cast<unsigned long long>(cur_frame.serial), cur_lines.size(), glide);
+    return;
+  }
+  static std::vector<u32> left;  // the lines not in the same place
+  left.clear();
+  for (u32 i = 0; i < cur_lines.size(); ++i)
+  {
+    const TextLine& c = cur_lines[i];
+    size_t j = 0;
+    while (j < prev_lines.size() && !(!taken[j] && std::fabs(c.x - prev_lines[j].x) < 0.01f &&
+                                      std::fabs(c.y - prev_lines[j].y) < 0.01f && same_text(c, prev_lines[j])))
+      ++j;
+    if (j < prev_lines.size())
+      pair_line(c, j);
+    else
+      left.push_back(i);
+  }
+  if (left.empty())
+    return;
+  // The ways the other flat draws moved, each as a whole
+  static std::vector<std::array<float, 2>> ways;
+  ways.clear();
+  for (size_t i = 0; i < cur_frame.prims.size(); ++i)
+  {
+    const Prim& prim = cur_frame.prims[i];
+    const Prim* old = (*partner)[i];
+    if (!old || prim.letter != 0 || !prim.on_screen || !old->on_screen || prim.pos_format != FORMAT_FLOAT ||
+        old->pos_format != FORMAT_FLOAT || prim.num_vertices != old->num_vertices || prim.pos_count != old->pos_count)
+      continue;
+    const u8 *c = Corner(cur_frame, prim), *q = Corner(prev_frame, *old);
+    const std::array<float, 2> way = {ReadFloat(c) - ReadFloat(q), ReadFloat(c + 4) - ReadFloat(q + 4)};
+    bool whole = std::fabs(way[0]) + std::fabs(way[1]) > 0.01f;
+    for (u32 v = 0; v < prim.num_vertices && whole; ++v)
+    {
+      const u8 *a = c + v * prim.vertex_size, *b = q + v * old->vertex_size;
+      whole = std::fabs(ReadFloat(a) - ReadFloat(b) - way[0]) < 0.1f && std::fabs(ReadFloat(a + 4) - ReadFloat(b + 4) - way[1]) < 0.1f &&
+              (slides[i] || !VertexJumps(a, b, prim.pos_count));
+    }
+    if (whole)
+      ways.push_back(way);
+  }
+  for (const u32 i : left)
+  {
+    const TextLine& c = cur_lines[i];
+    size_t best = prev_lines.size();
+    float least = 1e30f;
+    for (size_t j = 0; j < prev_lines.size(); ++j)
+    {
+      const TextLine& q = prev_lines[j];
+      if (taken[j] || !same_text(c, q))
+        continue;
+      const float dx = c.x - q.x, dy = c.y - q.y, move = std::fabs(dx) + std::fabs(dy);
+      if (!(move < least))
+        continue;
+      const auto alike = [&](float x, float y) { return std::fabs(x - dx) < 1.5f && std::fabs(y - dy) < 1.5f; };
+      const auto beside = [&](u32 ci, size_t qj) {
+        return ci < cur_lines.size() && qj < prev_lines.size() &&
+               alike(cur_lines[ci].x - prev_lines[qj].x, cur_lines[ci].y - prev_lines[qj].y) && same_text(cur_lines[ci], prev_lines[qj]);
+      };
+      // (8: less than a letter is wide, or a row high. In a swing two lines of one name sign that jumps must not vouch for
+      // each other. The unsigned -1 of the first line is past the end)
+      const bool on_window = std::any_of(ways.begin(), ways.end(), [&](const std::array<float, 2>& way) { return alike(way[0], way[1]); });
+      bool goes = on_window || move <= 8.0f || ((!swing || move <= 50.0f) && (beside(i - 1, j - 1) || beside(i + 1, j + 1)));
+      for (u32 k = 0; k < c.count && goes && !on_window; ++k)
+      {
+        const Prim &a = cur_frame.prims[cur_letters[c.first + k]], &b = prev_frame.prims[prev_letters[q.first + k]];
+        for (u32 v = 0; v < 4 && goes; ++v)
+          goes = !VertexJumps(Corner(cur_frame, a) + v * a.vertex_size, Corner(prev_frame, b) + v * b.vertex_size, a.pos_count);
+      }
+      if (goes)
+        least = move, best = j;
+    }
+    if (LogsText())
+    {
+      float x = 0.0f, y = 0.0f;  // the same text's nearest place before, whether taken or not
+      least = 1e30f;
+      for (const TextLine& q : prev_lines)
+        if (const float move = std::fabs(c.x - q.x) + std::fabs(c.y - q.y); move < least && same_text(c, q))
+          least = move, x = c.x - q.x, y = c.y - q.y;
+      Log("[textlog] %llu line %u: %u letters at %.1f %.1f, %s %d, nearest way %.1f %.1f%s\n", static_cast<unsigned long long>(cur_frame.serial), i,
+          c.count, c.x, c.y, best < prev_lines.size() ? "with" : "stands", best < prev_lines.size() ? static_cast<int>(best) : -1, x, y,
+          least > 1e29f ? " (new)" : "");
+    }
+    if (best < prev_lines.size())
+      pair_line(c, best), ++glide;
+    else
+      ++stand;
+  }
+  if (LogsText())
+    LogFlat(cur_frame, prev_frame, *partner, slides);
+  if (cut_log)
+    Log("[cutlog] %llu text: %zu lines, %u glide, %u stand\n", static_cast<unsigned long long>(cur_frame.serial), cur_lines.size(), glide, stand);
+}
+
 // The halfway matrices and positions written into a copy of the current stream. False when too few
 // loads and draws have a partner in the previous frame to be worth it (a scene change). The Dolphin
 // build's BuildBlendedStream, less its trace lines.
@@ -1127,6 +1458,7 @@ struct BlendPlan
     const Prim* old;    // its partner
     bool jumps;         // VertexJumps (float positions only)
     bool check_collapse;  // float positions, same layout, no jump: Collapses decides (at t = 0.5 for every t)
+    bool whole;         // [Skies] a letter or a sliding window's piece: blends, whatever its texture's group does
   };
   std::vector<PrimPair> prims;          // partners with the same layout
   std::vector<u64> jumping_textures;    // textures with a paired draw that jumps (sorted)
@@ -1912,6 +2244,14 @@ void BuildPlan(const Frame& cur_frame, const Frame& prev_frame, BlendPlan* plan)
   static std::vector<u8> cur_identity, prev_identity;
   cur_identity.assign(cur_frame.prims.size(), 0);
   prev_identity.assign(prev_frame.prims.size(), 0);
+  // [Skies] The text's letters aren't for the passes below: PairText pairs them, by the line
+  bool has_text = false;
+  for (size_t i = 0; i < cur_frame.prims.size(); ++i)
+    if (cur_frame.prims[i].letter != 0)
+      cur_identity[i] = 1, has_text = true;
+  for (size_t j = 0; j < prev_frame.prims.size(); ++j)
+    if (prev_frame.prims[j].letter != 0)
+      prev_identity[j] = 1, has_text = true;
   static const bool ordinal_on = [] {
     const char* env = std::getenv("SKIES_INTERP_ORDINAL");
     return !env || env[0] != '0';
@@ -2159,7 +2499,7 @@ void BuildPlan(const Frame& cur_frame, const Frame& prev_frame, BlendPlan* plan)
     // (an object paired by its parts: the draws whose part isn't known)
     static std::vector<u32> cur_rest, prev_rest;
     const auto rest = [&](const Frame& frame, const std::vector<u32>& all, const std::vector<u8>& done, std::vector<u32>* out) -> const std::vector<u32>& {
-      if (exact_tasks.empty())
+      if (exact_tasks.empty() && !has_text)
         return all;
       out->clear();
       for (const u32 index : all)
@@ -2405,6 +2745,9 @@ void BuildPlan(const Frame& cur_frame, const Frame& prev_frame, BlendPlan* plan)
   // decides: the compass turns where it is.
   static std::vector<u8> flat_jumps;  // by cur_frame.prims index
   flat_jumps.assign(cur_frame.prims.size(), 0);
+  // (a letter never moves with an object: alone, it stands)
+  for (size_t index = 0; index < cur_frame.prims.size() && has_text; ++index)
+    flat_jumps[index] = cur_frame.prims[index].letter != 0;
   if (CountsSwings() && cur_frame.view_known && prev_frame.view_known && cur_frame.camera_mode == prev_frame.camera_mode &&
       SwingsAround(cur_frame, prev_frame))
   {
@@ -2427,7 +2770,7 @@ void BuildPlan(const Frame& cur_frame, const Frame& prev_frame, BlendPlan* plan)
         flat_jumps[index] = 1, partner[index] = nullptr;
     }
     static const bool cut_log = std::getenv("SKIES_INTERP_CUT_LOG") != nullptr;
-    if (const auto stand = std::count(flat_jumps.begin(), flat_jumps.end(), u8{1}); cut_log && stand != 0)
+    if (const auto stand = std::count(flat_jumps.begin(), flat_jumps.end(), u8{1}); cut_log && !has_text && stand != 0)
       Log("[cutlog] %llu flat: %d draws on the screen stand\n", static_cast<unsigned long long>(cur_frame.serial), static_cast<int>(stand));
   }
   static std::vector<u8> cur_released, prev_released;
@@ -3109,6 +3452,36 @@ void BuildPlan(const Frame& cur_frame, const Frame& prev_frame, BlendPlan* plan)
       s_stat_copies += fresh.run.size();
     }
   }
+  size_t standing_letters = 0;
+  // (the camera swings around the ship: flat signs that jump stand, see flat_jumps)
+  const bool swings = cur_frame.view_known && prev_frame.view_known && cur_frame.camera_mode == prev_frame.camera_mode &&
+                      SwingsAround(cur_frame, prev_frame) && std::memcmp(cur_frame.view, prev_frame.view, sizeof(cur_frame.view)) != 0;
+  static std::vector<u8> slides;  // by cur_frame.prims index
+  slides.assign(cur_frame.prims.size(), 0);
+  if (!swings && FindSlides(cur_frame, prev_frame, cur_tasks, prev_tasks, &partner, &exact, &slides))
+  {
+    std::erase_if(plan->moved, [&](const BlendPlan::Moved& moved) { return slides[moved.index] != 0; });
+    for (size_t index = 0; index < cur_frame.prims.size(); ++index)
+      if (slides[index])
+        moved_prim[index] = 0;
+  }
+  if (has_text)
+  {
+    PairText(cur_frame, prev_frame, swings, slides, &partner, &exact);
+    size_t old_letters = 0;  // the previous frame's that found no partner: only so many can have been replaced
+    for (const Prim& prim : prev_frame.prims)
+      old_letters += prim.letter != 0 ? 1 : 0;
+    for (size_t index = 0; index < cur_frame.prims.size(); ++index)
+    {
+      if (cur_frame.prims[index].letter == 0)
+        continue;
+      if (!partner[index])
+        ++standing_letters;
+      else if (old_letters != 0)
+        --old_letters;
+    }
+    standing_letters = std::min(standing_letters, old_letters);
+  }
   for (size_t index = 0; index < cur_frame.prims.size(); ++index)
     if (!partner[index] || !layout_matches(cur_frame.prims[index], *partner[index]))
       move_with_object(index);
@@ -3261,7 +3634,9 @@ void BuildPlan(const Frame& cur_frame, const Frame& prev_frame, BlendPlan* plan)
     }
     const Prim& old = better[index] ? *better[index] : *partner[index];
     bool jump = false;
-    if (prim.pos_format == FORMAT_FLOAT)
+    // (a letter: PairText has decided, for its whole line; a sliding window: FindSlides)
+    const bool whole = prim.letter != 0 || slides[index];
+    if (prim.pos_format == FORMAT_FLOAT && !whole)
     {
       for (u32 v = 0; v < prim.num_vertices && !jump; ++v)
       {
@@ -3300,7 +3675,7 @@ void BuildPlan(const Frame& cur_frame, const Frame& prev_frame, BlendPlan* plan)
       }
     }
     // [Skies] A draw whose positions didn't change can't collapse (Collapses: the blend of equal values is the value)
-    bool check_collapse = prim.pos_format == FORMAT_FLOAT && !jump;
+    bool check_collapse = prim.pos_format == FORMAT_FLOAT && !jump && !whole;
     if (check_collapse)
     {
       bool unmoved = true;
@@ -3312,7 +3687,7 @@ void BuildPlan(const Frame& cur_frame, const Frame& prev_frame, BlendPlan* plan)
       }
       check_collapse = !unmoved;
     }
-    plan->prims.push_back(BlendPlan::PrimPair{static_cast<u32>(index), &old, jump, check_collapse});
+    plan->prims.push_back(BlendPlan::PrimPair{static_cast<u32>(index), &old, jump, check_collapse, whole});
     s_stat_prims_changed += std::memcmp(cur_frame.stream.data() + prim.data_offset,
                                         prev_frame.stream.data() + old.data_offset,
                                         static_cast<size_t>(prim.num_vertices) * prim.vertex_size) != 0 ? 1 : 0;
@@ -3567,7 +3942,8 @@ void BuildPlan(const Frame& cur_frame, const Frame& prev_frame, BlendPlan* plan)
     if (!functions.empty())
       Log("[cutlog] %llu lonely%s%s\n", static_cast<unsigned long long>(cur_frame.serial), plan->cut ? " (cut)" : "", text.c_str());
   }
-  plan->total = cur_frame.prims.size();
+  // (not the letters that took others' place: a page whose text changed is still the same picture)
+  plan->total = cur_frame.prims.size() - standing_letters;
   for (const Load& load : cur_frame.loads)
     plan->total += IsColourLoad(load.address, load.count) ? 0 : 1;
   plan->before = prev_frame.prims.size();
@@ -4346,6 +4722,13 @@ bool ApplyPlan(const Frame& cur_frame, const Frame& prev_frame, const BlendPlan&
     {
       const BlendPlan::PrimPair& pair = plan.prims[i];
       const Prim& prim = cur_frame.prims[pair.index];
+      // (A letter's texture here is unit 0's, what was drawn before the text. A window's piece with that texture that
+      // jumped held the letters within 50 units of it, and a row of a sliding menu fell apart: "Hp11/17 1117".)
+      if (pair.whole)
+      {
+        d.blends[i] = 1;
+        continue;
+      }
       if (pair.jumps || group_snaps_prim(prim, true))
         continue;
       d.turning[i] = d.collapsed[i] || group_snaps_prim(prim, false);
@@ -4374,7 +4757,7 @@ bool ApplyPlan(const Frame& cur_frame, const Frame& prev_frame, const BlendPlan&
         {
           const BlendPlan::PrimPair& pair = plan.prims[i];
           const Prim& prim = cur_frame.prims[pair.index];
-          bool ok = (d.blends[i] || (d.turning[i] && before)) && prim.texture == pair.old->texture;
+          bool ok = (d.blends[i] || (d.turning[i] && before)) && (prim.texture == pair.old->texture || prim.letter != 0);
           for (int c = 0; c < 2 && ok; ++c)
             ok = prim.col_off[c] == 0xFF || (pair.old->col_off[c] == prim.col_off[c] && pair.old->col_fmt[c] == prim.col_fmt[c]);
           colour_partner[pair.index] = ok;
@@ -4597,6 +4980,14 @@ bool ApplyPlan(const Frame& cur_frame, const Frame& prev_frame, const BlendPlan&
       }
       continue;
     }
+    // [Skies] A flat draw's depth is only its order. The camp menu's lists swap theirs at a tab change (hidden behind a
+    // blank window, open before it): halfway both lay behind the window, one in-between showed an empty list. So the depth
+    // is the current frame's. SKIES_INTERP_FLAT_DEPTH=1: blended, as before (to compare).
+    static const bool blends_depth = [] {
+      const char* env = std::getenv("SKIES_INTERP_FLAT_DEPTH");
+      return env && env[0] == '1';
+    }();
+    const bool order = prim.on_screen && old.on_screen && !blends_depth;
     for (u32 v = 0; v < prim.num_vertices; ++v)
     {
       const u32 at = v * prim.vertex_size + prim.pos_offset;
@@ -4608,7 +4999,7 @@ bool ApplyPlan(const Frame& cur_frame, const Frame& prev_frame, const BlendPlan&
         for (u32 k = 0; k < prim.pos_count; ++k)
         {
           const float c = ReadFloat(cur + k * 4), p = ReadFloat(prev + k * 4);
-          WriteFloat(dst + k * 4, p + (c - p) * tb);
+          WriteFloat(dst + k * 4, k == 2 && order ? c : p + (c - p) * tb);
         }
       }
       else if (prim.pos_format == FORMAT_SHORT || prim.pos_format == FORMAT_USHORT)
@@ -4822,6 +5213,31 @@ void NoteXF(u16 address, u8 count)
   s_current->loads.push_back(Load{static_cast<u32>(s_current->stream.size() + 5), address, count, 0});
 }
 
+// [Skies] Which letter a draw shows (Prim::letter), 0 if it isn't one. TextDrawGlyph fills one of 512 pictures of 24x24 I4
+// in turn, binds it to texture unit 7 and draws one quad. The place in the ring says nothing, so it is the picture itself
+// (288 bytes, a letter's are there before its quad) and the corner's texture coordinate (two letters share a picture).
+u64 NoteLetter(const Prim& prim, const u8* vertex)
+{
+  const u32* bp = DffBp();
+  const Prim::TexAttr& tex = prim.tex[0];
+  if (!PairsText() || !prim.on_screen || prim.num_vertices != 4 || prim.pos_format != FORMAT_FLOAT || prim.pos_count != 3 ||
+      tex.off == 0xFF || tex.format != FORMAT_FLOAT || tex.elems != 2 || (bp[0x28] & 7) != 7 ||
+      (bp[0xAB] & 0xFFFFFF) != (23u | (23u << 10)))
+    return 0;
+  const u8* picture = RamPtr((bp[0xB7] & 0xFFFFFF) << 5, 0x120);
+  if (!picture)
+    return 0;
+  u64 name = 0;
+  for (u32 at = 0; at < 0x120; at += 8)
+  {
+    u64 word;
+    std::memcpy(&word, picture + at, 8);
+    name = (std::rotl(name, 5) ^ word) * 0x9E3779B97F4A7C15u;
+  }
+  name = (name ^ BE32(vertex + tex.off)) * 0x9E3779B97F4A7C15u;
+  return name | 1;
+}
+
 // A draw: its key, its direct positions, and the arrays it reads by index (copied: the replay
 // would otherwise read RAM the game changed, as the Dolphin build's RecordArrays).
 void NoteDraw(const u8* p, u32 len)
@@ -5012,6 +5428,7 @@ void NoteDraw(const u8* p, u32 len)
       attr.format = static_cast<u8>(tex_fmt[u]);
       attr.frac = static_cast<u8>(tex_fmt[u] == FORMAT_FLOAT ? 0 : ((u == 0 ? va : vb) >> SHIFT_AT[u]) & 31);
     }
+    frame.prims.back().letter = NoteLetter(frame.prims.back(), vertex_data);
   }
   // Not the vertex data itself: CPU-skinned models change it every frame.
   const InterpObject load_object = TasksOn() ? (s_in_dl ? s_dl_task : s_top_task) : InterpObject{};

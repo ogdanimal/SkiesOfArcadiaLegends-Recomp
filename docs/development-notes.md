@@ -6154,3 +6154,31 @@ imitated there: `MODERNGEKKO_NO_FMA3=1`, and FMA and AVX2 off in glibc. Medians.
 - `generated.c` says what it got: `// speed profile: every function`, `N functions without` or `none`. `tools/ci-codegen.sh` stops when that line is missing, so an unpatched generator doesn't pass either.
 - In CI's public log only the number stands, no names.
 - Test: `tools/sa-profile-guard-test.sh`. **[run]** the listening part and the cache part alone, with planted faults. **[not run]:** the whole generator, this test, CI.
+
+## Mixed letters when a text changes (issue 59, 2026-12-29)
+- Report: above 30 fps, moving the cursor in a shop shows "Nasr eanLaim" for a moment instead of "Nasrean Mail", and wrong numbers and help texts.
+- The game fills one of 512 small pictures (24 x 24, I4) for each letter, binds it to texture unit 7 and draws one quad. The in-betweens looked at unit 0, which holds
+  whatever was drawn before the text, so all letters had one key and were paired in their order.
+- When the text changed, letter 5 of the new one stood between its own place and that of the old letter 5. With "Display refresh" it also took the old one's
+  texture coordinates before the middle: a picture holds two letters (D and E, 0 and 1), so the neighbour showed.
+- Now a letter is known by its picture and its half (`NoteLetter`, `interp60.cpp`), and text is paired by the line (`PairText`): the same letters at the same distances, in the same
+  place, or moved by a little, or as the line beside it or a flat draw (its window) did. Any other line stands where the new picture has it.
+- Letters that took the place of others don't count against the in-between (at least half of a picture's draws need a partner). Text that is new altogether does.
+- A piece of a window that jumps holds all draws near it with its texture. By unit 0's leftover texture that took single letters of a row along ("Hp11/17 1117" in a sliding menu). Letters are out of it.
+- When no word of the whole page changed, its lines are paired in their order: a menu's windows slide by more than their rows are apart, and "5/ 5" holds the same line twice.
+- While the world map's camera swings, lines vouch for each other up to 50 units a step only: a name sign that jumps stands.
+- `SKIES_INTERP_TEXT_LOG=1` (a test): each line and each flat draw that moved, and how far.
+- The camp menu's windows (14 to 23 quads each) stood at their new place while the text was halfway, before too: a step is 57 units, a tile 32 or 64 wide, so tiles were paired
+  with their neighbours. `FindSlides`: a flat object with as many draws as before, of which three quarters went the same way when taken in order, glides as one piece (up to 120 units a step).
+  `SKIES_INTERP_SLIDES=0`: off.
+- An older fault in the same menu: at a tab change of the Items page one in-between showed an empty list. The game swaps the depths of the hidden and the open list, and halfway both
+  lay behind the blank window. A flat draw now takes the new picture's depth at once. `SKIES_INTERP_FLAT_DEPTH=1`: blended, as before.
+- `SKIES_INTERP_LETTERS=0`: as before. `SKIES_INTERP_CUT_LOG=1`: lines, how many glide and stand.
+- Open: a text that grows with its window stands (its distances change). Digits drawn as sprites (`UiDrawNumber`) are paired as before.
+- **[run, Android, USA]** Pocket 5 at 60 fps, Thor at 120 pictures a second; each against the same run with the switches off:
+  - 13 cursor moves on the Items page: 8 mixed in-betweens at 60 and 38 at 120 before, none since. A shop (list, amounts, help text, 27 changes): 20 wrong before, none since.
+  - Camp menu windows, portrait, icons and text halfway together. The tab change shows the new list. The first step of a page stands (nothing has a partner yet).
+  - The place-name sign on the world map, a fight with its results: no difference.
+  - Cost with the status page open: 0.5 % more instructions on the video thread.
+- Left: the two arrows beside the tabs stand halfway for one in-between at a tab change (they have no object).
+- **[not run]** Europe, Japan, Windows, Linux, macOS; a text box that opens; the target mark in a fight moved by hand.
