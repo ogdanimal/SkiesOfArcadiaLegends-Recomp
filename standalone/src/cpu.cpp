@@ -429,6 +429,18 @@ constexpr u32 LC_BASE = 0xE0000000u;
 bool s_quit = false;
 u32 s_idle_pc = 0;
 FrameWait s_wait;
+// The places the main loop looks for by their address, as one bit each (by the address's low 14 bits, so another place may share one:
+// then the loop looks as before). SKIES_PLACES_FILTER=0: every bit set.
+struct SpecialPlaces
+{
+  std::array<u64, 64> rows{};
+  void Add(u32 pc)
+  {
+    if (pc)
+      rows[pc >> 8 & 63] |= 1ull << (pc >> 2 & 63);
+  }
+  bool Maybe(u32 pc) const { return rows[pc >> 8 & 63] >> (pc >> 2 & 63) & 1; }
+} s_special;
 u64 s_wait_skips = 0;
 bool s_external_asserted = false;
 bool s_decrementer_pending = false;
@@ -1603,6 +1615,55 @@ u32 RunReverb(CPUState& c)
   return done;
 }
 
+// One dispatch of the module, as it is
+inline void RunModule(CPUState& c, u32 pc)
+{
+  if (!s_module->dispatch(&c, pc))
+    Fatal("no recompiled code at %08x\n", pc);
+  Watch(pc);
+
+  // The module's per-block cycle charges, at least one cycle per dispatch.
+  const s64 charge = -c.downcount;
+  c.downcount = 0;
+  Charge(c, charge > 0 ? static_cast<u64>(charge) : 1);
+
+  // The module already moved pc/msr/srr to the vector; the flags only report it.
+  c.exception = 0;
+  c.program_exception = 0;
+
+  // The scheduler's idle spin (game ini StaticRecompIdlePC): nothing can change until the next
+  // event, so time jumps there. After a dispatch, not before: the spin's own code checks the run
+  // queue (an interrupt may have readied a thread) and turns interrupts on.
+  if (c.pc == s_idle_pc && s_idle_pc != 0 && g_next_event > g_cycles && g_next_event != ~0ull)
+    SkipTo(c, g_next_event);
+}
+
+// Every place the main loop looks for by its address
+void AddPlaces(const TuningDisc& disc, const LoadWaits& waits)
+{
+  const char* env = std::getenv("SKIES_PLACES_FILTER");
+  if (env && env[0] == '0')
+    s_special.rows.fill(~0ull);
+  for (const u32 pc : {s_wait.head, s_wait.loader, s_wait.after_loader, disc.poll, waits.queue, copyloop::SEARCH, cacheloop::top,
+                       reverbloop::place.top, reverbloop::place.edge, vertexloop::edge})
+    s_special.Add(pc);
+  for (const u32 pc : disc.dsp_wait)
+    s_special.Add(pc);
+  for (const u32 pc : disc.music_wait)
+    s_special.Add(pc);
+  for (const u32 pc : waits.places)
+    s_special.Add(pc);
+  for (const copyloop::Loop& loop : copyloop::loops)
+    s_special.Add(loop.pc);
+  for (const u32 pc : vertexloop::tops)
+    s_special.Add(pc);
+  if (partsearch::start)
+  {
+    s_special.Add(partsearch::start);
+    s_special.Add(partsearch::start + partsearch::TOP);
+  }
+}
+
 void RunCpu()
 {
   CPUState& c = g_cpu;
@@ -1623,6 +1684,7 @@ void RunCpu()
   waits.Setup(disc);
   if (FindTuningDisc(ModuleGameId()))
     LogPlaces(disc, waits);
+  AddPlaces(disc, waits);
   u64 dispatches = 0;
   while (!s_quit)
   {
@@ -1649,6 +1711,14 @@ void RunCpu()
     {
       RunVector(pc);
       Watch(pc);
+      continue;
+    }
+
+    // None of the places below: nearly every one of the millions of dispatches a second
+    if (!s_special.Maybe(pc)) [[likely]]
+    {
+      RunModule(c, pc);
+      ++dispatches;
       continue;
     }
 
@@ -1877,25 +1947,8 @@ void RunCpu()
       continue;
     }
 
-    if (!s_module->dispatch(&c, pc))
-      Fatal("no recompiled code at %08x\n", pc);
+    RunModule(c, pc);
     ++dispatches;
-    Watch(pc);
-
-    // The module's per-block cycle charges, at least one cycle per dispatch.
-    const s64 charge = -c.downcount;
-    c.downcount = 0;
-    Charge(c, charge > 0 ? static_cast<u64>(charge) : 1);
-
-    // The module already moved pc/msr/srr to the vector; the flags only report it.
-    c.exception = 0;
-    c.program_exception = 0;
-
-    // The scheduler's idle spin (game ini StaticRecompIdlePC): nothing can change until the next
-    // event, so time jumps there. After a dispatch, not before: the spin's own code checks the run
-    // queue (an interrupt may have readied a thread) and turns interrupts on.
-    if (c.pc == s_idle_pc && s_idle_pc != 0 && g_next_event > g_cycles && g_next_event != ~0ull)
-      SkipTo(c, g_next_event);
   }
   Log("[mapfold] %llu trips\n", static_cast<unsigned long long>(folded));
   Log("[copyloop] mode %d: %u and %u bytes a dispatch, %llu dispatches in %llu goes; %llu checked, %llu differ\n", copyloop::mode,

@@ -6259,3 +6259,10 @@ imitated there: `MODERNGEKKO_NO_FMA3=1`, and FMA and AVX2 off in glibc. Medians.
 - `SKIES_PART_SEARCH=0`: off; `=verify`: each one against the module's. The log: `[partsearch]`, with the longest list.
 - Recording the compiler's speed profiles: `SKIES_CACHE_LOOP=0`, `SKIES_REVERB_LOOP=0` and `SKIES_PART_SEARCH=0` as well as the older switches, or the modules' own routines count as never used.
 - **[not run]** yet.
+
+## One look instead of thirty in the main loop (`SpecialPlaces`, `cpu.cpp`, 2026-12-29)
+- `RunCpu` compared every dispatch's address with some forty places (waits, the loops the program does itself). It takes 5.7 % of the game's thread on the Thor, `LoadWaits::At` 1.7 %.
+- Now one bit says whether an address can be one of them; the others, nearly all, go straight to the module. An address that shares a bit takes the old way, so nothing changes but the work.
+- **A new place that `RunCpu` looks for must be added in `AddPlaces`, or it is never found.**
+- `SKIES_PLACES_FILTER=0`: as before. Proof: the same run with and without ends with the same dispatches and cycles, and the same counts in every line of the log's end.
+- **[not run]** yet.
