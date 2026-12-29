@@ -6290,3 +6290,10 @@ imitated there: `MODERNGEKKO_NO_FMA3=1`, and FMA and AVX2 off in glibc. Medians.
 - Now each place keeps the number with the edition of the settings it came from; `Load`, `Set` and `SettingsInit` make a new edition. The place lies in the key itself (`menu.cpp`), so two keys can't share one.
 - `SKIES_SETTINGS_HELD=0`: as before, `=verify`: both ways compared, `[settings]` in the log.
 - **[not run]** yet.
+
+## Smooth 30 on Windows: the pictures keep the screen's time (`screen_clock_win.cpp`, `refresh_grid.h`, 2026-12-29, a trial)
+- Without V-Sync a picture went up at whatever refresh came next. The game's 29.97 against the screen's 60.025 Hz and our wobble of 0.75 ms gave 27 to 40 pictures a minute that stayed 50 ms (laptop, PresentMon).
+- As on Android: the game takes the screen's rate (here within 0.25 %), and each picture gets a fixed place between two refreshes. The clock is a small thread that waits for the refreshes of the window's screen.
+- `SKIES_FOLLOW_SCREEN`: 0 or unset off, 1 at 30 fps without V-Sync, 2 also with V-Sync, 60 fps and Display refresh. Off above 130 Hz, at 50, 75 and 144 Hz, with Vulkan, hidden or minimised. Android's measuring moved to `refresh_grid.h` and is the same.
+- Open: a variable refresh rate that runs in step with us can't be told apart (way back: 5 minutes off); Linux and macOS have no clock yet.
+- **[not run]** yet.

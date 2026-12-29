@@ -418,8 +418,10 @@ std::unique_lock<std::recursive_timed_mutex> VideoPadsUnlessBusy();
 bool VideoGamescope();  // the Steam Deck's Gaming Mode
 void VideoFrameEnd();                         // the game's display copy (EFB to XFB)
 void VideoRetrace();                          // a VI field
-// The display's refresh period in ns, 0 when not known (Android: Choreographer's; video.cpp)
+// The display's refresh period in ns, 0 when not known or not asked for (Android: Choreographer's; screen_clock.h)
 s64 VideoRefreshPeriodNs();
+// PC: the game keeps the screen's time now (main.cpp FollowDisplay), so the pictures may too
+void VideoScreenFits(bool fits);
 // V-Sync by the screen's rate (SKIES_VSYNC_AUTO=1, a trial; menu.cpp asks once a second). The video thread
 void VideoVsyncAuto(double field_hz, bool display_mode);
 bool VideoQuitRequested();

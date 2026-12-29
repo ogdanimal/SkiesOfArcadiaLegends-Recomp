@@ -380,6 +380,8 @@ void PinVideoThread()
 // drift by a refresh about every 17 s, and each time a frame stays up a refresh longer (a 50 ms frame at
 // 30 fps, a repeated one at 60). A 50 Hz game on a 60 Hz screen stays at its own rate. Checked every two
 // seconds; SKIES_DISPLAY_RATE=0 turns it off.
+// On a PC only with SKIES_FOLLOW_SCREEN (video.cpp) and within 0.25%: the sound's queue takes up the difference by
+// its length, 8 ms for each 0.1%, and drops a block at 30 ms over. A 75 or 144 Hz screen fits nothing there.
 void FollowDisplay()
 {
   static const bool s_on = [] {
@@ -391,16 +393,32 @@ void FollowDisplay()
     return;
   const s64 period = VideoRefreshPeriodNs();
   const u64 frame_cycles = ViFrameCycles();
+#if defined(__ANDROID__)
+  constexpr double LIMIT = 0.005;
   if (period <= 0 || frame_cycles == 0)
     return;
+#else
+  constexpr double LIMIT = 0.0025;
+#endif
+  const bool known = period > 0 && frame_cycles != 0;
   const double frame_ns = static_cast<double>(frame_cycles) * 1e9 / CPU_HZ;
-  const double refreshes = std::round(frame_ns / static_cast<double>(period));
+  const double refreshes = known ? std::round(frame_ns / static_cast<double>(period)) : 0.0;
   double rate = refreshes >= 1 ? frame_ns / (refreshes * static_cast<double>(period)) : 1.0;
-  if (std::abs(rate - 1.0) > 0.005)
+  const bool fits = refreshes >= 1 && std::abs(rate - 1.0) <= LIMIT;
+  if (!fits)
     rate = 1.0;
+#if !defined(__ANDROID__)
+  static bool s_fits = false;
+  VideoScreenFits(fits);
+  if (fits != s_fits)
+    Log(fits ? "[host] the pictures keep the screen's time (%.3f Hz, the game at %.4fx)\n" :
+               "[host] the pictures keep the game's time (screen %.3f Hz, the game at %.4fx)\n",
+        known ? 1e9 / static_cast<double>(period) : 0.0, rate);
+  s_fits = fits;
+#endif
   if (rate == s_rate)
     return;
-  if (std::abs(rate - s_rate) > 1e-4)
+  if (known && std::abs(rate - s_rate) > 1e-4)
     Log("[host] paced to the display (%.3f Hz): the game at %.4fx\n", 1e9 / static_cast<double>(period), rate);
   const auto at = s_wall_start + GuestToWall(g_cycles);  // the wall time now's guest time keeps
   s_rate = rate;

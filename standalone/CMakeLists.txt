@@ -97,6 +97,7 @@ set(SKIES_STANDALONE_SOURCES
   src/hw_memcard.cpp
   src/hw_ai.cpp
   src/video.cpp
+  src/screen_clock_win.cpp
   src/settings.cpp
   src/menu.cpp
   src/input.cpp

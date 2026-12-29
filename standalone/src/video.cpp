@@ -10,6 +10,8 @@ extern "C" int restore_disposable(const void*, unsigned, void*, unsigned);
 #endif
 #include "dolphin_state.h"
 #include "host.h"
+#include "refresh_grid.h"
+#include "screen_clock.h"
 #include "state.h"
 #include "tuning_disc.h"
 
@@ -619,11 +621,8 @@ void PresentDone()
 
 #if defined(__ANDROID__)
 // The display's refresh grid, from Choreographer's frame callbacks on a thread of their own (their
-// timestamps are the app's vsync on CLOCK_MONOTONIC, steady_clock here). The period is measured: the
-// span since the first callback over the refreshes in it, refreshed as callbacks come; a callback off
-// the grid (a new refresh rate, a long gap) starts the measurement again.
-std::atomic<s64> s_vsync_last_ns{0};
-std::atomic<s64> s_vsync_period_ns{0};
+// timestamps are the app's vsync on CLOCK_MONOTONIC, steady_clock here)
+RefreshGrid& s_grid = g_screen_grid;
 
 void VsyncFrame(long frame_ns, void*);
 
@@ -634,38 +633,7 @@ void VsyncPost()
 
 void VsyncFrame(long frame_ns, void*)
 {
-  static s64 s_first = 0, s_last = 0, s_period = 0;
-  const s64 now = frame_ns;
-  const s64 since = now - s_last;
-  if (s_last == 0 || since <= 0 || since > 200'000'000)
-  {
-    s_first = now;
-    s_period = 0;
-  }
-  else if (s_period == 0)
-  {
-    s_period = since;  // a first guess: one refresh, or a few when the thread was late
-  }
-  else
-  {
-    const double refreshes = static_cast<double>(since) / static_cast<double>(s_period);
-    if (std::abs(refreshes - std::round(refreshes)) > 0.15 || std::round(refreshes) < 1)
-    {
-      s_first = now;  // off the grid: measure again
-      s_period = since;
-    }
-    else
-    {
-      const s64 span = now - s_first;
-      const double n = std::round(static_cast<double>(span) / static_cast<double>(s_period));
-      if (n >= 1)
-        s_period = static_cast<s64>(static_cast<double>(span) / n);
-    }
-  }
-  s_last = now;
-  s_vsync_last_ns.store(now, std::memory_order_relaxed);
-  // Usable once it has a second of refreshes behind it
-  s_vsync_period_ns.store(now - s_first >= 1'000'000'000 ? s_period : 0, std::memory_order_relaxed);
+  s_grid.Seen(frame_ns);
   VsyncPost();
 }
 
@@ -682,6 +650,24 @@ void VsyncGridStart()
       ALooper_pollOnce(-1, nullptr, nullptr, nullptr);
   }).detach();
 }
+constexpr bool OWN_CLOCK = false;
+#else
+// The screen's own clock on a PC (screen_clock.h). SKIES_FOLLOW_SCREEN: 0 (or unset) as before, 1 the pictures at
+// 30 fps without V-Sync, 2 also with V-Sync, 60 fps and Display refresh (tests).
+RefreshGrid& s_grid = g_screen_grid;
+constexpr bool OWN_CLOCK = true;
+
+int FollowScreenMode()
+{
+  static const int mode = [] {
+    const char* v = std::getenv("SKIES_FOLLOW_SCREEN");
+    return v ? std::atoi(v) : 0;
+  }();
+  return mode;
+}
+#endif
+// PC: the game's speed fits the screen's (main.cpp FollowDisplay), and the pictures come at 30 fps
+std::atomic<bool> s_screen_fits{false}, s_screen_plain{false};
 
 // A present time moved to a refresh: Choreographer's vsync plus SKIES_VSYNC_OFFSET_MS (10), so a frame always
 // reaches the compositor at the same point of a refresh. Unsnapped, present times that drift across the
@@ -692,6 +678,9 @@ void VsyncGridStart()
 // refreshes between their times, and is snapped again only when that slot ends up more than 5 ms before its
 // time or a refresh and 5 ms after it. With the game paced to the display (main.cpp FollowDisplay) that
 // leaves 2-3 frames a minute a refresh longer. SKIES_VSYNC_SNAP=0 turns it off.
+// On a PC the offset is 0.4 of a refresh (the pictures go up at the next one, and the blit is short), only while the
+// game follows the screen, and the slots are led back to the measured refreshes slowly: a thread's wakes are less
+// exact than Choreographer's times, and hours of small errors would move them.
 s64 SnapToRefresh(s64 steady_ns)
 {
   static s64 s_last_time = 0, s_last_slot = 0;
@@ -701,16 +690,38 @@ s64 SnapToRefresh(s64 steady_ns)
   }();
   static const s64 s_offset = [] {
     const char* v = std::getenv("SKIES_VSYNC_OFFSET_MS");
-    return static_cast<s64>((v ? std::atof(v) : 10.0) * 1e6);
+    return static_cast<s64>((v ? std::atof(v) : OWN_CLOCK ? -1.0 : 10.0) * 1e6);
   }();
-  const s64 period = s_vsync_period_ns.load(std::memory_order_relaxed);
-  if (!s_on || period == 0)
+  const s64 period = s_grid.Period();
+  if (!s_on || period == 0 || (OWN_CLOCK && !s_screen_fits.load(std::memory_order_relaxed)))
+  {
+    if (OWN_CLOCK)
+      s_last_slot = 0;
     return steady_ns;
+  }
+  const s64 offset = s_offset >= 0 ? s_offset : period * 4 / 10;
+  // PC: the way back. On a screen that keeps its own time a place holds for minutes; one that has to be chosen again
+  // 8 times in a minute doesn't help (a variable refresh rate in step with us, a game that can't keep up): five
+  // minutes without.
+  static s64 s_until = 0, s_minute = 0;
+  static int s_again = 0;
+  if (OWN_CLOCK)
+  {
+    if (steady_ns < s_until)
+      return steady_ns;
+    if (steady_ns - s_last_time > 200'000'000)
+      s_last_slot = 0;  // a load, a pause
+  }
   constexpr s64 SLACK = 5'000'000;
   if (s_last_slot != 0)
   {
     const s64 refreshes = (steady_ns - s_last_time + period / 2) / period;
-    const s64 slot = s_last_slot + refreshes * period;
+    s64 slot = s_last_slot + refreshes * period;
+    if (OWN_CLOCK)
+    {
+      const s64 from = slot - (s_grid.Last() + offset);
+      slot -= (from - static_cast<s64>(std::llround(static_cast<double>(from) / period)) * period) / 200;
+    }
     if (refreshes >= 1 && slot >= steady_ns - SLACK && slot <= steady_ns + period + SLACK)
     {
       s_last_time = steady_ns;
@@ -718,7 +729,23 @@ s64 SnapToRefresh(s64 steady_ns)
       return slot;
     }
   }
-  const s64 base = s_vsync_last_ns.load(std::memory_order_relaxed) + s_offset;
+  if (OWN_CLOCK && s_last_slot != 0)
+  {
+    if (steady_ns - s_minute > 60'000'000'000)
+    {
+      s_minute = steady_ns;
+      s_again = 0;
+    }
+    if (++s_again >= 8)
+    {
+      s_again = 0;
+      s_until = steady_ns + 300'000'000'000;
+      s_last_slot = 0;
+      Log("[video] the place between two refreshes doesn't hold: the pictures keep the game's time for 5 minutes\n");
+      return steady_ns;
+    }
+  }
+  const s64 base = s_grid.Last() + offset;
   const s64 refreshes = steady_ns > base ? (steady_ns - base + period - 1) / period : 0;
   if (PacingOn() && s_last_slot != 0)
   {
@@ -730,7 +757,6 @@ s64 SnapToRefresh(s64 steady_ns)
   s_last_slot = base + refreshes * period;
   return s_last_slot;
 }
-#endif
 
 // Presents on the throttle's clock: the render worker presents each frame at its copy's guest time plus a
 // delay instead of when the emulation thread got there, so the intervals keep the game's rhythm while the
@@ -825,9 +851,8 @@ double SchedulePresent(std::chrono::steady_clock::time_point wall, bool fast = f
   s64 at = std::chrono::duration_cast<std::chrono::nanoseconds>(
                (wall + std::chrono::microseconds(static_cast<s64>(delay * 1000))).time_since_epoch())
                .count();
-#if defined(__ANDROID__)
-  at = SnapToRefresh(at);
-#endif
+  if (!OWN_CLOCK || !fast)
+    at = SnapToRefresh(at);
   aurora_backend_set_present_time(at);
   return delay;
 }
@@ -950,6 +975,48 @@ void ApplyTestResize()
 }
 #endif
 }  // namespace
+
+#if defined(SKIES_STANDALONE_AURORA) && !defined(__ANDROID__)
+// Whether the screen's clock is needed, twice a second (the video thread). Not while nobody sees the window, and only
+// with Direct3D: without V-Sync ours shows whole pictures, where another system may tear in the middle of one.
+static void FollowScreenCheck()
+{
+  static std::chrono::steady_clock::time_point s_next{};
+  const auto now = std::chrono::steady_clock::now();
+  if (FollowScreenMode() == 0 || now < s_next)
+    return;
+  s_next = now + std::chrono::milliseconds(500);
+  void* handle = nullptr;
+  double hz = 0.0;
+#if defined(_WIN32)
+  const bool all = FollowScreenMode() >= 2;
+  const bool vsync = std::getenv("SKIES_VSYNC") || SettingGet(SettingFile::Gfx, "Hardware", "VSync", 0) != 0;
+  const AuroraBackend api = aurora_get_backend();
+  SDL_Window* const window = MainWindow();
+  if (window && Throttled() && (all || (!vsync && s_screen_plain.load(std::memory_order_relaxed))) &&
+      (api == BACKEND_D3D12 || api == BACKEND_D3D11) &&
+      !(SDL_GetWindowFlags(window) & (SDL_WINDOW_MINIMIZED | SDL_WINDOW_HIDDEN | SDL_WINDOW_OCCLUDED)))
+  {
+    const SDL_DisplayID display = SDL_GetDisplayForWindow(window);
+    const SDL_DisplayMode* const mode = display ? SDL_GetCurrentDisplayMode(display) : nullptr;
+    handle = SDL_GetPointerProperty(SDL_GetWindowProperties(window), SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr);
+    hz = mode ? mode->refresh_rate : 0.0;
+    if (hz > 130.0)
+      hz = 0.0;  // a refresh there is shorter than our own wobble, and nobody sees one more or less
+  }
+#endif
+  ScreenClockFollow(handle, hz);
+}
+#endif
+
+void VideoScreenFits(bool fits)
+{
+#ifdef SKIES_STANDALONE_AURORA
+  s_screen_fits.store(fits, std::memory_order_relaxed);
+#else
+  (void)fits;
+#endif
+}
 
 u32 VideoTakePicturesShown()
 {
@@ -2168,7 +2235,7 @@ std::chrono::nanoseconds DisplayPeriod()
     double hz = 0.0;
 #if defined(__ANDROID__)
     AndroidRequestFrameRate(true);
-    const s64 period = s_vsync_period_ns.load(std::memory_order_relaxed);
+    const s64 period = s_grid.Period();
     if (period > 0)
       hz = 1e9 / static_cast<double>(period);
     // Choreographer's measure wanders (118.8-119.6 on the Thor's 120): the mode's own rate when it is near it, so
@@ -2252,9 +2319,7 @@ void DisplayClear()
 void DisplayPresentAt(std::chrono::steady_clock::time_point at, int slot)
 {
   s64 ns = std::chrono::duration_cast<std::chrono::nanoseconds>(at.time_since_epoch()).count();
-#if defined(__ANDROID__)
   ns = SnapToRefresh(ns);
-#endif
   aurora_backend_set_present_time(ns);
   Present(slot);
   CountPicture();
@@ -2366,6 +2431,9 @@ std::atomic<u32> s_render_size{0};  // the EFB's size in pixels, width << 16 | h
 
 void FrameEndVideo(const FrameEnd& end)
 {
+#if !defined(__ANDROID__)
+  FollowScreenCheck();
+#endif
   {
     u32 width = 0, height = 0;
     AuroraGetRenderSize(&width, &height);
@@ -2604,6 +2672,10 @@ void VideoFrameEnd()
   if (!end.unseen)
     s_shown_field = s_fields;
   s_retrace_presents_wanted = end.interp.wanted && !end.interp.display;
+  // (60 pictures in a row: a load leaves 60 fps for a few)
+  static u32 s_plain = 0;
+  s_plain = end.interp.wanted || end.interp.display ? 0 : s_plain + 1;
+  s_screen_plain.store(s_plain > 60, std::memory_order_relaxed);
   static const SettingHeld s_cap_held{};
   s_disp_cap.store(SettingGet(SettingFile::Main, "Skies", "MaxFrameRate", 0, s_cap_held), std::memory_order_relaxed);
   if (PictureLogOn())
@@ -2982,8 +3054,8 @@ void VideoRetrace()
 
 s64 VideoRefreshPeriodNs()
 {
-#if defined(SKIES_STANDALONE_AURORA) && defined(__ANDROID__)
-  return s_vsync_period_ns.load(std::memory_order_relaxed);
+#ifdef SKIES_STANDALONE_AURORA
+  return g_screen_grid.Period();
 #else
   return 0;
 #endif
