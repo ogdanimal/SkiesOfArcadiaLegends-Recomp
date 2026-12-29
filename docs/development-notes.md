@@ -6385,6 +6385,16 @@ imitated there: `MODERNGEKKO_NO_FMA3=1`, and FMA and AVX2 off in glibc. Medians.
 - `DOLRECOMP_LLVM_PIPE=first`: a store at a register - 0x8000 (the game's habit for the pipe) asks for the pipe's page before main memory. Only where the speed profile saw more of those than of the others.
 - The emitter leaves marks (calls that do nothing), a late pass turns them into shorter ways. So a speed profile made without the switches should fit; the profile guard tells.
 - An unknown word in a switch stops the generator. `generated.c` says which are on: `// questions: fp-kept,pipe-first`.
+
+## Generated functions that keep no register (2026-12-28, off)
+- The parts of the generated code (`func_X_budget`) go from one to the next by tail calls. With LLVM's `fastcc` each still saves the registers it uses and puts them back before it goes on. With `preserve_none`
+  it doesn't; only one that calls and comes back puts its own values aside around the call.
+- `DOLRECOMP_LLVM_CALLS=preserve-none` when the code is generated (`patches/dolrecomp-preserve-none.patch`). `generated.c` gets the line `// calls: preserve-none`. The four link scripts look for it and define
+  `SKIES_PRESERVE_NONE`; there is no second switch. Without it all comes out as before, and both kinds can lie side by side (the object cache tells them apart).
+- The arguments are then in r12, r13, r14 (x86-64, Windows too) and x20, x21, x22 (ARM64), in LLVM 20 and 21. **Trap:** LLVM 19 had another order, so C++ never calls such a function itself: `standalone/module/calls.S`
+  does (`parts::Call`), and `affine.S` takes the calls that come from there.
+- **[counted]** with a profile's 250 busiest parts, instructions a picture: Android -5.2 to -5.5%, Linux -4.7 to -5.1%, macOS -4.8 to -5.2%, Windows -7.5 to -8.1%; objects 1.6 to 5.9% larger. No time measured.
+- **[run]** the assembly alone, against stand-ins that lose every register: Linux and Windows. **[not run]:** a module, the game, ARM64.
 - **[run]** with pokes instead of this code, on a Windows laptop and a Thor (USA): 1.00x on both. Thor: the game's thread 8.8 % more instructions, the chip 43 -> 48 % busy, no late pictures. Pocket 5, this code: 8.7 % more instructions, 1.5 % more cycles, the chip 71 -> 78 % busy, 1.00x.
 - **[run]**, this code: Thor, three discs, the switch in the menu and a saved state, 1.00x; Windows, USA, ten pairs of pictures. **[not run]:** Linux, macOS, other ships between 1200 and 2250.
 

@@ -5,6 +5,7 @@
 // rename the function to __real_ in the object that holds it, and the entry here takes its name.
 // The generated functions are LLVM fastcc (cpu, chain, route), on x86-64 and ARM64 the registers of the C convention, and end
 // in tail calls, so the fallback is a jump. (clang -O2 made this from LLVM IR; assembly, so gcc alone builds it.)
+// SKIES_PRESERVE_NONE (parts.h): the arguments come in registers that the C function keeps, so nothing needs to be put aside.
 // The sine and the cosine come through here too, with SKIES_TRY=SkiesTrySine (sine.cpp).
 #define JOIN(a, b) a##b
 #define NAME(a, b) JOIN(a, b)
@@ -27,6 +28,19 @@
 	.p2align	4
 ENTRY:
 	.cfi_startproc
+#if defined(SKIES_PRESERVE_NONE)
+	stp	x29, x30, [sp, #-16]!
+	.cfi_def_cfa_offset 16
+	.cfi_offset w30, -8
+	.cfi_offset w29, -16
+	mov	x29, sp
+	mov	x0, x20
+	mov	x1, x21
+	mov	x2, x22
+	bl	NAME(_, SKIES_TRY)
+	mov	w9, w0
+	ldp	x29, x30, [sp], #16
+#else
 	stp	x29, x30, [sp, #-48]!
 	.cfi_def_cfa_offset 48
 	.cfi_offset w30, -40
@@ -39,6 +53,7 @@ ENTRY:
 	ldp	x0, x1, [sp, #16]
 	ldr	x2, [sp, #32]
 	ldp	x29, x30, [sp], #48
+#endif
 	.cfi_def_cfa_offset 0
 	.cfi_restore w30
 	.cfi_restore w29
@@ -56,6 +71,19 @@ Ldeclined:
 	.type	WRAP,%function
 WRAP:
 	.cfi_startproc
+#if defined(SKIES_PRESERVE_NONE)
+	stp	x29, x30, [sp, #-16]!
+	.cfi_def_cfa_offset 16
+	.cfi_offset w30, -8
+	.cfi_offset w29, -16
+	mov	x29, sp
+	mov	x0, x20
+	mov	x1, x21
+	mov	x2, x22
+	bl	SKIES_TRY
+	mov	w9, w0
+	ldp	x29, x30, [sp], #16
+#else
 	stp	x29, x30, [sp, #-48]!
 	.cfi_def_cfa_offset 48
 	.cfi_offset w30, -40
@@ -68,6 +96,7 @@ WRAP:
 	ldp	x0, x1, [sp, #16]
 	ldr	x2, [sp, #32]
 	ldp	x29, x30, [sp], #48
+#endif
 	.cfi_def_cfa_offset 0
 	.cfi_restore w30
 	.cfi_restore w29
@@ -92,6 +121,12 @@ WRAP:
 	subq	$56, %rsp
 	.seh_stackalloc	56
 	.seh_endprologue
+#if defined(SKIES_PRESERVE_NONE)
+	movq	%r12, %rcx
+	movq	%r13, %rdx
+	movq	%r14, %r8
+	callq	SKIES_TRY
+#else
 	movq	%rcx, 32(%rsp)
 	movq	%rdx, 40(%rsp)
 	movq	%r8, 48(%rsp)
@@ -99,6 +134,7 @@ WRAP:
 	movq	32(%rsp), %rcx
 	movq	40(%rsp), %rdx
 	movq	48(%rsp), %r8
+#endif
 	testl	%eax, %eax
 	je	.Ldeclined
 	addq	$56, %rsp
@@ -115,6 +151,21 @@ WRAP:
 	.type	WRAP,@function
 WRAP:
 	.cfi_startproc
+#if defined(SKIES_PRESERVE_NONE)
+	subq	$8, %rsp
+	.cfi_def_cfa_offset 16
+	movq	%r12, %rdi
+	movq	%r13, %rsi
+	movq	%r14, %rdx
+	callq	SKIES_TRY@PLT
+	addq	$8, %rsp
+	.cfi_def_cfa_offset 8
+	testl	%eax, %eax
+	je	.LBB0_2
+	retq
+.LBB0_2:
+	jmp	REAL
+#else
 	pushq	%r15
 	.cfi_def_cfa_offset 16
 	pushq	%r14
@@ -149,6 +200,7 @@ WRAP:
 	popq	%r15
 	.cfi_def_cfa_offset 8
 	jmp	REAL
+#endif
 .Lfunc_end0:
 	.size	WRAP, .Lfunc_end0-WRAP
 	.cfi_endproc

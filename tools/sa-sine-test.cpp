@@ -5,6 +5,7 @@
 // its main calls SineTest.
 #undef NDEBUG
 #include "../standalone/module/sine.cpp"
+#include "sa-parts-test.h"
 #include <array>
 #include <cassert>
 #include <cmath>
@@ -17,8 +18,8 @@ extern "C" void original_sine(CPUState*, uint64_t*, uint64_t);
 extern "C" void original_cosine(CPUState*, uint64_t*, uint64_t);
 extern "C" void original_rest(CPUState*, uint64_t*, uint64_t);  // the part with the sine's return
 #if !defined(__APPLE__)
-extern "C" void REAL_SINE(CPUState* c, uint64_t* chain, uint64_t route) { original_sine(c, chain, route); }
-extern "C" void REAL_COSINE(CPUState* c, uint64_t* chain, uint64_t route) { original_cosine(c, chain, route); }
+extern "C" void STANDIN(REAL_SINE)(CPUState* c, uint64_t* chain, uint64_t route) { original_sine(c, chain, route); }
+extern "C" void STANDIN(REAL_COSINE)(CPUState* c, uint64_t* chain, uint64_t route) { original_cosine(c, chain, route); }
 #endif
 
 namespace
