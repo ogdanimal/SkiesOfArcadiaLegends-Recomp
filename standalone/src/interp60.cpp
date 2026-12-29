@@ -3322,8 +3322,27 @@ void BuildPlan(const Frame& cur_frame, const Frame& prev_frame, BlendPlan* plan)
   }();
   static std::vector<u8> new_copy;  // by cur_frame.prims index
   new_copy.assign(cur_frame.prims.size(), 0);
-  // An object that starts or ends a fade: the game draws the model twice for it (its back faces, then its front ones), and
-  // once at full strength. All of the draws again in the same order: both halves are the same strips.
+  // An object that starts or ends a fade: the game draws each of the model's nodes twice for it (its back faces, then its
+  // front ones), and once at full strength. A model of one node (a falling star): both halves are the same strips, at the
+  // same places. (One of several nodes doesn't fit: pair_fade above has the fighters.)
+  // Not so when twice the draws are two alike pieces: the other leaf of Maramba's gate, or a second rock, that comes into
+  // the picture. It took the first one's partners, seemed to turn round or to jump, and held or snapped both: sky beside
+  // the gate, a rock a step ahead (issue #24). SKIES_INTERP_HALVES=0: the places aren't looked at (to compare).
+  static const bool halves_on = [] {
+    const char* env = std::getenv("SKIES_INTERP_HALVES");
+    return !env || env[0] != '0';
+  }();
+  const auto same_halves = [&](const Frame& frame, const Run& twice) {
+    const size_t half = twice.size() / 2;
+    for (size_t i = 0; i < half; ++i)
+    {
+      const Prim &a = frame.prims[twice.first[i].second], &b = frame.prims[twice.first[half + i].second];
+      if (!layout_matches(a, b) || a.pos_format != FORMAT_FLOAT ||
+          std::memcmp(frame.stream.data() + a.data_offset + a.pos_offset, frame.stream.data() + b.data_offset + b.pos_offset, a.pos_count * 4u) != 0)
+        return false;
+    }
+    return true;
+  };
   if (copies_on)
   {
     for (size_t at = 0; at < cur_tasks.size();)
@@ -3334,7 +3353,8 @@ void BuildPlan(const Frame& cur_frame, const Frame& prev_frame, BlendPlan* plan)
       const size_t n = run.size(), m = old.size();
       if (m == 0 || (n != 2 * m && m != 2 * n) ||
           cur_frame.prims[run.first->second].func != prev_frame.prims[old.first->second].func ||
-          std::all_of(run.begin(), run.end(), [&](const auto& draw) { return partner[draw.second]; }))
+          std::all_of(run.begin(), run.end(), [&](const auto& draw) { return partner[draw.second]; }) ||
+          (halves_on && !(n > m ? same_halves(cur_frame, run) : same_halves(prev_frame, old))))
         continue;
       bool fits_all = true;
       for (size_t i = 0; i < std::max(n, m) && fits_all; ++i)

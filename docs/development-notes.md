@@ -6182,3 +6182,18 @@ imitated there: `MODERNGEKKO_NO_FMA3=1`, and FMA and AVX2 off in glibc. Medians.
   - Cost with the status page open: 0.5 % more instructions on the video thread.
 - Left: the two arrows beside the tabs stand halfway for one in-between at a tab change (they have no object).
 - **[not run]** Europe, Japan, Windows, Linux, macOS; a text box that opens; the target mark in a fight moved by hand.
+
+## Sky beside Maramba's gate, a rock that jumps (issue 24, 2026-12-29)
+- Report (v0.95.5, 144 fps): while the camera turns, sky shows beside the town's gate for one picture; at 60 fps not. A rock in the sky jumps.
+- Seen on a handheld with a log of each draw: the gate's second leaf (5 pieces) comes into the picture one step after the first and gets the first leaf's partners. One piece then seems to turn
+  round, which holds all ten pieces at the old place before the middle. A second rock got the first one's partner: that counted as a jump, and both stood at the new place.
+- Cause: the rule for a fade. The game draws each node of a fading model twice, so an object with twice (or half) the draws of the picture before is paired half by half. Two alike pieces fit that too.
+- Now both halves must also stand at the same places, as they do in a fade. A new piece is new again and moves with the camera (`MoveNewcomers`).
+- `SKIES_INTERP_HALVES=0`: as before. `SKIES_INTERP_COPIES=0` leaves the whole rule out.
+- **[run, Android, USA]** Pocket 5 at 60 fps, Thor at 120 pictures a second, same presses with and without:
+  - Gate: 4 steps with shared partners before, none since; nothing held, no jumps, no strip of sky. Rock: 5 such steps before, none since; it moves with the mountain beside it.
+  - A fight with two enemies fading away: 164 pictures the same.
+  - The falling stars (Irnagun), which the rule was made for: 197 pictures the same. In the log of their draws the rule never acted there; what they share comes from the trails.
+  - Cost while turning in the town: less than equal runs differ among themselves.
+- A new piece larger than a quarter of its distance still stands at its new place (`MoveNewcomers`): seen only behind the camera.
+- **[not run]** Europe, Japan, Windows, Linux, macOS; a fade in a cutscene.
