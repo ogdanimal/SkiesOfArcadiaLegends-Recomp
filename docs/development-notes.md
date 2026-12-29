@@ -6294,3 +6294,8 @@ imitated there: `MODERNGEKKO_NO_FMA3=1`, and FMA and AVX2 off in glibc. Medians.
 - `SKIES_FOLLOW_SCREEN`: 0 or unset off, 1 at 30 fps without V-Sync, 2 also with V-Sync, 60 fps and Display refresh. Off above 130 Hz, at 50, 75 and 144 Hz, with Vulkan, hidden or minimised. Android's measuring moved to `refresh_grid.h` and is the same.
 - Open: a variable refresh rate that runs in step with us can't be told apart (way back: 5 minutes off); Linux and macOS have no clock yet.
 - **[not run]** yet.
+
+## The deck's flash at the first fight: a longer shader list (`release/initial_pipeline_cache.db`, 2026-12-29)
+- As the first fight began after an install, the ship's deck was missing for a picture or two: draws whose pipeline isn't ready are left out, and two of them weren't on the shipped list.
+- 134 pipelines from our own runs added, one row each without anti-aliasing (the program puts the player's own count in). 1,644 -> 1,778 rows, the old ones as they were.
+- Pocket 5, empty store, `AURORA_LOG_SKIPPED=1`: old list 2 pictures with draws left out, new list none. The first start takes 36.8 s instead of 35.2 s.
