@@ -5945,10 +5945,9 @@ void InterpTopLevelTask(const InterpObject& object)
   s_top_task = object;
 }
 
-void InterpCommand(const u8* p, u32 len)
+// InterpCommand while a frame is recorded
+SKIES_NOINLINE static void RecordCommand(const u8* p, u32 len)
 {
-  if (!s_recording)
-    return;
   Frame& frame = *s_current;
   switch (p[0])
   {
@@ -5999,6 +5998,13 @@ void InterpCommand(const u8* p, u32 len)
     frame.Clear();  // an empty frame is never replayed
     s_recording = false;
   }
+}
+
+// Every command comes here, 60 fps on or not: only the question, so that a "no" costs no stack
+void InterpCommand(const u8* p, u32 len)
+{
+  if (s_recording)
+    RecordCommand(p, len);
 }
 
 void InterpAudioPush(int queue_ms)

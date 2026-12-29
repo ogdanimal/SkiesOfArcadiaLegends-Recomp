@@ -18,6 +18,15 @@
 #include <utility>
 #include <vector>
 
+// The rare half of something asked very often: not built into its caller, or the caller saves registers for it each time
+#if defined(_MSC_VER) && !defined(__clang__)
+#define SKIES_NOINLINE __declspec(noinline)
+#define SKIES_RARE SKIES_NOINLINE
+#else
+#define SKIES_NOINLINE __attribute__((noinline))
+#define SKIES_RARE __attribute__((noinline, cold))
+#endif
+
 namespace host
 {
 // ---- clocks ------------------------------------------------------------------------------------

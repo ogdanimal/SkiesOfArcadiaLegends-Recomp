@@ -1146,7 +1146,8 @@ void DecrementerWritten()
     Schedule(EV_DEC, static_cast<u64>(value) * TIMER_RATIO, DecrementerDue);
 }
 
-static void WatchChanged(u32 pc, u32 address)
+// (kept out of Watch: with it the compiler made every dispatch a call)
+SKIES_RARE static void WatchChanged(u32 pc, u32 address)
 {
   static u32 last = Read32(address);
   static int logged = 0;

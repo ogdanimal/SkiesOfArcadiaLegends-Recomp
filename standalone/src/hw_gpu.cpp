@@ -399,10 +399,8 @@ u64 TraceFrame()
   return frame;
 }
 
-void Trace(const u8* p, u32 len, int depth)
+SKIES_RARE void TraceCommand(const u8* p, u32 len, int depth)
 {
-  if (s_frames != TraceFrame())
-    return;
   if (p[0] == 0x61)
     Log("[gx] %d BP %02x %06x\n", depth, p[1], (u32(p[2]) << 16) | (u32(p[3]) << 8) | p[4]);
   else if (p[0] == 0x08)
@@ -425,6 +423,12 @@ void Trace(const u8* p, u32 len, int depth)
     Log("[gx] %d CALL %08x %u\n", depth, BE32(p + 1), BE32(p + 5));
   else if (p[0] >= 0x20 && p[0] <= 0x38)
     Log("[gx] %d IDX %02x %08x\n", depth, p[0], BE32(p + 1));
+}
+
+inline void Trace(const u8* p, u32 len, int depth)
+{
+  if (s_frames == TraceFrame())
+    TraceCommand(p, len, depth);
 }
 
 // The side effects of one command; display lists are walked for theirs.
@@ -514,6 +518,7 @@ void ProcessCommands()
   const u32 size = static_cast<u32>(s_pending.size());
   const u8* data = s_pending.data();
   s_pending_needed = 0;
+  size_t task = 0;  // the note of the command at pos: pos only grows, so the search goes on from the last one's
   while (pos < size)
   {
     const u32 len = CommandLength(s_vtx, data + pos, size - pos);
@@ -522,12 +527,9 @@ void ProcessCommands()
       s_pending_needed = s_needed;
       break;
     }
-    {
-      size_t k = 0;
-      while (k + 1 < s_pending_tasks.size() && s_pending_tasks[k + 1].first <= pos)
-        ++k;
-      InterpTopLevelTask(k < s_pending_tasks.size() ? s_pending_tasks[k].second : InterpObject{});
-    }
+    while (task + 1 < s_pending_tasks.size() && s_pending_tasks[task + 1].first <= pos)
+      ++task;
+    InterpTopLevelTask(task < s_pending_tasks.size() ? s_pending_tasks[task].second : InterpObject{});
     const Effect effect = Apply(data + pos, len, 0);
     if (data[pos] == 0x40)
       VideoNoteDisplayList(BE32(data + pos + 5));

@@ -6275,3 +6275,10 @@ imitated there: `MODERNGEKKO_NO_FMA3=1`, and FMA and AVX2 off in glibc. Medians.
 - `SKIES_SOUND_BLOCKS=0`: off; `=verify`: each voice's millisecond both ways, the samples, the voice and the decoder's state compared. The log: `[soundblocks]`.
 - `tools/sa-sound-blocks-test.cpp`: made-up voices both ways, without the game.
 - **[not run]** yet.
+
+## Questions that nearly always say no (`SKIES_RARE`, 2026-12-29)
+- On the phone `InterpCommand` saved 15 registers and took 736 bytes of stack for each drawing command before it asked whether a frame is recorded, and `Watch` made each dispatch a call to find that no address is watched: 0.66 and 0.58 % of the game's thread on the Thor.
+- The rare halves are functions of their own now (`RecordCommand`, `WatchChanged`, `TraceCommand`), and the question stays with the caller.
+- `ProcessCommands` looks for the note "who drew this" from where the last command's was, not from the first one each time. The place only grows, so it finds the same.
+- Nothing to switch off: the same steps in the same order. Proof: the same dispatches, cycles, draw-dones and tokens; with 60 fps on the same in-between counters.
+- **[not run]** yet.
