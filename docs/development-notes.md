@@ -200,7 +200,7 @@ in the decomp's `docs/camera.md`. B + X + Start held for half a second is the ga
 | `Encounters` | percent of the encounter chance: 0, 25, 50, 100, 200, 400 (100) | `SkiesMenu.cpp` -> `qol_input` (0x80002EA0) |
 | `Exp`, `Gold`, `MagicExp` | percent of what battles give: 0, 50, 100, 200, 300, 400 (100) | same |
 | `ItemDrops` | percent of the chance that a beaten enemy leaves an item: 100, 500 = more often, 10000 = always (100); the new engine only | `menu.cpp` `qol::WriteDrops` (*Item drops*, at the end) |
-| `WorldView` | 1 = the world map is drawn from almost twice as far, 0 = the game's (0); the new engine only | `menu.cpp` `qol::WriteWorldView` (*World map view*, at the end) |
+| `WorldView` | 1 = the world map is drawn from almost twice as far, 0 = the game's (0); the new engine only | `menu.cpp` `qol::WriteWorldView` (*Draw distance*, at the end) |
 | `BattleSpeed` | 1-4 (1) | same |
 | `FieldSpeed` | percent: 100, 150, 200, 300 (100) | same (ws26: `QOL_SPEED_FIELD` and the speed in quarters in the speed word) |
 | `Invincible` | 0 / 1 (0) | same |
@@ -227,7 +227,7 @@ every boot, so a change in game is written back there too. Any key can be set fr
 windows: a rounded navy window over the dimmed game, **tabs** Saves (Save state, Load state, Auto-save),
 Graphics (Picture, HUD, Frame rate, Resolution 1 / 2 / 3 / 4 / 6x, Anti-aliasing = the backend's MSAA modes,
 Texture filtering, Anisotropic filtering, Scaling (since 2026-10-21, *Texture filtering, anisotropic
-filtering, scaling*), HD textures (since 2026-10-17; Off with a hint until a pack is imported), V-Sync, Show FPS), Gameplay (Camera, Battle speed, Field speed, Encounters, Hold B, EXP, Gold, Magic EXP, Item drops, World map view, Invincible),
+filtering, scaling*), HD textures (since 2026-10-17; Off with a hint until a pack is imported), V-Sync, Show FPS), Gameplay (Camera, Battle speed, Field speed, Encounters, Hold B, EXP, Gold, Magic EXP, Item drops, Draw distance, Invincible),
 Language (since 2026-10-18; the European disc's four, a second A restarts the game in a new one), Sound (Volume), Dreamcast (since 2026-10-20: Music once a Dreamcast disc is imported, Uncensored once the game has converted files), Controls
 (Stick dead zone, Rumble, Button mapping since 0.10); each row a label, a value box (the selected one gold-edged
 with arrows) and the launchers' one-line description; a hint line for the selected row. **L / R** (digital,
@@ -549,7 +549,7 @@ SDL's own environment is case-sensitive, Windows spells it `windir`). **Settings
 window over the dimmed home screen, tabs **Graphics** (Picture, Frame rate, Anti-aliasing, V-Sync; since 2026-10-21 also Texture
 filtering, Anisotropic filtering, Scaling),
 **Display** (Screen windowed / fullscreen, Resolution, Show FPS, FPS in title bar, Graphics backend),
-**Gameplay** (Camera, Battle speed, Field speed, Encounters, Hold B, EXP, Gold, Magic EXP, Item drops, World map view, Invincible), **Language** (since
+**Gameplay** (Camera, Battle speed, Field speed, Encounters, Hold B, EXP, Gold, Magic EXP, Item drops, Draw distance, Invincible), **Language** (since
 2026-10-18: English / Deutsch / Français / Español with the European disc, else a line saying the USA disc
 is English only), **Sound** (Volume), **Dreamcast** (since 2026-10-20: Music, Import a Dreamcast disc..., Remove, Intro music, Uncensored with its conversion state: *Dreamcast music*, *Uncensored*),
 **Controls** (Controller: picking one moves controller 1 to it and keeps the bindings; a table of
@@ -6360,8 +6360,8 @@ imitated there: `MODERNGEKKO_NO_FMA3=1`, and FMA and AVX2 off in glibc. Medians.
 - 134 pipelines from our own runs added, one row each without anti-aliasing (the program puts the player's own count in). 1,644 -> 1,778 rows, the old ones as they were.
 - Pocket 5, empty store, `AURORA_LOG_SKIPPED=1`: old list 2 pictures with draws left out, new list none. The first start takes 36.8 s instead of 35.2 s. That was at 1x; at 4x no draw is left out either.
 
-## World map view: the world map from almost twice as far (2026-12-29, off)
-- Menu, launcher and Android settings, **Gameplay**, row **World map view**: Original, Far. `[Skies] WorldView` = 0, 1. Off is the default.
+## Draw distance: the world map from almost twice as far (2026-12-29, off)
+- Menu, launcher and Android settings, **Gameplay**, row **Draw distance** (first called World map view): Original, Far. `[Skies] WorldView` = 0, 1. Off is the default.
 - Far: land, clouds, birds, scenery and other ships to 2250 instead of 1200, the haze from 420 to 2400 instead of 1280.
 - No game patch and no new files to load: the limits are nine numbers among the game's constants (addresses for the three discs in `WORLD_VIEW_NUMBERS`), read by the world map's things only. The game keeps
   all land up to 2400 around the ship in memory anyway. `qol::WriteWorldView` changes them on the world map only and puts them back elsewhere; it does nothing when a number is neither the game's nor ours.
@@ -6371,7 +6371,7 @@ imitated there: `MODERNGEKKO_NO_FMA3=1`, and FMA and AVX2 off in glibc. Medians.
   **[not run]:** the fullest places. To count: `SKIES_INTERP_TRACE=1`, `retrace 3 of frame N`; `SKIES_MAP_CLOCK` sets another number.
 - A save state made on the world map with Far holds the numbers. This version puts them right when it loads it; an older one keeps the far view until the game is started anew.
 - `SKIES_POKE` lines for the same addresses no longer work: the setting puts its own numbers back.
-- Log, at each change: `[map] world map view: far (2250)`.
+- Log, at each change: `[map] draw distance: far (2250)`.
 - **[run]** with pokes instead of this code, on a Windows laptop and a Thor (USA): 1.00x on both. Thor: the game's thread 8.8 % more instructions, the chip 43 -> 48 % busy, no late pictures.
 - **[not run]:** this code, Europe, Japan, weaker phones, other ships between 1200 and 2250.
 

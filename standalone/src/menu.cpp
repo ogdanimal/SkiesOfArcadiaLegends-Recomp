@@ -1728,7 +1728,7 @@ void WriteShipDrops()
              percent >= DROPS_ALWAYS ? "Always" : percent > 100 ? "More often" : "Normal", told.c_str());
 }
 
-// World map view. How far the world map is drawn stands in nine numbers among the game's constants, at other addresses on
+// Draw distance. How far the world map is drawn stands in nine numbers among the game's constants, at other addresses on
 // each disc, and only the world map's things read them, anew for every picture: seven limits, the distance at which
 // another ship is drawn and moves on (one number for both), and the end of the haze. Nothing has to be loaded for it: the
 // game keeps all land up to 2400 around the ship in memory. Off the world map the game's own numbers stand.
@@ -1768,7 +1768,7 @@ void WriteWorldView()
     return;
   for (const WorldViewNumber& n : WORLD_VIEW_NUMBERS)
     Write32(n.at, wide ? n.wide : n.own);
-  LogLater("[map] world map view: %s\n", wide ? "far (2250)" : "the game's (1200)");
+  LogLater("[map] draw distance: %s\n", wide ? "far (2250)" : "the game's (1200)");
 }
 
 bool InBattle()
@@ -2202,7 +2202,7 @@ void Write()
     const char* env = std::getenv("SKIES_MAP_CLOCK");
     return env ? std::clamp(static_cast<float>(std::atof(env)), 1.0f, 2.0f) : 1.2f;
   }();
-  // With the world map view on Far a frame there takes about a tenth longer: the same clock at 30 fps too.
+  // With the draw distance on Far a frame there takes about a tenth longer: the same clock at 30 fps too.
   g_overclock_yields = !fast && place == Place::Field && (InterpMode() >= 1 || s_world_wide) &&
                        Read32(MAP_ID) == camera::WORLD_MAP;
   if (g_overclock_yields)
@@ -3732,8 +3732,8 @@ void Draw(float scale)
       return {"Item drops", v.item_drops >= DROPS_ALWAYS ? "Always" : v.item_drops > 100 ? "More often" : "Normal",
               "How often beaten enemies and ships leave an item. Rare items stay rarer."};
     case Option::WorldView:
-      return {"World map view", v.world_view ? "Far" : "Original",
-              "Far shows islands and ships on the world map from almost twice as far away. Needs more power."};
+      return {"Draw distance", v.world_view ? "Far" : "Original",
+              "World map only: Far shows islands and ships from almost twice as far away. Needs more power."};
     case Option::Invincible:
       return {"Invincible", v.invincible ? "On" : "Off",
               "Keeps HP and MP full. Change or clear its shortcut in Controls > Button mapping."};

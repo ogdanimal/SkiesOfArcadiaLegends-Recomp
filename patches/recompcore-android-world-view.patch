@@ -14,8 +14,8 @@ index bf7189e..f029066 100644
                          writeInt(dolphin, "Skies", "ItemDrops", value)
                          true
                      }
-+                    configRow(rows, "World map view", WORLD_VIEW, dolphin, "Skies", "WorldView", 0,
-+                        "Far shows islands and ships on the world map from almost twice as far away. " +
++                    configRow(rows, "Draw distance", WORLD_VIEW, dolphin, "Skies", "WorldView", 0,
++                        "World map only: Far shows islands and ships from almost twice as far away. " +
 +                            "Needs more power.")
                  }
                  configRow(rows, "Invincible", INVINCIBLE, dolphin, "Skies", "Invincible", 0,

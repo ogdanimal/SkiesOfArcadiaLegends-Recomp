@@ -22,8 +22,8 @@ index 436229e..6a6295d 100644
  #ifdef MODERNGEKKO_STANDALONE_RUNNER
                  setting_row("Item drops", "##item_drops", item_drops, ITEM_DROP_CHOICES,
                              "How often beaten enemies and ships leave an item. Rare items stay rarer.");
-+                setting_row("World map view", "##world_view", world_view, WORLD_VIEW_CHOICES,
-+                            "Far shows islands and ships on the world map from almost twice as far away. "
++                setting_row("Draw distance", "##world_view", world_view, WORLD_VIEW_CHOICES,
++                            "World map only: Far shows islands and ships from almost twice as far away. "
 +                            "Needs more power.");
  #endif
                  setting_row("Invincible", "##invincible", invincible, INVINCIBLE_CHOICES,
