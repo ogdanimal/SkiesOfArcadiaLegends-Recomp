@@ -6220,15 +6220,12 @@ imitated there: `MODERNGEKKO_NO_FMA3=1`, and FMA and AVX2 off in glibc. Medians.
 - **[not run]** yet.
 
 ## Smooth edges on leaves and fences with anti-aliasing (`recompcore-aurora-cutout-edges.patch`, 2026-12-29)
-- Leaves, fences and ropes are flat pictures with holes: the game draws them where the alpha is at least 0x80 (0xC0 on the world map's islands). Our shader dropped whole pixels there, so anti-aliasing, which
-  smooths a polygon's own edges, left them stepped.
-- With more than one sample, the alpha's distance from the limit, measured in pixels (`fwidth`), says how many samples are covered; that goes out as the sample mask. The colour and its alpha stay as they are, so
-  blending and the shadows' mark in the alpha don't change (alpha to coverage would need that alpha).
-- Points under half the limit stay out: they would have hardly any colour but full depth, and hide what is drawn behind them later.
-- Only for a plain "from this alpha on", not under 0x40, and where depth is written. The game's soft pictures ("more than 0") stay as they are.
-- The number of samples is a constant of the pipeline (`cutout_samples`, 1 unless `build_pipeline` sets it). So the stored list of pipelines and its keys don't change, and a change during play works. The text of these
-  shaders does change: they are prepared once more after the update, also with anti-aliasing off.
-- OpenGL ES stays as it was (no sample mask). `AURORA_CUTOUT_EDGES=0`: as before.
+- Leaves, fences and ropes are flat pictures with holes. Anti-aliasing smooths a polygon's own edges only; inside it the shader ran once a pixel.
+- Two kinds are drawn. Some ask for an alpha of 0x80 or more: the test took or dropped whole pixels. Most (the slim jungle leaves) ask for more than 0, blend, and write depth: a faint pixel at the rim kept what is drawn later out of the whole pixel.
+- With more than one sample, a draw that has an alpha test and writes depth now runs its shader for every sample (`@interpolate(perspective, sample)` in place of `centroid`): each sample has its own alpha, test and depth.
+- It follows from the pipeline's own fields, so the stored list and its keys don't change, and a change during play works. Without anti-aliasing the shaders' text is the same as before.
+- It costs the graphics chip time, only with anti-aliasing. OpenGL stays as it was. `AURORA_CUTOUT_EDGES=0`: as before.
+- A first try set the sample mask from the alpha, for a limit of 0x40 or more only: hardly a leaf changed.
 - **[not run]** yet.
 
 ## The sound driver's reverb in the program (`reverb.h`, `reverbloop.h`, 2026-12-29)
