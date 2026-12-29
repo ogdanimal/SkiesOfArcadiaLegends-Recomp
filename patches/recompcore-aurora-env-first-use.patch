@@ -1,0 +1,241 @@
+diff --git a/GXRuntime/graphics/aurora/lib/aurora.cpp b/GXRuntime/graphics/aurora/lib/aurora.cpp
+index 81e4f45..f08ab15 100644
+--- a/GXRuntime/graphics/aurora/lib/aurora.cpp
++++ b/GXRuntime/graphics/aurora/lib/aurora.cpp
+@@ -15,6 +15,7 @@
+ #include "gfx/restore_pacing.hpp"
+ #include "gx/fifo.hpp"
+ #include "gx/gx.hpp"
++#include "first_use.hpp"
+ #include "imgui.hpp"
+ #include "webgpu/gpu.hpp"
+ #include "webgpu/gpu_prof.hpp"
+@@ -284,7 +285,7 @@ bool begin_frame() noexcept {
+ }
+ 
+ // AURORA_FRAME_TIMING=1: average CPU time of the end_frame phases, printed every 600 frames.
+-static bool g_frameTiming = std::getenv("AURORA_FRAME_TIMING") != nullptr;
++static constinit const aurora::FirstUse<bool> g_frameTiming{[] { return std::getenv("AURORA_FRAME_TIMING") != nullptr; }};
+ static double g_tDrain = 0, g_tFinish = 0, g_tRest = 0;
+ static unsigned g_tFrames = 0;
+ static double ms_since(std::chrono::steady_clock::time_point t0) {
+diff --git a/GXRuntime/graphics/aurora/lib/first_use.hpp b/GXRuntime/graphics/aurora/lib/first_use.hpp
+new file mode 100644
+index 0000000..972097c
+--- /dev/null
++++ b/GXRuntime/graphics/aurora/lib/first_use.hpp
+@@ -0,0 +1,29 @@
++#pragma once
++// Local (fork): a setting out of the environment, read when it is first asked for. As a plain constant of a file it would
++// be read before main(), and Android puts env.txt's variables there only in main(): a switch did nothing on it.
++#include <atomic>
++
++namespace aurora {
++template <typename T>
++class FirstUse {
++public:
++  using Read = T (*)();
++  constexpr explicit FirstUse(Read read) noexcept : m_read(read) {}
++  FirstUse(const FirstUse&) = delete;
++  FirstUse& operator=(const FirstUse&) = delete;
++
++  // Two threads may both read it the first time; they find the same.
++  operator T() const {
++    if (!m_known.load(std::memory_order_acquire)) {
++      m_value.store(m_read(), std::memory_order_relaxed);
++      m_known.store(true, std::memory_order_release);
++    }
++    return m_value.load(std::memory_order_relaxed);
++  }
++
++private:
++  Read m_read;
++  mutable std::atomic<T> m_value{};
++  mutable std::atomic<bool> m_known{false};
++};
++} // namespace aurora
+diff --git a/GXRuntime/graphics/aurora/lib/gfx/texture_replacement.cpp b/GXRuntime/graphics/aurora/lib/gfx/texture_replacement.cpp
+index 31c2367..0611ac1 100644
+--- a/GXRuntime/graphics/aurora/lib/gfx/texture_replacement.cpp
++++ b/GXRuntime/graphics/aurora/lib/gfx/texture_replacement.cpp
+@@ -1,5 +1,6 @@
+ #include "texture_replacement.hpp"
+ 
++#include "../first_use.hpp"
+ #include "../fs_helper.hpp"
+ #include "../gx/gx.hpp"
+ #include "../internal.hpp"
+@@ -51,11 +52,14 @@ aurora::Module Log("aurora::texture");
+ 
+ // The most a pack's textures may take on the graphics card: 4 GB (AURORA_HD_CACHE_MB: another number, for tests), or
+ // less once the card has refused one (note_refused)
+-uint64_t s_replacementBudget = [] {
+-  const char* env = std::getenv("AURORA_HD_CACHE_MB");
+-  const long mb = env != nullptr ? std::atol(env) : 0;
+-  return mb > 0 && mb < 4096 ? static_cast<uint64_t>(mb) << 20 : uint64_t{4} << 30;
+-}();
++uint64_t& replacement_budget() noexcept {  // (read on first use, see first_use.hpp)
++  static uint64_t budget = [] {
++    const char* env = std::getenv("AURORA_HD_CACHE_MB");
++    const long mb = env != nullptr ? std::atol(env) : 0;
++    return mb > 0 && mb < 4096 ? static_cast<uint64_t>(mb) << 20 : uint64_t{4} << 30;
++  }();
++  return budget;
++}
+ constexpr uint64_t kSmallestReplacementBudget = 64ull << 20;
+ constexpr uint32_t kReplacementIdleFrames = 60;  // texture frames; one drawn since stays, whatever the limit
+ constexpr uint64_t kReplacementWildcardTextureHash = 0xFFFFFFFFFFFFFFFFull;
+@@ -177,11 +181,11 @@ absl::flat_hash_set<uint64_t> s_askedWhileDecoding;  // prepared files whose tex
+ // What the files a picture asks for may bring to the GPU in it (render thread). The rest wait for the next picture
+ // with the game's own textures, as they do while a file is decoded. A picture always gets one file, however large.
+ // AURORA_HD_FRAME_MB: another number, 0 = no limit.
+-const uint64_t s_uploadBytesPerFrame = [] {
++constinit const aurora::FirstUse<uint64_t> s_uploadBytesPerFrame{[]() -> uint64_t {
+   const char* env = std::getenv("AURORA_HD_FRAME_MB");
+   const long mb = env != nullptr ? std::atol(env) : 16;
+   return mb > 0 ? static_cast<uint64_t>(mb) << 20 : UINT64_MAX;
+-}();
++}};
+ uint64_t s_frameUploadBytes = 0;
+ bool s_uploadsLeft = false;
+ std::atomic<uint32_t> s_loadGeneration{0};
+@@ -189,15 +193,15 @@ double s_loadMsTotal = 0.0;  // the time decodes took, all and the longest (s_lo
+ double s_loadMsMax = 0.0;
+ double s_uploadMsTotal = 0.0;  // and the uploads after them, on the render thread (s_registryMutex)
+ double s_uploadMsMax = 0.0;
+-const bool s_stageLarge = [] {
++constinit const aurora::FirstUse<bool> s_stageLarge{[]() -> bool {
+   const char* env = std::getenv("AURORA_STAGE_LARGE");
+   return env && env[0] == '1' && env[1] == 0;
+-}();
+-const bool s_traceReplacements = std::getenv("AURORA_TRACE_REPLACEMENTS") != nullptr;
+-const bool s_syncReplacements = [] {
++}};
++constinit const aurora::FirstUse<bool> s_traceReplacements{[] { return std::getenv("AURORA_TRACE_REPLACEMENTS") != nullptr; }};
++constinit const aurora::FirstUse<bool> s_syncReplacements{[]() -> bool {
+   const char* env = std::getenv("AURORA_SYNC_REPLACEMENTS");
+   return env != nullptr && env[0] == '1';
+-}();
++}};
+ 
+ absl::flat_hash_map<const GXTlutObj*, TlutMetadata> s_pendingTluts;
+ std::array<TlutMetadata, MaxTluts> s_loadedTluts{};
+@@ -912,7 +916,7 @@ void touch_cached_replacement(decltype(s_cacheByKey)::iterator it) noexcept {
+ // has them too and lets them go when it sees droppedByPack.
+ void evict_replacement_cache_if_needed() noexcept {
+   const uint32_t now = aurora::gx::texture_frame();
+-  for (size_t left = s_replacementLru.size(); left > 0 && s_replacementCacheBytes > s_replacementBudget; --left) {
++  for (size_t left = s_replacementLru.size(); left > 0 && s_replacementCacheBytes > replacement_budget(); --left) {
+     const auto key = s_replacementLru.back();
+     const auto it = s_cacheByKey.find(key);
+     if (it->second.handle && now - it->second.handle->usedFrame < kReplacementIdleFrames) {
+@@ -934,11 +938,12 @@ void note_refused(const ReplacementEntry& entry) noexcept {
+   const uint32_t now = aurora::gx::texture_frame();
+   if (now >= s_nextBudgetFrame) {
+     s_nextBudgetFrame = now + 2 * kReplacementIdleFrames;
+-    s_replacementBudget = std::max(kSmallestReplacementBudget,
+-                                   std::min(s_replacementBudget, s_replacementCacheBytes - s_replacementCacheBytes / 4));
++    uint64_t& budget = replacement_budget();
++    budget = std::max(kSmallestReplacementBudget,
++                      std::min(budget, s_replacementCacheBytes - s_replacementCacheBytes / 4));
+     Log.warn("texture_replacement: no graphics memory for {}; {} MB of the pack are loaded, {} MB from now on",
+              entry.path.empty() ? entry.label : fs_path_to_string(entry.path.filename()), s_replacementCacheBytes >> 20,
+-             s_replacementBudget >> 20);
++             budget >> 20);
+     evict_replacement_cache_if_needed();
+   }
+ }
+@@ -1251,7 +1256,8 @@ std::optional<DecodedFile> take_loaded_file(const ReplacementEntry& entry) {
+   std::lock_guard lk(s_loadMutex);
+   if (const auto it = s_loadDone.find(entry.id); it != s_loadDone.end()) {
+     const uint64_t bytes = it->second.image ? it->second.image->data.size() : 0;
+-    if (s_frameUploadBytes != 0 && bytes > s_uploadBytesPerFrame - std::min(s_frameUploadBytes, s_uploadBytesPerFrame)) {
++    const uint64_t most = s_uploadBytesPerFrame;
++    if (s_frameUploadBytes != 0 && bytes > most - std::min(s_frameUploadBytes, most)) {
+       s_uploadsLeft = true;
+       if (forget_prepared(entry.id)) {  // asked for now: the limit for waiting files must not drop it
+         ++s_preparedUsed;
+diff --git a/GXRuntime/graphics/aurora/lib/gx/gx.cpp b/GXRuntime/graphics/aurora/lib/gx/gx.cpp
+index 229b0b9..14ee5ab 100644
+--- a/GXRuntime/graphics/aurora/lib/gx/gx.cpp
++++ b/GXRuntime/graphics/aurora/lib/gx/gx.cpp
+@@ -13,6 +13,7 @@
+ #include "../dolphin/vi/vi_internal.hpp"
+ #include "../webgpu/gpu.hpp"
+ #include "../internal.hpp"
++#include "../first_use.hpp"
+ #include "../gfx/common.hpp"
+ #include "../gfx/tex_copy_conv.hpp"
+ #include "../gfx/tex_palette_conv.hpp"
+@@ -142,30 +143,30 @@ struct RetailTextureKey {
+ // AURORA_LOG_TEXCACHE=1: a line for each round. (Skies itself has room for 1,024 loaded textures, so most of a store
+ // this full is of places left behind.)
+ absl::flat_hash_map<RetailTextureKey, gfx::TextureHandle> s_retailTextureCache;
+-const size_t s_retailTextureCacheMax = [] {
++constinit const aurora::FirstUse<size_t> s_retailTextureCacheMax{[]() -> size_t {
+   const char* env = std::getenv("AURORA_TEXCACHE_MAX");
+   const long n = env != nullptr ? std::atol(env) : 0;
+   return n >= 64 && n < 4096 ? static_cast<size_t>(n) : size_t{4096};
+-}();
+-const bool s_trimRetailTextures = [] {
++}};
++constinit const aurora::FirstUse<bool> s_trimRetailTextures{[]() -> bool {
+   const char* env = std::getenv("AURORA_TEXCACHE_TRIM");
+   return env == nullptr || env[0] != '0';
+-}();
+-const bool s_logTextureStore = std::getenv("AURORA_LOG_TEXCACHE") != nullptr;
++}};
++constinit const aurora::FirstUse<bool> s_logTextureStore{[] { return std::getenv("AURORA_LOG_TEXCACHE") != nullptr; }};
+ constexpr u32 kRetailTextureIdleFrames = 60;  // far longer than a replay looks back
+ constexpr size_t kRetailTexturesPerTick = 8;
+ std::vector<RetailTextureKey> s_leavingTextures;
+ u32 s_nextTrimFrame = 0;
+ u32 s_seenPackDrops = 0;
+-const bool s_retailTextureCacheEnabled = [] {
++constinit const aurora::FirstUse<bool> s_retailTextureCacheEnabled{[]() -> bool {
+   const char* env = std::getenv("AURORA_RETAIL_TEXCACHE");
+   return env == nullptr || env[0] != '0';
+-}();
++}};
+ 
+-const bool s_retailTextureHashFull = [] {
++constinit const aurora::FirstUse<bool> s_retailTextureHashFull{[]() -> bool {
+   const char* env = std::getenv("AURORA_RETAIL_TEXHASH_FULL");
+   return env != nullptr && env[0] == '1';
+-}();
++}};
+ 
+ // Up to this size the content hash covers every byte (hash_bytes)
+ constexpr size_t kRetailTextureFullHashBytes = 4096;
+@@ -242,7 +243,7 @@ void count_replay_bind(bool fromFrame, bool differs) noexcept {
+     std::fill(std::begin(s_replayCheck), std::end(s_replayCheck), 0u);
+   }
+ }
+-const bool s_hashEveryBind = std::getenv("AURORA_RETAIL_TEXHASH_EVERY_BIND") != nullptr;
++constinit const aurora::FirstUse<bool> s_hashEveryBind{[] { return std::getenv("AURORA_RETAIL_TEXHASH_EVERY_BIND") != nullptr; }};
+ constexpr size_t kHashMemoMax = 8192;
+ 
+ // The Items screen draws even the hidden tabs. More than 512 glyphs in a single
+@@ -403,9 +404,10 @@ void trim_retail_textures() noexcept {
+   if (!s_trimRetailTextures) {
+     return;
+   }
+-  const size_t part = s_retailTextureCacheMax / 8;
++  const size_t most = s_retailTextureCacheMax;
++  const size_t part = most / 8;
+   if (s_leavingTextures.empty()) {
+-    const bool full = s_retailTextureCache.size() >= s_retailTextureCacheMax - part;
++    const bool full = s_retailTextureCache.size() >= most - part;
+     const u32 packDrops = gfx::texture_replacement::dropped_replacements();
+     if ((!full && packDrops == s_seenPackDrops) || s_textureFrame < s_nextTrimFrame) {
+       return;
+@@ -432,8 +434,7 @@ void trim_retail_textures() noexcept {
+     }
+     s_nextTrimFrame = s_textureFrame + kRetailTextureIdleFrames;
+     if (s_logTextureStore) {
+-      Log.info("texture store: {} of {}, {} leave", s_retailTextureCache.size(), s_retailTextureCacheMax,
+-               s_leavingTextures.size());
++      Log.info("texture store: {} of {}, {} leave", s_retailTextureCache.size(), most, s_leavingTextures.size());
+     }
+   }
+   for (size_t i = 0; i < kRetailTexturesPerTick && !s_leavingTextures.empty(); ++i) {
