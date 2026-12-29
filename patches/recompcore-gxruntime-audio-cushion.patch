@@ -1,9 +1,9 @@
 diff --git a/GXRuntime/backends/aurora/audio_cushion.h b/GXRuntime/backends/aurora/audio_cushion.h
 new file mode 100644
-index 0000000..eb52853
+index 0000000..ec0fde5
 --- /dev/null
 +++ b/GXRuntime/backends/aurora/audio_cushion.h
-@@ -0,0 +1,38 @@
+@@ -0,0 +1,41 @@
 +// SPDX-License-Identifier: GPL-3.0-or-later
 +#pragma once
 +
@@ -19,14 +19,17 @@ index 0000000..eb52853
 +    static constexpr int STEP = 20, MOST = 60;
 +    static constexpr std::int64_t AGAIN = 120000, BACK = 300000;
 +    static constexpr std::int64_t ONE_STOP = 250;  // empty again this soon: the same stop
-+    static constexpr std::int64_t PAUSE = 500;     // no sound for this long: the program stood still (loading a state, the window)
++    // No sound for this long: the program stood still (loading a state, the window moved). Not counted, nor what follows at once
++    static constexpr std::int64_t PAUSE = 500;
 +    int extra = 0;
 +    bool started = false, any = false;
-+    std::int64_t last_push = 0, last_empty = 0, quiet_since = 0;
++    std::int64_t last_push = 0, last_pause = 0, last_empty = 0, quiet_since = 0;
 +
 +    // Before each packet: whether the queue is empty. Returns the milliseconds to keep on top
 +    int Push(bool empty, std::int64_t now_ms) {
-+        const bool paused = !started || now_ms - last_push > PAUSE;
++        if (!started || now_ms - last_push > PAUSE)
++            last_pause = now_ms;
++        const bool paused = now_ms - last_pause < ONE_STOP;
 +        started = true;
 +        last_push = now_ms;
 +        if (empty && !paused) {

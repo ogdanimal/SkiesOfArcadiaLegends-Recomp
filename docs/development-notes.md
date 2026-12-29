@@ -5653,13 +5653,17 @@ Before, the game said "Saving completed." although the file never reached the di
 - `present` up, and much slower at 4x than at 1x: the graphics card or its driver.
 
 ## Sound on a computer that is only just fast enough (2026-12-29)
-- A player's v0.95.5 log (i7-3770, no FMA; "audio cutouts"): in 44 minutes the game came late 32 times by 43 to 196 ms, half of them under 64 ms. 40 ms of sound
-  are kept ready (Android 60), so each of them was heard.
+- A player's v0.95.5 log (i7-3770, no FMA; "audio cutouts"): in 44 minutes the pictures came late 32 times by 43 to 196 ms for eight in a row, half of them
+  under 64 ms. 40 ms of sound are kept ready (Android 60). The log doesn't show the holes in the sound themselves: a shorter stop is heard and not logged, a
+  stop of the pictures alone is logged and not heard.
 - Now the amount grows where the sound runs out again and again: 20 ms more after the second time in two minutes, up to 60 more, 20 fewer after five quiet
   minutes (`GXRuntime/backends/aurora/audio_cushion.h`). A lone stop (a loading place on a fast computer) changes nothing: the sound isn't later there.
-- **[calculated]** with that player's moments: 32 heard before, 11 after. It doesn't help where the game is too slow all the time: the queue never fills there.
+- **[calculated]** if each of those 32 moments was heard: 11 with this rule. It doesn't help where the game is too slow all the time: the queue never fills there.
 - The price: up to 60 ms later sound against the picture, only there. `DOL_AUDIO_CUSHION=0` turns it off; the log says `[sound] 60 ms kept ready, 40 before`.
 - The rule's test: `tools/sa-audio-cushion-test.cpp`. **[not run]**
+- Less than 2 ms left at a packet is a real hole nearly always: 37 of them in 20 Deck runs, in 31 the device had asked in vain **[run]**.
+- Where that player's computer is full: the first Valuan ship (`me101b`), 90 to 97% of the game's thread without any in-betweens, by the amount drawn. The missing
+  FMA is 4 to 5% of it.
 
 ## The same Dawn, the same id: players keep their prepared shaders (v0.95.2, 2026-12-27)
 - Dawn puts its own commit id in front of every key in the shader cache (`dawn_cache.db`). `git am` writes the time into a commit, so each build of our

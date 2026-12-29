@@ -44,6 +44,8 @@ int main()
   Expect("over ten", Play(300000), 20);
   Expect("over fifteen", Play(300000), 0);
   Expect("a long stand-still is no stop", (Stop(70), Play(1000), Stop(3000)), 0);
+  Expect("nor what follows at once", Stop(16), 0);
+  Expect("a stop after it counts again", (Play(1000), Stop(70)), 20);
   std::printf("%s\n", bad ? "BAD" : "all good");
   return bad != 0;
 }
