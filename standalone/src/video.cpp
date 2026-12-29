@@ -3037,6 +3037,7 @@ void VideoRetrace()
 {
 #ifdef SKIES_STANDALONE_AURORA
   ++s_fields;
+  HdTexturesAhead();
   // Only while the last frame end had 60 fps on (the video thread knows whether it presents)
   if (!s_active || !s_retrace_presents_wanted)
     return;

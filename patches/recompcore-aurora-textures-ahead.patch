@@ -259,13 +259,16 @@ diff --git a/GXRuntime/graphics/aurora/lib/gfx/texture_replacement.cpp b/GXRunti
    }
  }
  
-@@ -988,44 +1133,49 @@
+@@ -988,44 +1133,52 @@
  std::optional<DecodedFile> take_loaded_file(const ReplacementEntry& entry) {
    std::lock_guard lk(s_loadMutex);
    if (const auto it = s_loadDone.find(entry.id); it != s_loadDone.end()) {
 +    const uint64_t bytes = it->second.image ? it->second.image->data.size() : 0;
 +    if (s_frameUploadBytes != 0 && bytes > s_uploadBytesPerFrame - std::min(s_frameUploadBytes, s_uploadBytesPerFrame)) {
 +      s_uploadsLeft = true;
++      if (forget_prepared(entry.id)) {  // asked for now: the limit for waiting files must not drop it
++        ++s_preparedUsed;
++      }
 +      return std::nullopt;
 +    }
 +    s_frameUploadBytes += bytes;
@@ -334,9 +337,11 @@ diff --git a/GXRuntime/graphics/aurora/lib/gfx/texture_replacement.cpp b/GXRunti
    s_loadQueue.clear();
    s_loadWanted.clear();
    s_loadDone.clear();
-@@ -1037,12 +1187,16 @@
+@@ -1036,13 +1189,18 @@
+   std::lock_guard lk(s_loadMutex);
    s_loadWanted.erase(id);
    s_loadDone.erase(id);
++  s_askedWhileDecoding.erase(id);
    std::erase_if(s_loadQueue, [id](const LoadJob& job) { return job.id == id; });
 +  std::erase_if(s_prepareQueue, [id](const LoadJob& job) { return job.id == id; });
 +  forget_prepared(id);
@@ -351,7 +356,7 @@ diff --git a/GXRuntime/graphics/aurora/lib/gfx/texture_replacement.cpp b/GXRunti
      s_loadQueue.clear();
      s_loadWanted.clear();
      s_loadDone.clear();
-@@ -1336,6 +1490,25 @@
+@@ -1336,6 +1494,25 @@
    clear_static_texture_cache();
  }
  
@@ -377,7 +382,7 @@ diff --git a/GXRuntime/graphics/aurora/lib/gfx/texture_replacement.cpp b/GXRunti
  ReplacementGroup load_replacement_directory(const std::filesystem::path& root, ReplacementOptions options) {
    ReplacementGroup group;
    if (root.empty() || !ensure_directory(root)) {
-@@ -1417,6 +1590,10 @@
+@@ -1417,6 +1594,10 @@
        .loadMsMax = s_loadMsMax,
        .uploadMsTotal = s_uploadMsTotal,
        .uploadMsMax = s_uploadMsMax,
@@ -388,7 +393,7 @@ diff --git a/GXRuntime/graphics/aurora/lib/gfx/texture_replacement.cpp b/GXRunti
    };
  }
  
-@@ -1424,7 +1601,17 @@
+@@ -1424,7 +1605,17 @@
  } // namespace aurora::texture
  
  namespace aurora::gfx::texture_replacement {

@@ -6259,10 +6259,10 @@ imitated there: `MODERNGEKKO_NO_FMA3=1`, and FMA and AVX2 off in glibc. Medians.
 ## Texture packs: files read before they are drawn (`hd_textures.cpp`, `recompcore-aurora-textures-ahead.patch`, 2026-12-29)
 - Before, a pack's file was read when the game drew its texture the first time. The game's own texture showed until then, and all that were ready went to the GPU in the same picture.
 - The game has a list of the textures in memory, 1,024 places of 0x48 bytes: number (-1 = free) at 0, format at 4, width 0x10, height 0x14, size 0x18, flags 0x1C, address 0x20. Its length and address are at
-  0x80347EC8 (USA), 0x8034B5A8 (Europe), 0x80347948 (Japan). `HdTexturesAhead` looks through it once a frame and hands new ones to Aurora's loader threads: these hash the texture and decode the pack's file.
-- Flag 0x40000000: the palette is in front of the picture. Flag 0x8000: the palette comes from elsewhere, so the file isn't known yet; such a texture waits until it is drawn, as before.
-- No file found: another look after 2, 10 and 40 frames, as a texture may be in the list before all of it is read.
-- What is drawn goes first. Decoded files that wait: at most 128 MB on Android, 384 MB elsewhere, then the oldest goes (it is read again when it is drawn).
+  0x80347EC8 (USA), 0x8034B5A8 (Europe), 0x80347948 (Japan). `HdTexturesAhead` looks through it every field, also while the game loads and finishes no picture (up to 2.3 s before the world map), and hands new ones to Aurora's loader threads: these hash the texture and decode the pack's file.
+- Flag 0x40000000: the palette is in front of the picture. Flag 0x8000 (two of 112,170 textures on the USA disc): the palette comes from elsewhere, so the file isn't known yet; such a texture waits until it is drawn, as before.
+- No file found: another look after 2, 10 and 40 fields, as a texture may be in the list before all of it is read.
+- What is drawn goes first. Decoded files that wait: at most 128 MB on Android, 384 MB elsewhere (a town 101 MB, a fight 47, the largest place 232 with the 4x pack; a fight 119 MB with its PNGs), then the oldest goes (it is read again when it is drawn).
 - At most 16 MB go to the GPU in one picture, at least one file; the rest in the next ones (`AURORA_HD_FRAME_MB`, 0 = no limit).
 - `SKIES_HD_AHEAD=0`: as before. The log: `ahead`, `drawn`, `dropped`, `waiting` in the `[textures]` line; `AURORA_TRACE_REPLACEMENTS=1` marks each `[hd-decode]` line with `ahead`.
 - **[not run]**, not compiled yet.

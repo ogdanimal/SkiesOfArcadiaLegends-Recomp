@@ -14,6 +14,7 @@
 #include <aurora/texture.hpp>
 
 #include <array>
+#include <atomic>
 #include <cstdlib>
 #include <string>
 #include <vector>
@@ -25,12 +26,14 @@ namespace
 aurora::texture::ReplacementGroup s_group;
 bool s_on = false;      // the video thread's
 bool s_wanted = false;  // the game's thread's (asked every frame, posted when it changes)
+std::atomic<bool> s_registered{false};  // the packs' files are known, up to 30,000 of them
 
 void Apply(bool on)
 {
   if (on == s_on)
     return;
   s_on = on;
+  s_registered = false;
   aurora::texture::unregister_replacements(s_group);
   s_group = {};
   if (!on)
@@ -57,6 +60,7 @@ void Apply(bool on)
       TexturePackImport::Bc7Count(dir) > 0 && !aurora::texture::bc7_supported() ?
           ", BC7 skipped on this GPU" :
           "");
+  s_registered = true;
 }
 }  // namespace
 
@@ -87,7 +91,8 @@ void VideoHdTextures(bool on)
 }
 
 // The game keeps a list of the textures it has in memory: 0x48 bytes each, the number (-1 = free), then the
-// format, the size in points, flags, and where the picture is. It is looked through once a frame. A new
+// format, the size in points, flags, and where the picture is. It is looked through every field, as
+// the game finishes no picture for up to two seconds while it loads (VideoRetrace). A new
 // texture's file is asked for at once: it is read while the screen is still dark, instead of the game's own
 // texture showing for a moment. SKIES_HD_AHEAD=0: only when a texture is drawn, as before.
 namespace
@@ -105,7 +110,7 @@ constexpr u64 WAITING = 128ull << 20;
 #else
 constexpr u64 WAITING = 384ull << 20;
 #endif
-// Frames until another look when no file was found: a texture may be in the list before all of it is read
+// Fields until another look when no file was found: a texture may be in the list before all of it is read
 constexpr std::array<u8, 3> AGAIN{2, 10, 40};
 
 struct Seen
@@ -114,7 +119,7 @@ struct Seen
   u32 picture = 0;
   u32 size = 0;
   u8 looks = 0;
-  u8 wait = 0;  // frames until the next look, 0 = none
+  u8 wait = 0;  // fields until the next look, 0 = none
 };
 std::array<Seen, MOST> s_seen;
 bool s_looking = false;
@@ -126,7 +131,7 @@ void HdTexturesAhead()
     const char* env = std::getenv("SKIES_HD_AHEAD");
     return !(env && env[0] == '0');
   }();
-  if (!s_wanted || !s_allowed)
+  if (!s_wanted || !s_allowed || !s_registered)
   {
     s_looking = false;
     return;
