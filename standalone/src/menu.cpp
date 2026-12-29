@@ -298,7 +298,7 @@ constexpr Key VOLUME{SettingFile::Main, "DSP", "Volume", 100};
 // game reads once at boot (hw_exi.cpp InitSram)
 constexpr Key LANGUAGE{SettingFile::Main, "Skies", "Language", 0};
 constexpr Key TEXT_FONT{SettingFile::Main, "Skies", "TextFont", 0};  // the letters' font (letter_font.h), 0 = the game's
-constexpr int TEXT_FONTS = 5;
+constexpr int TEXT_FONTS = 4;
 // Never set: 480p on Android, as its launcher shows (a phone's window is several times the pixels, more than the
 // Pocket 5 draws at 60 fps); elsewhere config.ini has one from the first start on, else the window's own
 #if defined(__ANDROID__)
@@ -3803,7 +3803,7 @@ void Draw(float scale)
     }
     case Option::TextFont:
     {
-      static constexpr const char* FONTS[TEXT_FONTS] = {"Original", "Clean", "Book", "Round", "Handwritten"};
+      static constexpr const char* FONTS[TEXT_FONTS] = {"Original", "Clean", "Book", "Round"};
       return {"Text font", FONTS[v.text_font],
               GameRegion() == Region::Japan ? "The font of Western letters and numbers. Japanese text stays the game's own." :
                                               "The letters in talks, menus and battles. All but Original are sharper."};

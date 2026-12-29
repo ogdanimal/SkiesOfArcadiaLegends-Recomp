@@ -4,8 +4,8 @@
  #ifdef MODERNGEKKO_STANDALONE_RUNNER
  constexpr std::array<LauncherChoice, 3> ITEM_DROP_CHOICES{{{100, "Normal"}, {500, "More often"}, {10000, "Always"}}};
  constexpr std::array<LauncherChoice, 2> WORLD_VIEW_CHOICES{{{0, "Original"}, {1, "Far"}}};
-+constexpr std::array<LauncherChoice, 5> TEXT_FONT_CHOICES{
-+    {{0, "Original"}, {1, "Clean"}, {2, "Book"}, {3, "Round"}, {4, "Handwritten"}}};
++constexpr std::array<LauncherChoice, 4> TEXT_FONT_CHOICES{
++    {{0, "Original"}, {1, "Clean"}, {2, "Book"}, {3, "Round"}}};
  #endif
  constexpr std::array<LauncherChoice, 4> SPEED_CHOICES{{{1, "Normal (Z in battle)"},
                                                         {2, "2x (Z in battle)"},

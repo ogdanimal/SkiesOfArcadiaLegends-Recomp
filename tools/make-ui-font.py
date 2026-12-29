@@ -3,7 +3,7 @@
 
 tools/make-ui-font.py DejaVuSans.ttf DejaVuSans-Bold.ttf > lib/ModernGekko/tools/ui_font.cpp
 
-tools/make-ui-font.py -l BIZUDGothic-Regular.ttf BIZUDMincho-Regular.ttf MPLUS1Code[wght].ttf Yomogi-Regular.ttf
+tools/make-ui-font.py -l BIZUDGothic-Regular.ttf BIZUDMincho-Regular.ttf MPLUS1Code[wght].ttf
     > standalone/src/letter_font.cpp
 
 The second form: the fonts of the sharp letters (standalone/src/sharp_text.cpp), Windows' Western letters only.
@@ -158,14 +158,13 @@ def letter_fonts(paths):
 // BIZ UDGothic: Copyright 2022 The BIZ UDGothic Project Authors (https://github.com/googlefonts/morisawa-biz-ud-mincho)
 // BIZ UDMincho: Copyright 2022 The BIZ UDMincho Project Authors (https://github.com/googlefonts/morisawa-biz-ud-mincho)
 // M PLUS 1 Code: Copyright 2021 The M+ FONTS Project Authors (https://github.com/coz-m/MPLUS_FONTS)
-// Yomogi: Copyright 2020 The Yomogi Project Authors (https://github.com/satsuyako/YomogiFont)
 // SIL Open Font License 1.1: release/licenses/*-OFL.txt.
 #include "letter_font.h"
 
 namespace host
 {
 // (words of a little-endian processor, as every one this runs on is)''')
-    names = ('CLEAN', 'BOOK', 'ROUND', 'HANDWRITTEN')
+    names = ('CLEAN', 'BOOK', 'ROUND')
     for name, path in zip(names, paths):
         whole = open(path, 'rb').read()
         data, kept = cut(whole, WESTERN)
@@ -179,14 +178,14 @@ namespace host
     print(f'''const unsigned char* LetterFont(int font)
 {{
   static const std::uint32_t* const FONTS[] = {{{", ".join(names)}}};
-  return font >= 1 && font <= 4 ? reinterpret_cast<const unsigned char*>(FONTS[font - 1]) : nullptr;
+  return font >= 1 && font <= 3 ? reinterpret_cast<const unsigned char*>(FONTS[font - 1]) : nullptr;
 }}
 }}  // namespace host''')
 
 
 def main():
     args = sys.argv[1:]
-    if args[:1] == ['-l'] and len(args) == 5:
+    if args[:1] == ['-l'] and len(args) == 4:
         return letter_fonts(args[1:])
     folder = None
     if args[:1] == ['-t']:

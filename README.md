@@ -68,7 +68,7 @@ GCZ, WIA or CISO. The European disc has the text in English, German, French and 
 **Language** tab in Settings and in the in-game menu, which can restart the game in the new language
 at once) and runs at 60 Hz like the USA one. The Japanese disc is in Japanese, with its Japanese
 voices; the port's own menus stay in English. The same tab's **Text font** swaps the game's letters for
-sharper ones: Clean, Book, Round or Handwritten. One disc is installed at a time: **Change Disc**
+sharper ones: Clean, Book or Round. One disc is installed at a time: **Change Disc**
 replaces it.
 
 **Requirements:**

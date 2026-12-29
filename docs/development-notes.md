@@ -206,7 +206,7 @@ in the decomp's `docs/camera.md`. B + X + Start held for half a second is the ga
 | `Invincible` | 0 / 1 (0) | same |
 | `AutoSave` | minutes between auto-saves: 0 (off), 5, 10, 15, 30 (10) | `SkiesMenu.cpp` (namespace `autosave`) |
 | `Language` | European disc only: 0 English, 1 German, 2 French, 3 Spanish (0); at the next boot | `SConfig::GetLanguageAdjustedForRegion` (*The European release*) |
-| `TextFont` | the letters' font: 0 the game's, 1 Clean, 2 Book, 3 Round, 4 Handwritten (0); the new engine only | `sharp_text.cpp` (*Text font*, at the end) |
+| `TextFont` | the letters' font: 0 the game's, 1 Clean, 2 Book, 3 Round (0); the new engine only | `sharp_text.cpp` (*Text font*, at the end) |
 | `DreamcastMusic` | 1 = the Dreamcast music, 0 = GameCube (0); needs the import | `Core/SkiesMusic.cpp` (*Dreamcast music*) |
 | `DeckTuning` | 1 = the Steam Deck tuning where it applies, 0 = off (1); at the next start | `standalone/src/deck_profile.cpp` (*Steam Deck tuning*) |
 | `Uncensored` | 1 = the Japanese Dreamcast models and textures, 0 = the GameCube's (0); needs the Eternal Arcadia import; per file from its next load | `DiscIO/SkiesUncensor.cpp` (*Uncensored*) |
@@ -6268,7 +6268,7 @@ imitated there: `MODERNGEKKO_NO_FMA3=1`, and FMA and AVX2 off in glibc. Medians.
 - **[not run]**, not compiled yet.
 
 ## Text font: sharp letters without a texture pack (`sharp_text.cpp`, `letter_font.cpp`, issue 29, 2026-12-29)
-- Menu, launcher and Android settings, **Language**, row **Text font**: Original, Clean (BIZ UDGothic), Book (BIZ UDMincho), Round (M PLUS 1 Code), Handwritten (Yomogi). `[Skies] TextFont` = 0 to 4, at once. 0 is the
+- Menu, launcher and Android settings, **Language**, row **Text font**: Original, Clean (BIZ UDGothic), Book (BIZ UDMincho), Round (M PLUS 1 Code). `[Skies] TextFont` = 0 to 3, at once. 0 is the
   default and registers nothing.
 - The game writes its text with pictures of 24x24 points from `FontData`, two narrow letters in each. The same letters are drawn from the chosen font for the picture's height (2 to 10 times the size) and handed to
   Aurora's texture replacement, before a texture pack's: a chosen font shows with a pack too, with Original the pack's letters do.
@@ -6278,7 +6278,9 @@ imitated there: `MODERNGEKKO_NO_FMA3=1`, and FMA and AVX2 off in glibc. Medians.
 - The fonts are made for boxes twice as high as wide and have all 213 signs; all are under the Open Font License. `letter_font.cpp` is made by `tools/make-ui-font.py -l`. The first try squeezed the menu's DejaVu Sans:
   letters nearly touched, the m got thin legs next to thick letters, and the capital I had no bars.
 - **[run]** with that first font, Pocket 5, 3x, 60 fps: USA 94 letters in 3 to 4 ms, Europe 205 in 8 ms. The search for replacements costs 0.1 % of the game's thread. The log: `[letters]`.
-- **[not run]:** the four fonts and the setting; Japan, with a texture pack, Windows, Linux, macOS.
+- **[run]** with these fonts and the setting: Pocket 5 (USA, Europe) and Thor (Japan), switched during play; back on Original the pictures are byte for byte as before.
+- A fourth font, Yomogi ("Handwritten"), was taken out again: its lines are too thin for these small letters.
+- **[not run]:** with a texture pack, Windows, Linux, macOS.
 
 ## A full store says so (`recompcore-aurora-store-sizes.patch`, 2026-12-29)
 - Each picture has fixed stores for vertices (12 MB), uniforms (24), indices (8) and storage (8). One that runs over ends the program; the log had only `[crash] abort()`. Now it says how much was needed.

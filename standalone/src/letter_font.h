@@ -5,6 +5,6 @@
 
 namespace host
 {
-// [Skies] TextFont: 1 BIZ UDGothic, 2 BIZ UDMincho, 3 M PLUS 1 Code, 4 Yomogi; null for any other
+// [Skies] TextFont: 1 BIZ UDGothic, 2 BIZ UDMincho, 3 M PLUS 1 Code; null for any other
 const unsigned char* LetterFont(int font);
 }

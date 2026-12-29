@@ -16,8 +16,8 @@ saves**). Please report what you run into, with the log (see *Reporting a proble
   European disc has English, German, French and Spanish (the **Language** tab in Settings and in the
   in-game menu, which can restart the game in the new language at once); the Japanese disc is in
   Japanese (the port's own menus stay in English). The import checks the game.
-- **Text font**, in the same Language tab, swaps the game's letters for sharper ones: Clean, Book, Round or
-  Handwritten. Japanese text and painted words stay as they are.
+- **Text font**, in the same Language tab, swaps the game's letters for sharper ones: Clean, Book or Round.
+  Japanese text and painted words stay as they are.
 - As RVZ, ISO, GCM, GCZ, WIA or CISO.
 - **Windows:** 64-bit Windows 10 (version 1703 or later) or 11.
 - **Linux:** 64-bit (x86_64) with glibc 2.35 or newer (Ubuntu 22.04, Debian 12, Fedora 36, SteamOS,

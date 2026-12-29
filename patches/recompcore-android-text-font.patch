@@ -4,7 +4,7 @@
              400 to "4x")
          val ITEM_DROPS = choices(100 to "Normal", 500 to "More often", 10000 to "Always")
          val WORLD_VIEW = choices(0 to "Original", 1 to "Far")
-+        val TEXT_FONT = choices(0 to "Original", 1 to "Clean", 2 to "Book", 3 to "Round", 4 to "Handwritten")
++        val TEXT_FONT = choices(0 to "Original", 1 to "Clean", 2 to "Book", 3 to "Round")
          val INVINCIBLE = choices(1 to "On (L3 / R3)", 0 to "Off (L3 / R3)")
          val HOLD_B = choices(0 to "Off", 1 to "No battles while held")
          val MUSIC = choices(0 to "GameCube", 1 to "Dreamcast")
