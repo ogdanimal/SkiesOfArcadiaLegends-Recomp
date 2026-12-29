@@ -6140,10 +6140,15 @@ imitated there: `MODERNGEKKO_NO_FMA3=1`, and FMA and AVX2 off in glibc. Medians.
 - **Trap:** 100 % for the first entry would take the rare second one away. So each entry keeps its share: 3 % and 1 % become 76 % and 24 %.
 - The game uses only the chance's low byte. The high one keeps the game's own number, so Normal puts everything back, also in a save state. An older version that loads a state from
   the middle of such a fight keeps the raised chances until the area's files are loaded anew.
-- The results screen has room for three different items; a fourth is lost, as in the game. Ship battles have a table of their own and stay as they are.
+- The results screen has room for three different items; a fourth is lost, as in the game.
 - The game's four entries were read from three discs: 664 records, the same on each. `ScaleDrops` was tried with all of them: no item gets rarer. **[not run]:** a fight.
 - Log, once a fight while it isn't Normal: `[drops] Always: unit 4: item 240 3% > 76%, item 258 1% > 100%`. The second number counts only when the first roll fails, so 100 % there means 24 %.
   Enemies of one kind share a record and stand there once.
+- **Ship battles (2026-12-29):** a ship has up to three items, each rolled for itself by one of eight rules (list at USA `802E5D50`, EU `802E4A10`, JP `802E5870`): always, 1, 10, 20 or 50 %, our own ship's
+  state, or a crew member on duty. `qol::WriteShipDrops` puts the rule nearest to the setting into the four chance places while a ship battle runs, and the game's own list back outside. 45 ships: 50 items are
+  sure, 15 need Kalifa or Osman on duty, 13 go by chance. More often and Always differ for one of them.
+  - A save state from the middle of a ship battle holds the changed list. An older version that loads it keeps those 13 items frequent until the game is started anew.
+  - Log: `[drops] ship battle, Always: 1% > 100% 10% > 100% 20% > 100% 50% > 100%`. The list was read from three discs. **[not run]** yet.
 - Android 7 and 8 use the older engine and have no such row.
 
 ## A speed profile that doesn't fit stops the build (2026-12-28)
@@ -6187,7 +6192,12 @@ imitated there: `MODERNGEKKO_NO_FMA3=1`, and FMA and AVX2 off in glibc. Medians.
 - Report (v0.95.5, 144 fps): while the camera turns, sky shows beside the town's gate for one picture; at 60 fps not. A rock in the sky jumps.
 - Seen on a handheld with a log of each draw: the gate's second leaf (5 pieces) comes into the picture one step after the first and gets the first leaf's partners. One piece then seems to turn
   round, which holds all ten pieces at the old place before the middle. A second rock got the first one's partner: that counted as a jump, and both stood at the new place.
-- Cause: the rule for a fade. The game draws a fading model twice, so an object with twice (or half) the draws of the picture before is paired half by half. Two alike pieces fit that too.
+- Cause: the rule for a fade. The game draws each node of a fading model twice, so an object with twice (or half) the draws of the picture before is paired half by half. Two alike pieces fit that too.
 - Now both halves must also stand at the same places, as they do in a fade. A new piece is new again and moves with the camera (`MoveNewcomers`).
 - `SKIES_INTERP_HALVES=0`: as before. `SKIES_INTERP_COPIES=0` leaves the whole rule out.
-- **[not run]** yet.
+- **[run, Android, USA]** Pocket 5 at 60 fps, Thor at 120 pictures a second, same presses with and without:
+  - Gate: 4 steps with shared partners before, none since; nothing held, no jumps, no strip of sky. Rock: 5 such steps before, none since; it moves with the mountain beside it.
+  - A fight with two enemies fading away: 164 pictures the same.
+  - Cost while turning in the town: less than equal runs differ among themselves.
+- A new piece larger than a quarter of its distance still stands at its new place (`MoveNewcomers`): seen only behind the camera.
+- **[not run]** Europe, Japan, Windows, Linux, macOS; a fade in a cutscene.

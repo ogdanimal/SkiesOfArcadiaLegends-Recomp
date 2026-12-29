@@ -20,7 +20,7 @@ index 67eea60..6348869 100644
 +                    val stored = readInt(dolphin, "Skies", "ItemDrops", 100)
 +                    val shown = if (stored >= 10000) 10000 else if (stored > 100) 500 else 100
 +                    choiceRow(rows, "Item drops", ITEM_DROPS, shown,
-+                        "How often beaten enemies leave an item. Rare items stay rarer. Not for ship battles.") { value ->
++                        "How often beaten enemies and ships leave an item. Rare items stay rarer.") { value ->
 +                        writeInt(dolphin, "Skies", "ItemDrops", value)
 +                        true
 +                    }

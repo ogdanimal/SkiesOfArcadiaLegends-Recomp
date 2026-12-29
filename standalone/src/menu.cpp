@@ -1660,6 +1660,56 @@ void WriteDrops()
     LogLater("[drops] %s:%s\n", percent >= DROPS_ALWAYS ? "Always" : "More often", told.c_str());
 }
 
+// Ship battles, too. A ship's own table names for each of its up to three items a rule by number, and each item is
+// rolled for itself. The rules are eight routines in one list, used for nothing else: 0 = always, 1 to 4 = 1, 10, 20 and
+// 50 in a hundred, 5 to 7 = the state of our own ship or crew. So the list alone decides, and only 1 to 4 are changed
+// here: each gets the routine whose chance is nearest to the wanted one. Outside a ship battle the game's own list
+// stands, so that a save state made there holds nothing of this.
+const RegionAddress SHIP_DROP_RULES{0x802E5D50, 0x802E4A10, 0x802E5870};
+struct ShipDropRule
+{
+  int percent;
+  RegionAddress routine;
+};
+const std::array<ShipDropRule, 5> SHIP_DROP_ROUTINES{{{100, {0x80143374, 0x80143AAC, 0x80143354}},
+                                                      {1, {0x8014332C, 0x80143A64, 0x8014330C}},
+                                                      {10, {0x801432E4, 0x80143A1C, 0x801432C4}},
+                                                      {20, {0x8014329C, 0x801439D4, 0x8014327C}},
+                                                      {50, {0x80143274, 0x801439AC, 0x80143254}}}};
+
+void WriteShipDrops()
+{
+  if (Read32(SHIP_DROP_RULES) != SHIP_DROP_ROUTINES[0].routine)
+    return;  // the game isn't loaded yet
+  const bool battle = InShipBattle();
+  const int percent = battle ? std::clamp(Get(ITEM_DROPS), 100, DROPS_ALWAYS) : 100;
+  std::string told;
+  for (u32 rule = 1; rule < SHIP_DROP_ROUTINES.size(); ++rule)
+  {
+    const u32 now = Read32(SHIP_DROP_RULES + rule * 4);
+    const int own = SHIP_DROP_ROUTINES[rule].percent;
+    const int wanted = percent >= DROPS_ALWAYS ? 100 : std::min(own * percent / 100, 100);
+    const ShipDropRule* best = &SHIP_DROP_ROUTINES[rule];
+    bool known = false;
+    for (const ShipDropRule& r : SHIP_DROP_ROUTINES)
+    {
+      known |= now == r.routine;
+      if (r.percent > own && std::abs(r.percent - wanted) < std::abs(best->percent - wanted))
+        best = &r;
+    }
+    if (!known)
+      return;  // something else has changed the list
+    if (now == best->routine)
+      continue;
+    Write32(SHIP_DROP_RULES + rule * 4, best->routine);
+    if (battle)
+      told += " " + std::to_string(own) + "% > " + std::to_string(best->percent) + "%";
+  }
+  if (!told.empty())
+    LogLater("[drops] ship battle, %s:%s\n",
+             percent >= DROPS_ALWAYS ? "Always" : percent > 100 ? "More often" : "Normal", told.c_str());
+}
+
 bool InBattle()
 {
   return Read32(GAME_MODE) == 7 || InShipBattle();
@@ -2170,6 +2220,7 @@ PadStatus FilterClosed(const PadStatus& raw)
   camera::s_last_poll = guest;
 
   qol::WriteDrops();
+  qol::WriteShipDrops();
   const bool qol_present = qol::Present();
   if (qol_present)
     qol::Write();
@@ -3613,7 +3664,7 @@ void Draw(float scale)
       return {"Magic EXP", RateText(v.magic_exp), "Magic experience from battles, for learning new spells."};
     case Option::ItemDrops:
       return {"Item drops", v.item_drops >= DROPS_ALWAYS ? "Always" : v.item_drops > 100 ? "More often" : "Normal",
-              "How often beaten enemies leave an item. Rare items stay rarer. Not for ship battles."};
+              "How often beaten enemies and ships leave an item. Rare items stay rarer."};
     case Option::Invincible:
       return {"Invincible", v.invincible ? "On" : "Off",
               "Keeps HP and MP full. Change or clear its shortcut in Controls > Button mapping."};
