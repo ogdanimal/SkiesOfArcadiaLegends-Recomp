@@ -6221,14 +6221,11 @@ imitated there: `MODERNGEKKO_NO_FMA3=1`, and FMA and AVX2 off in glibc. Medians.
 - A glide step is a cut only over 75 degrees; a jump is one from 2 degrees or 3 % of the distance on. `SKIES_INTERP_ORDER_CAMERA=0`: as before. `SKIES_INTERP_CUT_LOG=1` ends its lines with `order` 0, 1 (glide) or 2 (jump).
 - **[not run]** yet.
 
-## Smooth edges on leaves and fences with anti-aliasing (`recompcore-aurora-cutout-edges.patch`, 2026-12-29)
-- Leaves, fences and ropes are flat pictures with holes. Anti-aliasing smooths a polygon's own edges only; inside it the shader ran once a pixel.
-- Two kinds are drawn. Some ask for an alpha of 0x80 or more: the test took or dropped whole pixels. Most (the slim jungle leaves) ask for more than 0, blend, and write depth: a faint pixel at the rim kept what is drawn later out of the whole pixel.
-- With more than one sample, a draw that has an alpha test and writes depth now runs its shader for every sample (`@interpolate(perspective, sample)` in place of `centroid`): each sample has its own alpha, test and depth.
-- It follows from the pipeline's own fields, so the stored list and its keys don't change, and a change during play works. Without anti-aliasing the shaders' text is the same as before.
-- It costs the graphics chip time, only with anti-aliasing. OpenGL stays as it was. `AURORA_CUTOUT_EDGES=0`: as before.
-- A first try set the sample mask from the alpha, for a limit of 0x40 or more only: hardly a leaf changed.
-- **[not run]** yet.
+## Smooth edges on leaves and fences with anti-aliasing: tried twice, left out (2026-12-29)
+- Leaves, fences and ropes are flat pictures with holes; anti-aliasing smooths a polygon's own edges only. Most of the jungle's slim leaves are soft pictures (alpha over 0, blended, depth written).
+- Try 1: the sample mask from the alpha, for a limit of 0x40 or more. Hardly a leaf changed.
+- Try 2: such draws run their shader for every sample (`@interpolate(perspective, sample)`). Pocket 5, jungle, 2x resolution: 8.5 % of the points change at 2x anti-aliasing and 10.9 % at 4x, no fault, but it is
+  seen only when magnified. Left out: not worth the graphics chip's time.
 
 ## The sound driver's reverb in the program (`reverb.h`, `reverbloop.h`, 2026-12-29)
 - The loop over one channel's samples (USA 80286124, Europe 80288910, Japan 80285BD4) takes 3.7 % of the game's thread on the Thor. It is found by a hash of its 102 words, the same on the three discs.
