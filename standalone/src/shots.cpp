@@ -1,4 +1,4 @@
-// What a cutscene shot may show in a wide picture, asked by the game patch (patches/game/left_out.c) through five words
+// What a cutscene shot may show in a wide picture, asked by the game patch (patches/game/left_out.S) through five words
 // the console has no hardware at. The list is here and not in the game: there is no room for a long one there, and a new
 // line needs no new game file.
 //
@@ -6,7 +6,7 @@
 //   0xCC007004 write  the shot (cs_shot.key, the hash of its camera command)
 //   0xCC007008 read   the widest picture it may show, per mille (cutscene.h); 0 = nothing said here, 0xFFFF = any.
 //                     The shot is now the one in the picture.
-//   0xCC00700C write  a person's or thing's number in the scripts (0xFFFF = the player)
+//   0xCC00700C write  a person's or thing's number in the scripts, the low half (0xFFFF = the player)
 //   0xCC007010 read   1 = left out of the shot in the picture
 //
 // For tests, without a new build:
@@ -176,6 +176,6 @@ void ShotWrite(u32 offset, u32 value)
   else if (offset == 0x04)
     s_key = value;
   else if (offset == 0x0C)
-    s_id = value;
+    s_id = value & 0xFFFF;
 }
 }  // namespace host

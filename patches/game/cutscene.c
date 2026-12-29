@@ -49,10 +49,42 @@ extern float ws_factor(void);
 /* After every older build's data, so their states hold zeros here (cave.ld). */
 __attribute__((section(".late_bss_ws29"), used)) struct cs_shot cs_shot;
 
-/* The list (cutscene_shots.c) was here, in ".trkcave_late", from ws32 to ws48. A jump and as many bytes stay, so no
- * code after it moves: a save state brings back addresses. */
+/* The list (cutscene_shots.c) was here, in ".trkcave_late", from ws32 to ws48. As many bytes stay, so no code after it
+ * moves: a save state brings back addresses. Since ws63 (left_out.S) they hold:
+ *
+ * int cs_shot_list(int map, u32 key): the program is asked first, then the list here. The program's 0 = it has no line,
+ * 0xFFFF = any width. This is asked once a frame and when the camera is set, so from now on this is the shot in the picture.
+ *
+ * cs_gone_move: the piece of cs_person that moves somebody on who isn't drawn. The model alone, as fn_8015F3B0 does it but
+ * without the shadow and what he holds: with something in his hand it would stop before the model, and his motion with it.
+ * The word event_runs (1 = an event holds everybody's motion) is 0 meanwhile, as there. */
 __asm__(".section .trkcave_late,\"ax\",@progbits\n"
-        "cs_shot_list:\n  b cs_shot_asked\n  .space 144\n  .text\n");
+        "cs_shot_list:\n"
+        "  lis 5, 0xCC00\n"
+        "  ori 5, 5, 0x7000\n"
+        "  stw 3, 0(5)\n"
+        "  stw 4, 4(5)\n"
+        "  lwz 6, 8(5)\n"
+        "  cmplwi 6, 0\n"
+        "  beq cs_shot_aspect_ws61\n"
+        "  cmplwi 6, 0xFFFF\n"
+        "  li 3, 0\n"
+        "  beqlr\n"
+        "  mr 3, 6\n"
+        "  blr\n"
+        "  .globl cs_gone_move\n"
+        "cs_gone_move:\n"
+        "  lis 5, event_runs@ha\n"
+        "  lwz 0, event_runs@l(5)\n"
+        "  stw 0, 12(1)\n"
+        "  li 0, 0\n"
+        "  stw 0, event_runs@l(5)\n"
+        "  bl fn_80118948\n"
+        "  lis 5, event_runs@ha\n"
+        "  lwz 0, 12(1)\n"
+        "  stw 0, event_runs@l(5)\n"
+        "  b cs_gone_moved\n"
+        "  .space 60\n  .text\n");
 int cs_shot_list(int map, u32 key);
 static inline int cs_shot_aspect(int map, u32 key) {
   const int aspect = cs_shot_list(map, key);
