@@ -54,7 +54,7 @@ Bitstream, Inc., Copyright (c) 2006 by Tavmjong Bah; DejaVu's changes are in the
 
 The Text font setting's letters come from four fonts, cut down to Western letters and built into the game, all under the
 SIL Open Font License 1.1:
-- [BIZ UDGothic](https://github.com/googlefonts/morisawa-biz-ud-mincho) (Clean): Copyright 2022 The BIZ UDGothic Project Authors
+- [BIZ UDGothic](https://github.com/googlefonts/morisawa-biz-ud-gothic) (Clean): Copyright 2022 The BIZ UDGothic Project Authors
   (`licenses/BIZUDGothic-OFL.txt`)
 - [BIZ UDMincho](https://github.com/googlefonts/morisawa-biz-ud-mincho) (Book): Copyright 2022 The BIZ UDMincho Project Authors
   (`licenses/BIZUDMincho-OFL.txt`)
