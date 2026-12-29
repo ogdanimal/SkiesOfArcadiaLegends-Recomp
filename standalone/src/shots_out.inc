@@ -11,7 +11,6 @@
     {116, 0xE7551930, 30002},  // me116f: only wider than 16:9
     {116, 0xE7551930, 30005},  // me116f: vanishes
     {116, 0xE7551930, 31100},  // me116f: vanishes
-    {230, 0x65DC8D86, 30010},  // me230a: jumps
     {250, 0xB67880AA, 30001},  // me250a: jumps
     {260, 0x8FB3268E, 30001},  // me260a: jumps
     {297, 0x57494D53, 30002},  // me297a: vanishes
