@@ -6272,7 +6272,7 @@ imitated there: `MODERNGEKKO_NO_FMA3=1`, and FMA and AVX2 off in glibc. Medians.
   default and registers nothing.
 - The game writes its text with pictures of 24x24 points from `FontData`, two narrow letters in each. The same letters are drawn from the chosen font for the picture's height (2 to 10 times the size) and handed to
   Aurora's texture replacement, before a texture pack's: a chosen font shows with a pack too, with Original the pack's letters do.
-- Each letter stands where the game's stands in its box of 12x24, so widths and line breaks stay. What hangs below the line (g, p, Q) is made shorter where the box ends. Only the narrow letters; only the three discs'
+- Each letter stands where the game's stands in its box of 12x24, so widths and line breaks stay. What hangs below the line is made shorter where the box ends. g, j, p, q and y stand on row 19 instead of 21, as the game's own do: it cuts some lines right below 21 (Hp and Mp in the name box). Only the narrow letters; only the three discs'
   own `FontData` (by hash), as a translation's may hold other signs.
 - Not reached: painted texts (the command wheel, headings of the camp menu, the big damage digits), kana and kanji.
 - The fonts are made for boxes twice as high as wide and have all 213 signs; all are under the Open Font License. `letter_font.cpp` is made by `tools/make-ui-font.py -l`. The first try squeezed the menu's DejaVu Sans:

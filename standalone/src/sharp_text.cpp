@@ -37,6 +37,7 @@ namespace
 constexpr u32 BOX = 24, NARROW = 12, PICTURE = BOX * BOX / 2;  // points, points, bytes
 constexpr u32 FORMAT_I4 = 0, FORMAT_RGBA8 = 0x46;              // GX_TF_I4, GX_TF_RGBA8_PC
 constexpr float CAP_TOP = 2.0f, BASE = 21.0f;                  // the rows a capital letter fills in the game's pictures
+constexpr float TAIL_BASE = 19.0f;                             // where g, j, p, q and y stand: the game cuts some lines a little below BASE
 constexpr float EDGE = 0.5f;                                   // free at a box's sides: the neighbour lies right behind
 
 struct KnownFont
@@ -156,14 +157,16 @@ int Sign(u32 code)
 }
 
 // One letter into its half of the picture (RGBA, `scale` pixels a point). False: the font hasn't got it
-bool Draw(const stbtt_fontinfo& font, float cap_height, int glyph, const Ink& ink, u32 half, u32 scale, std::vector<u8>& out)
+bool Draw(const stbtt_fontinfo& font, float cap_height, int sign, const Ink& ink, u32 half, u32 scale, std::vector<u8>& out)
 {
+  const int glyph = stbtt_FindGlyphIndex(&font, sign);
   int x0, y0, x1, y1;
   if (!glyph || !stbtt_GetGlyphBox(&font, glyph, &x0, &y0, &x1, &y1) || x1 <= x0 || y1 <= y0)
     return false;
   const float size = static_cast<float>(scale), box = static_cast<float>(NARROW), high = static_cast<float>(BOX);
   float tall = (BASE - CAP_TOP) / cap_height, base = BASE;  // points a font unit
   const float wide = std::min(tall, (box - 2 * EDGE) / static_cast<float>(x1 - x0));
+  float body = 1.0f;  // what stands above the line
   float tail = 1.0f;  // what hangs below the line (g, p, Q, a comma) is made shorter if the box ends first: the game's hang little too
   if (y1 <= 0 || base - static_cast<float>(y1) * tall < 0.0f)
   {
@@ -171,15 +174,25 @@ bool Draw(const stbtt_fontinfo& font, float cap_height, int glyph, const Ink& in
     tall = (ink.bottom - ink.top) / static_cast<float>(y1 - y0);
     base = ink.bottom + static_cast<float>(y0) * tall;
   }
-  else if (const float below = -static_cast<float>(y0) * tall; base + below > high - EDGE)
-    tail = (high - EDGE - base) / below;
+  else
+  {
+    // The letters with a tail stand higher, as the game's do, with their top at the same height
+    if (sign == 'g' || sign == 'j' || sign == 'p' || sign == 'q' || sign == 'y' || sign == 0xFD || sign == 0xFE || sign == 0xFF)
+    {
+      const float top = base - static_cast<float>(y1) * tall;
+      body = (TAIL_BASE - top) / (base - top);
+      base = TAIL_BASE;
+    }
+    if (const float below = -static_cast<float>(y0) * tall; base + below > high - EDGE)
+      tail = (high - EDGE - base) / below;
+  }
   const float width = static_cast<float>(x1 - x0) * wide;
   const float left = std::clamp((ink.left + ink.right - width) / 2, EDGE, std::max(EDGE, box - EDGE - width));
   const float origin = (left - static_cast<float>(x0) * wide) * size, line = base * size;
   const float shift_x = origin - std::floor(origin), shift_y = line - std::floor(line);
   stbtt_vertex* shape = nullptr;
   const int corners = stbtt_GetGlyphShape(&font, glyph, &shape);
-  const auto hang = [tail](auto y) { return y < 0 ? static_cast<decltype(y)>(std::lround(static_cast<float>(y) * tail)) : y; };
+  const auto hang = [tail, body](auto y) { return static_cast<decltype(y)>(std::lround(static_cast<float>(y) * (y < 0 ? tail : body))); };
   for (int i = 0; i < corners; ++i)
   {
     shape[i].y = hang(shape[i].y);
@@ -188,7 +201,7 @@ bool Draw(const stbtt_fontinfo& font, float cap_height, int glyph, const Ink& in
   }
   const int left_px = static_cast<int>(std::floor(static_cast<float>(x0) * wide * size + shift_x));
   const int right_px = static_cast<int>(std::ceil(static_cast<float>(x1) * wide * size + shift_x));
-  const int top_px = static_cast<int>(std::floor(-static_cast<float>(y1) * tall * size + shift_y));
+  const int top_px = static_cast<int>(std::floor(-static_cast<float>(hang(y1)) * tall * size + shift_y));
   const int bottom_px = static_cast<int>(std::ceil(-static_cast<float>(hang(y0)) * tall * size + shift_y));
   const int w = right_px - left_px, h = bottom_px - top_px;
   if (corners <= 0 || w <= 0 || h <= 0)
@@ -286,7 +299,7 @@ std::shared_ptr<Letters> Make(int choice, u32 scale)
       if (!FindInk(picture, half, ink))
         continue;
       const int sign = Sign(0x20 + pair * 2 + half);
-      whole = whole && sign && Draw(font, static_cast<float>(cap), stbtt_FindGlyphIndex(&font, sign), ink, half, scale, pixels);
+      whole = whole && sign && Draw(font, static_cast<float>(cap), sign, ink, half, scale, pixels);
       ++signs;
     }
     if (!whole || !signs)
