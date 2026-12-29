@@ -9,7 +9,8 @@
 //
 // For tests, without a new build:
 //   SKIES_SHOT_TWINS=0      no list
-//   SKIES_SHOT_TWIN=230:94418D86:100:0/0/351.4:1/1/1:all,...   map:shot:object:place:size:parts ("0+3+7-9")
+//   SKIES_SHOT_TWIN=4:1FDBB706:23110:-0.4/0/0:-1/1/1:all,...   map:shot:object:place:size:parts ("0+3+7-9"), in place
+//                           of the list's line
 //   SKIES_SHOT_LOG=1        a line for each copy, once a shot
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "host.h"
@@ -28,13 +29,14 @@ namespace host
 {
 namespace
 {
-// A point p of the map goes to place + size * p; size is 1, or -1 for a mirror.
+// The object's place and size for the copy, in place of its own. A size below 0 is a mirror; one a hair over 1 keeps the
+// copy's points off the original's where they overlap (two faces in one place flicker).
 // parts: in the order the game walks them (a part, its child, its next), the first is 0; nullptr = all.
 struct Twin
 {
   u32 map, key, object;
   float place[3];
-  int size[3];
+  float size[3];
   const char* parts;
 };
 
@@ -54,8 +56,8 @@ constexpr bool Good(const Twin (&list)[N])
   {
     if (Place(list[i + 1].map, list[i + 1].key) < Place(list[i].map, list[i].key))
       return false;
-    for (const int size : list[i].size)
-      if (size != 1 && size != -1)
+    for (const float size : list[i].size)
+      if (size > -0.5f && size < 0.5f)
         return false;
   }
   return true;
@@ -85,11 +87,11 @@ const Tests& GetTests()
       text = end ? end + 1 : nullptr;
       Twin w{};
       char which[256] = "";
-      const int got = std::sscanf(part.c_str(), "%u:%x:%u:%f/%f/%f:%d/%d/%d:%255[0-9+a-z-]", &w.map, &w.key, &w.object,
+      const int got = std::sscanf(part.c_str(), "%u:%x:%u:%f/%f/%f:%f/%f/%f:%255[0-9+a-z-]", &w.map, &w.key, &w.object,
                                   &w.place[0], &w.place[1], &w.place[2], &w.size[0], &w.size[1], &w.size[2], which);
       bool good = got == 10;
-      for (const int size : w.size)
-        good = good && (size == 1 || size == -1);
+      for (const float size : w.size)
+        good = good && !(size > -0.5f && size < 0.5f);
       if (!good)
       {
         Log("[twin] SKIES_SHOT_TWIN: '%s' isn't map:shot:object:x/y/z:x/y/z:parts\n", part.c_str());
@@ -108,7 +110,8 @@ const Tests& GetTests()
 }
 
 // The object, as the game keeps it
-constexpr u32 PLACE = 0x38, TURN = 0x44, SIZE = 0x50, MODEL = 0xE4, FACES = 0x16E, SECOND = 0x16C, NUMBER = 0x17A;
+constexpr u32 FADED = 0x1C, PLACE = 0x38, TURN = 0x44, SIZE = 0x50, MODEL = 0xE4, MOTION = 0xE8, SECOND = 0x16C,
+              FACES = 0x16E, NUMBER = 0x17A;
 // A part: its flags, then the model, the move, the turn, the size, the child and the next
 constexpr u32 PART_CHILD = 0x2C, PART_NEXT = 0x30, PART_HIDDEN = 8, PART_NO_CHILD = 0x10;
 constexpr u32 MOST_PARTS = 4096;
@@ -120,7 +123,8 @@ std::vector<std::pair<u32, u32>> s_drawn;  // object -> s_asked when it was here
 std::vector<std::pair<u32, u32>> s_old;    // what a copy has changed: address, the word before
 std::vector<const Twin*> s_todo;           // the copies of this object still to come
 std::vector<std::pair<const Twin*, u32>> s_logged;
-bool s_copy = false;
+const Twin* s_copy = nullptr;              // the copy being drawn
+u32 s_parts = 0, s_points = 0;             // its parts; the points sent before it
 
 void Change(u32 address, u32 value)
 {
@@ -189,58 +193,71 @@ u32 ChooseParts(u32 model, const char* parts)
   return wanted;
 }
 
-// Which way round a strip is seen: the game's two tables (ten words each, one behind the other), 1 and 2 = the one or the
-// other side is left out. In a mirror it is the other one.
+// The game's words here, per disc: its two tables for which way round a strip is seen (ten words each, one behind the
+// other), and how many points it has sent
+struct Words
+{
+  u32 sides, points;
+};
+const Words& GetWords()
+{
+  static constexpr Words USA{0x80300898, 0x80347EF0}, EUR{0x80303EF8, 0x8034B5D0}, JAP{0x80300318, 0x80347970};
+  const u8 region = DiscHeader()[3];
+  return region == 'P' ? EUR : region == 'J' ? JAP : USA;
+}
+
+// In a mirror the other side of a strip is seen: 1 and 2 = the one or the other is left out
 void SwapSides()
 {
-  const u8 region = DiscHeader()[3];
-  const u32 table = region == 'P' ? 0x80303EF8 : region == 'J' ? 0x80300318 : 0x80300898;
   for (u32 i = 0; i < 20; ++i)
   {
-    const u32 side = Read32(table + 4 * i);
+    const u32 at = GetWords().sides + 4 * i, side = Read32(at);
     if (side == 1 || side == 2)
-      Change(table + 4 * i, 3 - side);
+      Change(at, 3 - side);
   }
 }
 
 const char* Prepare(const Twin& twin, u32& parts)
 {
-  if (Read32(s_object + TURN) != 0 || Read32(s_object + TURN + 8) != 0)
-    return "it is tilted";
+  for (u32 i = 0; i < 3; ++i)
+    if (Read32(s_object + TURN + 4 * i) != 0)
+      return "it is turned";
   if (Read16(s_object + SECOND) != 0)
     return "it has a second place";
   if (Read16(s_object + FACES) != 0)
     return "it faces the camera";
+  if (Read32(s_object + MOTION) != 0)
+    return "it moves";  // drawing it moves it on
+  if (Read32(s_object + FADED) << 1 != 0)
+    return "it is fading";
   bool mirror = false;
   for (u32 i = 0; i < 3; ++i)
   {
-    const float place = std::bit_cast<float>(Read32(s_object + PLACE + 4 * i));
-    const float size = std::bit_cast<float>(Read32(s_object + SIZE + 4 * i));
-    Change(s_object + PLACE + 4 * i, std::bit_cast<u32>(twin.place[i] + static_cast<float>(twin.size[i]) * place));
-    Change(s_object + SIZE + 4 * i, std::bit_cast<u32>(static_cast<float>(twin.size[i]) * size));
+    Change(s_object + PLACE + 4 * i, std::bit_cast<u32>(twin.place[i]));
+    Change(s_object + SIZE + 4 * i, std::bit_cast<u32>(twin.size[i]));
     mirror ^= twin.size[i] < 0;
   }
-  if (twin.size[0] != twin.size[2])  // a mirror to one side turns the other way round
-    Change(s_object + TURN + 4, 0u - Read32(s_object + TURN + 4));
   if (mirror)
     SwapSides();
   parts = ChooseParts(Read32(s_object + MODEL), twin.parts);
   return parts ? nullptr : "its parts can't be read";
 }
 
-void Note(const Twin* twin, const char* wrong, u32 parts)
+// A line for each copy, once a shot: that it was refused, or (SKIES_SHOT_LOG=1) that the game has sent points for it
+void Note(const Twin* twin, const char* wrong, u32 points)
 {
-  if (!wrong && !GetTests().log)
+  if (!wrong && (points == 0 || !GetTests().log))
     return;
-  const std::pair<const Twin*, u32> line{twin, s_key};
+  const std::pair<const Twin*, u32> line{twin, wrong ? 1 : 0};
   if (std::find(s_logged.begin(), s_logged.end(), line) != s_logged.end())
     return;
   s_logged.push_back(line);
   if (wrong)
     Log("[twin] map %u shot %08X object %u not drawn again: %s\n", s_map, s_key, twin->object, wrong);
   else
-    Log("[twin] map %u shot %08X object %u drawn again, %u parts, place %g %g %g size %d %d %d\n", s_map, s_key,
-        twin->object, parts, twin->place[0], twin->place[1], twin->place[2], twin->size[0], twin->size[1], twin->size[2]);
+    Log("[twin] map %u shot %08X object %u drawn again: %u parts, %u points, place %g %g %g, size %g %g %g\n", s_map,
+        s_key, twin->object, s_parts, points, twin->place[0], twin->place[1], twin->place[2], twin->size[0],
+        twin->size[1], twin->size[2]);
 }
 
 // The copies this object gets in this picture
@@ -301,7 +318,8 @@ u32 TwinAgain()
   if (s_copy)
   {
     PutBack();
-    s_copy = false;
+    Note(s_copy, nullptr, Read32(GetWords().points) - s_points);
+    s_copy = nullptr;
   }
   else
   {
@@ -311,15 +329,15 @@ u32 TwinAgain()
   {
     const Twin* const twin = s_todo.back();
     s_todo.pop_back();
-    u32 parts = 0;
-    const char* const wrong = Prepare(*twin, parts);
-    Note(twin, wrong, parts);
+    const char* const wrong = Prepare(*twin, s_parts);
     if (!wrong)
     {
-      s_copy = true;
+      s_copy = twin;
+      s_points = Read32(GetWords().points);
       return 1;
     }
     PutBack();
+    Note(twin, wrong, 0);
   }
   return 0;
 }
@@ -327,6 +345,6 @@ u32 TwinAgain()
 // A state must not be saved with a copy's place in it, nor loaded over one
 bool TwinDrawing()
 {
-  return s_copy;
+  return s_copy != nullptr;
 }
 }  // namespace host

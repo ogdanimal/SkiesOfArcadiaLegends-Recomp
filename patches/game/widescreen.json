@@ -81,11 +81,11 @@
     },
     {
       "sites": [
-        "0x801E66FC"
+        "0x801E581C"
       ],
-      "target": "fn_801E676C",
+      "target": "fn_801E583C",
       "to": "ws_again",
-      "why": "fn_801E66E0 (draws a thing of the map without a motion): in some cutscene shots a piece of the set is drawn once more beside itself (again.S, ws64)"
+      "why": "mdlObjDrawLoopByArea (draws a thing of the map): in some cutscene shots a piece of the set is drawn once more beside itself (again.S, ws64)"
     },
     {
       "sites": [

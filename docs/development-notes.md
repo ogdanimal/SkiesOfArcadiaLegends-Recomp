@@ -6438,10 +6438,11 @@ imitated there: `MODERNGEKKO_NO_FMA3=1`, and FMA and AVX2 off in glibc. Medians.
 - `tools/check-early-switches.py FOLDER` lists switches read before `main()`. Left: `AURORA_DRAW_LOG`, `AURORA_NO_DEREF`. **[not compiled]**
 
 ## A set that ends beside the picture: its own piece once more (2026-12-29)
-- 20 cutscene shots show the end of a set in a wide picture: a shop without its last wall, a hall that stops in the black. For 14 of them the set's own piece, moved or mirrored, goes on there (calculated).
-- The game draws such a piece in `mdlObjDrawChunk`. After that our program is asked whether it comes once more (`again.S`, 14 instructions). For the copy the program changes the object in the game's memory and puts it back at the next question. So the game itself does the light, the test for "outside the picture" and the part numbers for 60 fps.
+- 20 cutscene shots show the end of a set in a wide picture: a shop without its last wall, a hall that stops in the black. For 13 of them the set's own piece, moved or mirrored, goes on there (calculated).
+- The game draws such a piece through one call in `mdlObjDrawLoopByArea`. After that our program is asked whether it comes once more (`again.S`, 16 instructions). For the copy the program changes the object in the game's memory and puts it back at the next question. So the game itself does the light, the test for "outside the picture" and the part numbers for 60 fps.
 - A mirror turns front and back around: the game's two tables for that are swapped while the copy is drawn.
-- Left alone, with a line in the log: things that are tilted, face the camera or have a second place.
+- Left alone, with a line in the log: things that are turned, move, fade, face the camera or have a second place.
 - No save state is taken or loaded while a copy is being drawn.
-- The list (`shots_twins.inc`) is empty so far. A line needs somebody who has looked at the shot: of 12 shots picked by calculation none had a real fault. Tests: `SKIES_SHOT_TWIN=230:94418D86:100:0/0/351.4:1/1/1:all`, `SKIES_SHOT_TWINS=0`, `SKIES_SHOT_LOG=1` (`[twin] ... drawn again`). **[not built, not run]**
+- The list (`shots_twins.inc`) has 13 shots, calculated from the disc's files. A new line needs somebody who has looked at the shot: of 12 shots picked by calculation none had a real fault.
+- Tests: `SKIES_SHOT_TWINS=0` (no list), `SKIES_SHOT_TWIN=map:shot:object:place:size:parts`, `SKIES_SHOT_LOG=1` (`[twin] ... drawn again: N parts, N points`). **[not run]**
 - Beside it: with two copies of the program started together the second found the shader store locked and compiled every shader anew, for the whole run. Now it waits up to 3 s.
