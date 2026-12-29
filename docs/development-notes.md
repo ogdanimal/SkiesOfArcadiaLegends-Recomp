@@ -6267,6 +6267,14 @@ imitated there: `MODERNGEKKO_NO_FMA3=1`, and FMA and AVX2 off in glibc. Medians.
 - `SKIES_HD_AHEAD=0`: as before. The log: `ahead`, `drawn`, `dropped`, `waiting` in the `[textures]` line; `AURORA_TRACE_REPLACEMENTS=1` marks each `[hd-decode]` line with `ahead`.
 - **[not run]**, not compiled yet.
 
+## Texture packs: files without the palette's hash (`recompcore-aurora-short-names.patch`, issue 50, 2026-12-29)
+- 5,082 files of the HD Texture Pack 4x Upscaled v0.3.1 are for textures with a palette, but their names have one hash instead of two. By Dolphin's rules no texture asks for them, so the game's own were drawn.
+- For 5,078 of them the hash was taken as many bytes too early as the palette is long (32, C8: 512): over the palette, then the picture without its last 32 bytes. The palette lies right before the picture on the disc.
+- `short_name_key` (`texture_replacement.cpp`) works that hash out when nothing is found under the right name, and only while files with such names are there. A file with the right name wins.
+- Left out: pictures of 8x8 points (22 files). Their hash is the palette's alone, the same for every picture with those colors.
+- The log's `[textures]` line: `N by a short name`. **[not run]**, not compiled yet. To test without that pack: give files of another pack their short names (66 of the free pack's textures are among them).
+- The pack's 40 black shadows are its own fault; its v0.3.2 (26 December) has them out.
+
 ## Text font: sharp letters without a texture pack (`sharp_text.cpp`, `letter_font.cpp`, issue 29, 2026-12-29)
 - Menu, launcher and Android settings, **Language**, row **Text font**: Original, Clean (BIZ UDGothic), Book (BIZ UDMincho), Round (M PLUS 1 Code). `[Skies] TextFont` = 0 to 3, at once. 0 is the
   default and registers nothing.

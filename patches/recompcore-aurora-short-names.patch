@@ -1,0 +1,201 @@
+diff --git a/GXRuntime/graphics/aurora/include/aurora/texture.hpp b/GXRuntime/graphics/aurora/include/aurora/texture.hpp
+index 82669d7..81fb609 100644
+--- a/GXRuntime/graphics/aurora/include/aurora/texture.hpp
++++ b/GXRuntime/graphics/aurora/include/aurora/texture.hpp
+@@ -88,6 +88,7 @@ void reload_replacement_directory(const std::filesystem::path& root, Replacement
+ struct ReplacementStats {
+   uint32_t registered = 0;
+   uint32_t loaded = 0;
++  uint32_t shortNames = 0;  // textures whose file has a short name (short_name_key, texture_replacement.cpp)
+   uint32_t failed = 0;
+   uint64_t bytes = 0;
+   double loadMsTotal = 0.0;
+diff --git a/GXRuntime/graphics/aurora/lib/gfx/texture_replacement.cpp b/GXRuntime/graphics/aurora/lib/gfx/texture_replacement.cpp
+index 1c981a7..d8fef2e 100644
+--- a/GXRuntime/graphics/aurora/lib/gfx/texture_replacement.cpp
++++ b/GXRuntime/graphics/aurora/lib/gfx/texture_replacement.cpp
+@@ -115,6 +115,8 @@ uint64_t s_nextRegistrationId = 1;
+ uint64_t s_nextSequence = 1;
+ uint32_t s_sourceEntryCount = 0;
+ uint32_t s_loadedCount = 0;  // replacements loaded since the last clear (replacement_stats)
++std::atomic<uint32_t> s_shortNameEntries{0};  // files registered under a short name (short_name_key)
++absl::flat_hash_set<aurora::texture::TextureSourceKey, SourceKeyHash> s_shortNamesFound;
+ 
+ // File replacements load on loader threads, as Dolphin's custom textures do (CustomAssetLoader):
+ // the first lookup queues the file and the game's own texture draws until it is decoded, then the
+@@ -460,6 +462,37 @@ aurora::texture::TextureSourceKey build_source_key(const GXTexObj_& obj, const G
+   return key;
+ }
+ 
++bool is_short_name(const aurora::texture::ReplacementKey& key) noexcept {
++  const auto* source = std::get_if<aurora::texture::TextureSourceKey>(&key);
++  return source != nullptr && !source->hasTlut && is_palette_format(source->format);
++}
++
++// Some packs name the picture of a texture with a palette without the palette's hash, and their one hash was taken
++// too early in memory: over the palette, which lies right before the picture, and the picture without as many bytes
++// at its end. No texture has such a name by Dolphin's rules, so those files would never be drawn. This is the name
++// such a file has for this texture. Nothing when no file is registered under one.
++std::optional<aurora::texture::TextureSourceKey> short_name_key(const GXTexObj_& obj,
++                                                                std::span<const uint8_t> palette) noexcept {
++  if (s_shortNameEntries.load(std::memory_order_relaxed) == 0 || !obj.has_data()) {
++    return std::nullopt;
++  }
++  const size_t paletteSize = obj.format() == GX_TF_C4 ? 32 : obj.format() == GX_TF_C8 ? 512 : 0;
++  const size_t textureSize = texture_base_level_size(obj);
++  // (the hash of an 8x8 picture would be its palette's alone, the same for every picture with these colors)
++  if (paletteSize == 0 || palette.size() < paletteSize || textureSize <= paletteSize) {
++    return std::nullopt;
++  }
++  std::vector<uint8_t> bytes(textureSize);
++  std::memcpy(bytes.data(), palette.data(), paletteSize);
++  std::memcpy(bytes.data() + paletteSize, obj.data, textureSize - paletteSize);
++  return aurora::texture::TextureSourceKey{
++      .textureHash = XXH64(bytes.data(), bytes.size(), 0),
++      .width = obj.width(),
++      .height = obj.height(),
++      .format = obj.format(),
++  };
++}
++
+ std::string format_replacement_filename(const aurora::texture::TextureSourceKey& key) {
+   if (key.hasTlut) {
+     return fmt::format("tex1_{}x{}_{:016x}_{:016x}_{}.dds", key.width, key.height, key.textureHash, key.tlutHash,
+@@ -890,6 +923,15 @@ find_source_replacement_key_locked(const aurora::texture::TextureSourceKey& key)
+   return std::nullopt;
+ }
+ 
++std::optional<aurora::texture::ReplacementKey>
++find_short_name_locked(const std::optional<aurora::texture::TextureSourceKey>& key) noexcept {
++  if (!key || !s_entriesByKey.contains(aurora::texture::ReplacementKey{*key})) {
++    return std::nullopt;
++  }
++  s_shortNamesFound.insert(*key);
++  return aurora::texture::ReplacementKey{*key};
++}
++
+ aurora::gfx::TextureHandle load_entry_handle(const aurora::texture::ReplacementKey& key,
+                                              const ReplacementEntry& entry) noexcept {
+   if (s_failedIds.contains(entry.id)) {
+@@ -994,16 +1036,22 @@ void look_up_prepared(const aurora::texture::TextureInMemory& texture) noexcept
+   obj.mHeight = texture.height;
+   obj.mFormat = texture.format;
+   auto key = build_source_key_base(obj);
++  std::optional<aurora::texture::TextureSourceKey> shortName;
+   if (key.hasTlut) {
+-    key.tlutHash = compute_referenced_tlut_hash(obj, {static_cast<const uint8_t*>(texture.tlut),
+-                                                      texture.tlut != nullptr ? size_t{texture.tlutEntries} * 2 : 0})
+-                       .value_or(0);
++    const std::span palette{static_cast<const uint8_t*>(texture.tlut),
++                            texture.tlut != nullptr ? size_t{texture.tlutEntries} * 2 : 0};
++    key.tlutHash = compute_referenced_tlut_hash(obj, palette).value_or(0);
++    shortName = short_name_key(obj, palette);
+   }
+   std::optional<ReplacementEntry> entry;
+   bool ready = false;
+   {
+     std::lock_guard lk(s_registryMutex);
+-    if (const auto found = find_source_replacement_key_locked(key)) {
++    auto found = find_source_replacement_key_locked(key);
++    if (!found) {
++      found = find_short_name_locked(shortName);
++    }
++    if (found) {
+       if (const auto* selected = find_selected_entry_locked(*found);
+           selected != nullptr && selected->kind == EntryKind::File && !s_failedIds.contains(selected->id)) {
+         const auto cache = s_cacheByKey.find(*found);
+@@ -1357,6 +1405,8 @@ void clear_replacement_runtime_state_locked() noexcept {
+   s_replacementLru.clear();
+   s_replacementCacheBytes = 0;
+   s_sourceEntryCount = 0;
++  s_shortNameEntries = 0;
++  s_shortNamesFound.clear();
+   s_loadedCount = 0;
+   s_uploadMsTotal = 0.0;
+   s_uploadMsMax = 0.0;
+@@ -1390,6 +1440,9 @@ aurora::texture::ReplacementRegistration register_file_replacement(aurora::textu
+       .path = std::move(path),
+   });
+   ++s_sourceEntryCount;
++  if (is_short_name(replacementKey)) {
++    ++s_shortNameEntries;
++  }
+   erase_cache_locked(replacementKey);
+   clear_static_texture_cache();
+   return registration;
+@@ -1427,6 +1480,9 @@ ReplacementRegistration register_replacement(ReplacementKey key, RawTextureRepla
+   });
+   if (is_source_key(key)) {
+     ++s_sourceEntryCount;
++    if (is_short_name(key)) {
++      ++s_shortNameEntries;
++    }
+   }
+   erase_cache_locked(key);
+   clear_static_texture_cache();
+@@ -1451,6 +1507,9 @@ void unregister_replacement(const ReplacementRegistration& registration) {
+                 entries.end());
+   if (entries.size() != oldSize && is_source_key(registration.key)) {
+     --s_sourceEntryCount;
++    if (is_short_name(registration.key)) {
++      --s_shortNameEntries;
++    }
+   }
+   s_failedIds.erase(registration.id);
+   drop_load(registration.id);
+@@ -1478,6 +1537,9 @@ void unregister_replacements(const ReplacementKey& key) {
+ 
+   if (is_source_key(key)) {
+     s_sourceEntryCount -= std::min<uint32_t>(s_sourceEntryCount, static_cast<uint32_t>(it->second.size()));
++    if (is_short_name(key)) {
++      s_shortNameEntries -= static_cast<uint32_t>(it->second.size());
++    }
+   }
+   for (const auto& entry : it->second) {
+     s_failedIds.erase(entry.id);
+@@ -1588,6 +1650,7 @@ ReplacementStats replacement_stats() {
+   return {
+       .registered = s_sourceEntryCount,
+       .loaded = s_loadedCount,
++      .shortNames = static_cast<uint32_t>(s_shortNamesFound.size()),
+       .failed = static_cast<uint32_t>(s_failedIds.size()),
+       .bytes = s_replacementCacheBytes,
+       .loadMsTotal = s_loadMsTotal,
+@@ -1666,8 +1729,11 @@ void load_tlut(const GXTlutObj* obj, uint32_t idx) noexcept {
+ 
+ std::optional<TextureHandle> find_source_replacement_locked(const GXTexObj_& obj,
+                                                             const texture::TextureSourceKey& sourceKey,
+-                                                            bool* pending) noexcept {
+-  const auto replacementKey = find_source_replacement_key_locked(sourceKey);
++                                                            std::span<const uint8_t> palette, bool* pending) noexcept {
++  auto replacementKey = find_source_replacement_key_locked(sourceKey);
++  if (!replacementKey.has_value() && sourceKey.hasTlut) {
++    replacementKey = find_short_name_locked(short_name_key(obj, palette));
++  }
+   if (!replacementKey.has_value()) {
+     // Enable for debugging
+     // report_missing_key(sourceKey, obj);
+@@ -1699,7 +1765,11 @@ std::optional<TextureHandle> find_replacement(const GXTexObj_& obj, bool* pendin
+   }
+ 
+   const auto sourceKey = build_source_key(obj);
+-  return find_source_replacement_locked(obj, sourceKey, pending);
++  std::span<const uint8_t> palette;
++  if (const TlutMetadata* tlut = get_loaded_tlut(obj)) {
++    palette = {tlut->data.data(), tlut->data.size()};
++  }
++  return find_source_replacement_locked(obj, sourceKey, palette, pending);
+ }
+ 
+ std::optional<TextureHandle> find_replacement(const GXTexObj_& obj, const GXTlutObj_& tlut, bool* pending) noexcept {
+@@ -1722,7 +1792,9 @@ std::optional<TextureHandle> find_replacement(const GXTexObj_& obj, const GXTlut
+   }
+ 
+   const auto sourceKey = build_source_key(obj, tlut);
+-  return find_source_replacement_locked(obj, sourceKey, pending);
++  const std::span palette{static_cast<const uint8_t*>(tlut.data),
++                          tlut.data != nullptr ? static_cast<size_t>(tlut.numEntries) * sizeof(uint16_t) : 0};
++  return find_source_replacement_locked(obj, sourceKey, palette, pending);
+ }
+ 
+ std::string build_texture_replacement_name(const GXTexObj_& obj) noexcept {

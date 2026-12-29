@@ -3,6 +3,7 @@
 // custom texture loader (GXRuntime graphics/aurora/lib/gfx/texture_replacement.cpp: the same
 // tex1_WxH[_m]_<hash>[_<tlut>]_<fmt> names and hashes). GFX.ini [Settings] HiresTextures, as the
 // Dolphin build's Load Custom Textures; the menu's Graphics > HD textures turns it on and off live.
+// Files whose names lack the palette's hash are found too (short_name_key there).
 // The files are registered when it's turned on. Each loads when the game has read its texture from the
 // disc (HdTexturesAhead), at the latest the first time the game draws it; turning it off drops them and
 // the game's own textures come back.
@@ -199,10 +200,12 @@ void HdTexturesLog()
     return;
   s_last = stats;
   Log("[textures] %u of %u loaded, %u failed, %.0f MB; decodes %.0f ms (longest %.1f), uploads %.0f "
-      "ms (longest %.1f); ahead %u, drawn %u, dropped %u, waiting %.0f MB\n",
+      "ms (longest %.1f); ahead %u, drawn %u, dropped %u, waiting %.0f MB; "
+      "%u by a short name\n",
       stats.loaded, stats.registered, stats.failed, static_cast<double>(stats.bytes) / (1 << 20),
       stats.loadMsTotal, stats.loadMsMax, stats.uploadMsTotal, stats.uploadMsMax, stats.prepared,
-      stats.preparedUsed, stats.preparedDropped, static_cast<double>(stats.preparedBytes) / (1 << 20));
+      stats.preparedUsed, stats.preparedDropped, static_cast<double>(stats.preparedBytes) / (1 << 20),
+      stats.shortNames);
 }
 
 int TexturePackCommand(const std::string& pack, bool remove)
