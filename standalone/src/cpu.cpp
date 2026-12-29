@@ -4,6 +4,7 @@
 #include "dolphin_state.h"
 #include "dsp_wait.h"
 #include "host.h"
+#include "cacheloop.h"
 #include "copyloop.h"
 #include "vertexloop.h"
 #include "state.h"
@@ -1465,6 +1466,39 @@ void DispatchCopy(CPUState& c, u32 pc, copyloop::Loop* copy)
   c.program_exception = 0;
 }
 
+// A dispatch at cacheloop.h's loop that the module does itself: the first one, the last one of a range, all with verify
+#if defined(_MSC_VER) && !defined(__clang__)
+__declspec(noinline)
+#else
+__attribute__((noinline))
+#endif
+void DispatchCacheLines(CPUState& c, u32 pc)
+{
+  const u32 address = c.gpr[3], count = c.ctr;
+  const bool check = cacheloop::mode == 2 && cacheloop::Whole(c);
+  CPUState want;
+  if (check)
+  {
+    std::memcpy(&want, &c, sizeof(want));
+    cacheloop::Turn(want, cacheloop::turns);
+    want.downcount = c.downcount - static_cast<s64>(cacheloop::cycles);
+  }
+  if (!s_module->dispatch(&c, pc))
+    Fatal("no recompiled code at %08x\n", pc);
+  const s64 charge = -c.downcount;
+  cacheloop::Learn(address, count, c, charge);
+  if (check)
+  {
+    ++cacheloop::checked;
+    if (std::memcmp(&want, &c, sizeof(want)) && ++cacheloop::errors <= 4)
+      Log("[cacheloop] differs: from %08x, %u lines left; now %08x, %u, pc %08x\n", address, count, c.gpr[3], c.ctr, c.pc);
+  }
+  c.downcount = 0;
+  Charge(c, charge > 0 ? static_cast<u64>(charge) : 1);
+  c.exception = 0;
+  c.program_exception = 0;
+}
+
 // SKIES_VERTEX_LOOP=verify: a dispatch where vertexloop.h could take over
 #if defined(_MSC_VER) && !defined(__clang__)
 __declspec(noinline)
@@ -1489,6 +1523,7 @@ void RunCpu()
 {
   CPUState& c = g_cpu;
   copyloop::Setup();
+  cacheloop::Setup();
   vertexloop::Setup();
   if (s_module->on_state_loaded)
     s_module->on_state_loaded(&c);
@@ -1662,6 +1697,30 @@ void RunCpu()
       continue;
     }
 
+    // [cacheloop.h] The drawing buffer out of the cache, the same way
+    if (pc == cacheloop::top && !s_watch_address)
+    {
+      const u32 most = cacheloop::mode == 1 && g_next_event > g_cycles && g_next_event != ~0ull ? cacheloop::Whole(c) : 0;
+      if (most)
+      {
+        u32 done = 0;
+        do
+        {
+          Charge(c, cacheloop::cycles);
+          ++done;
+        } while (done < most && g_cycles < g_next_event);
+        cacheloop::Turn(c, done * cacheloop::turns);
+        dispatches += done;
+        ++cacheloop::goes;
+        cacheloop::dispatches += done;
+        continue;
+      }
+      DispatchCacheLines(c, pc);
+      ++dispatches;
+      Watch(pc);
+      continue;
+    }
+
     // [vertexloop.h] The model vertices' loops, the same way
     if (vertexloop::Here(pc) && !s_watch_address)
     {
@@ -1733,6 +1792,10 @@ void RunCpu()
     if (n[6])
       Log("[vertices] the first difference: kind %llu, routine %08llx, %llu vertices\n", n[7], n[8], n[9]);
   }
+  Log("[cacheloop] mode %d at %08x: %u lines a dispatch, %llu dispatches in %llu goes; %llu checked, %llu differ\n",
+      cacheloop::mode, cacheloop::top, cacheloop::turns, static_cast<unsigned long long>(cacheloop::dispatches),
+      static_cast<unsigned long long>(cacheloop::goes), static_cast<unsigned long long>(cacheloop::checked),
+      static_cast<unsigned long long>(cacheloop::errors));
   Log("[copyloop] heap search: %llu dispatches in %llu goes\n", static_cast<unsigned long long>(copyloop::search_dispatches),
       static_cast<unsigned long long>(copyloop::search_goes));
   Log("[places] in use: the edge %llu by the patch, %llu by us; cuts held %llu in scenes, %llu in battles\n",

@@ -6206,7 +6206,10 @@ imitated there: `MODERNGEKKO_NO_FMA3=1`, and FMA and AVX2 off in glibc. Medians.
 - On a phone in a fight our own library takes about a quarter of the game's thread (Thor, 24.7 %), the main loop 8.6 % and the sound 4.9 % of it.
 - Android: `libskies.so` is linked with `-Bsymbolic`. A shared library calls its own functions through a table otherwise; the other systems have a normal program.
 - `LoadWaits::At` (cpu.cpp) has a second quick filter. 16 places in one filter of 64 bits let about one return in four through to a search in the list, for nothing.
-- Both give the same results by design. **[not run]** yet.
+- **The cache loop (`cacheloop.h`):** once a picture the game throws its drawing buffer of 1.5 MB out of the data cache: 47,088 turns, 368 dispatches, 1.25 % of the game's thread in that fight. No cache is
+  modelled here, so whole dispatches are done at once, as in `copyloop.h`: same registers, cycles and number of dispatches. Places USA `80232E54`, EU `802360F4`, JP `802329D8`, their words are checked first.
+  `SKIES_CACHE_LOOP=0`: off; `=verify`: each dispatch compared with the module's own.
+- All of them give the same results by design. **[not run]** yet.
 
 ## 60 fps in fights: the camera says itself whether it glides (2026-12-29)
 - Between two fighters who stand far apart (a fight on the world map) the order camera's glide begins with a step of up to a quarter of the distance. By the numbers that was a cut, and the step after it
