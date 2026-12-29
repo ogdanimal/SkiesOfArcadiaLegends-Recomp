@@ -15,7 +15,8 @@ GEN=build/win-llvm/$NAME
 rm -rf "$GEN"; mkdir -p "$(dirname "$GEN")"
 DOLRECOMP_LLVM_TARGET=x86_64-pc-windows-msvc lib/ModernGekko/build/dolrecomp -j"$(nproc)" \
   --backend=llvm --state-in-memory "$@" --cpu gekko --gamecube "$DOL" "$GEN" > "$GEN.log" 2>&1 ||
-  { echo "dolrecomp failed; see $GEN.log"; exit 1; }
+  { grep ': lost its speed profile: ' "$GEN.log" || true; echo "dolrecomp failed; see $GEN.log"; exit 1; }
+sed -n 's,^// speed profile: ,speed profile: ,p' "$GEN/generated/generated.c"
 cp "$DOL" "$GEN/generated/"
 OUT=$WIN_ROOT/build/modules-$NAME
 rm -rf "$OUT"; mkdir -p "$OUT"

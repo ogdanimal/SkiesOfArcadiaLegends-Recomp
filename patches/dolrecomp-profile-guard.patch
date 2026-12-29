@@ -1,0 +1,329 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 4838fde..20ffa97 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -101,6 +101,7 @@ if(DOLRECOMP_ENABLE_LLVM)
+         src/backend/llvm/llvm_backend.cpp
+         src/backend/llvm/target.cpp
+         src/backend/llvm/passes.cpp
++        src/backend/llvm/profile_guard.cpp
+         src/backend/llvm/branch_targets.cpp
+         src/backend/llvm/control_flow.cpp
+         src/backend/llvm/emitter.cpp
+diff --git a/src/app/pipeline.c b/src/app/pipeline.c
+index ab16b45..504071e 100644
+--- a/src/app/pipeline.c
++++ b/src/app/pipeline.c
+@@ -524,8 +524,44 @@ static int llvm_cache_dir(char* path, size_t size) {
+     return make_dir_tree(path);
+ }
+ 
++// [Skies] The functions a speed profile says nothing about (hash mismatch, or not in it), in a file beside
++// the object. Such an object never goes into the cache: there nobody would be told a second time.
++static int llvm_lost_path(const LLVMChunkJob* job, char* path, size_t size) {
++    int written = snprintf(path, size, "%s.lost", job->path);
++    return written > 0 && written < (int)size;
++}
++
++static int llvm_lost_any(const LLVMChunkJob* job) {
++    char path[1440];
++    return llvm_lost_path(job, path, sizeof(path)) && file_exists(path);
++}
++
++// Names them, and says how many. -1: a file can't be read.
++static int report_llvm_lost(const LLVMChunkJob* jobs, u32 count, int allowed) {
++    int lost = 0;
++    for (u32 i = 0; i < count; i++) {
++        char path[1440];
++        char line[1024];
++        if (!llvm_lost_any(&jobs[i]) ||
++            !llvm_lost_path(&jobs[i], path, sizeof(path)))
++            continue;
++        FILE* file = fopen(path, "r");
++        if (!file)
++            return -1;
++        while (fgets(line, sizeof(line), file)) {
++            line[strcspn(line, "\n")] = '\0';
++            fprintf(stderr, "%s: lost its speed profile: %s\n",
++                    allowed ? "warning" : "error", line);
++            lost++;
++        }
++        fclose(file);
++    }
++    return lost;
++}
++
+ static int reuse_llvm_object(const LLVMChunkJob* job) {
+-    if (getenv("DOLRECOMP_LLVM_RESUME") && valid_object_file(job, job->path) &&
++    if (getenv("DOLRECOMP_LLVM_RESUME") && !llvm_lost_any(job) &&
++        valid_object_file(job, job->path) &&
+         file_exists(job->thinlto_path) &&
+         valid_llvm_job_stamp(job))
+         return 1;
+@@ -534,6 +570,9 @@ static int reuse_llvm_object(const LLVMChunkJob* job) {
+         !copy_file(job->cache_path, job->path) ||
+         !copy_file(job->cache_bitcode_path, job->thinlto_path))
+         return 0;
++    char lost_path[1440];
++    if (llvm_lost_path(job, lost_path, sizeof(lost_path)))
++        remove(lost_path);
+     write_llvm_job_stamp(job);
+     return 1;
+ }
+@@ -599,6 +638,13 @@ static int emit_llvm_chunk_job(const void* data, void* user) {
+     options.symbol_suffix = job->symbol_suffix;
+     options.profile_generate_path = job->profile_generate_path;
+     options.profile_use_path = job->profile_use_path;
++    char lost_path[1440];
++    if (!llvm_lost_path(job, lost_path, sizeof(lost_path))) {
++        dolir_module_free(&module);
++        return 0;
++    }
++    remove(lost_path);
++    options.profile_lost_path = lost_path;
+     options.partition_seed = job->partition_seed;
+     options.state_in_memory = job->state_in_memory;
+     options.no_reservations = job->no_reservations;
+@@ -639,7 +685,8 @@ static int emit_llvm_chunk_job(const void* data, void* user) {
+     }
+     if (ok) {
+         write_llvm_job_stamp(job);
+-        cache_llvm_object(job);
++        if (!llvm_lost_any(job))
++            cache_llvm_object(job);
+     }
+     if (!ok)
+         remove(temp_path);
+@@ -881,6 +928,10 @@ static int emit_code_sections_llvm(const LoadedCodeSection* sections,
+     }
+     fprintf(header, "\n// Function entry points\n");
+ 
++    // [Skies] A build without every function's profile is only slower, and nobody would see why
++    const char* lost_setting = getenv("DOLRECOMP_LOST_PROFILES");
++    const int lost_allowed = lost_setting && !strcmp(lost_setting, "allow");
++    u32 lost_functions = 0;
+     FunctionList funcs = {0};
+     SMCAnalysis smc = {0};
+     DolLLVMFunctionRange* ranges = NULL;
+@@ -1123,8 +1174,31 @@ static int emit_code_sections_llvm(const LoadedCodeSection* sections,
+             free(insts);
+             goto fail;
+         }
++        int lost = report_llvm_lost(chunk_jobs, job_total, lost_allowed);
+         free(chunk_jobs);
+         free(insts);
++        if (lost < 0) {
++            fprintf(stderr, "error: can't read which functions lost their speed profile\n");
++            goto fail;
++        }
++        lost_functions += (u32)lost;
++    }
++    if (options->profile_generate_path) {
++        fprintf(manifest, "// speed profile: being made\n");
++    } else if (!options->profile_use_path) {
++        fprintf(manifest, "// speed profile: none\n");
++        printf("  no speed profile (--profile-use): this code will be slower\n");
++    } else if (!lost_functions) {
++        fprintf(manifest, "// speed profile: every function\n");
++    } else {
++        fprintf(manifest, "// speed profile: %u functions without\n", lost_functions);
++        fprintf(stderr,
++                "%s: %u functions lost their speed profile (named above): the game's code or this generator "
++                "changed after it was made.\n", lost_allowed ? "warning" : "error", lost_functions);
++        if (!lost_allowed) {
++            fprintf(stderr, "error: make a new profile, or set DOLRECOMP_LOST_PROFILES=allow to go on without\n");
++            goto fail;
++        }
+     }
+ 
+     {
+diff --git a/src/backend/llvm/llvm_backend.cpp b/src/backend/llvm/llvm_backend.cpp
+index e1c9812..43ac84a 100644
+--- a/src/backend/llvm/llvm_backend.cpp
++++ b/src/backend/llvm/llvm_backend.cpp
+@@ -5,6 +5,7 @@
+ #include "backend/llvm/native_abi.h"
+ #include "backend/llvm/passes.h"
+ #include "backend/llvm/target.h"
++#include "backend/llvm/profile_guard.h"
+ 
+ #include <chrono>
+ #include <cstdio>
+@@ -166,6 +167,7 @@ extern "C" bool dolllvm_emit_object(const DolIRModule *source,
+   }
+ 
+   LLVMContext context;
++  dolllvm::ProfileGuard guard(context, options.profile_use_path);
+   Module module("dolrecomp_native", context);
+   module.setTargetTriple(profile.triple);
+   module.setDataLayout(machine->createDataLayout());
+@@ -195,6 +197,7 @@ extern "C" bool dolllvm_emit_object(const DolIRModule *source,
+   }
+   applyTargetAttributes(module, profile, options);
+   report("lower");
++  guard.checkNames(module);
+   if (verifyModule(module, &stream) ||
+       !dolllvm::optimizeModule(module, *machine, options, stream) ||
+       verifyModule(module, &stream)) {
+@@ -203,6 +206,8 @@ extern "C" bool dolllvm_emit_object(const DolIRModule *source,
+     return false;
+   }
+   report("optimize");
++  if (!guard.write(options.profile_lost_path, diagnostics))
++    return false;
+   if (!writeIR(module, options, diagnostics) ||
+       !writeThinLTO(module, options, diagnostics) ||
+       !writeObject(module, *machine, object_path, diagnostics))
+diff --git a/src/backend/llvm/llvm_backend.h b/src/backend/llvm/llvm_backend.h
+index dd774b9..cc2548a 100644
+--- a/src/backend/llvm/llvm_backend.h
++++ b/src/backend/llvm/llvm_backend.h
+@@ -58,6 +58,8 @@ typedef struct {
+     const char* symbol_suffix;
+     const char* profile_generate_path;
+     const char* profile_use_path;
++    // Gets the functions profile_use_path says nothing about; no file when it knows them all
++    const char* profile_lost_path;
+     const char* thinlto_path;
+     int emit_thinlto;
+     int fixed_memory_layout;
+diff --git a/src/backend/llvm/profile_guard.cpp b/src/backend/llvm/profile_guard.cpp
+new file mode 100644
+index 0000000..6f0b92c
+--- /dev/null
++++ b/src/backend/llvm/profile_guard.cpp
+@@ -0,0 +1,89 @@
++#include "backend/llvm/profile_guard.h"
++
++#include <llvm/IR/DiagnosticHandler.h>
++#include <llvm/IR/DiagnosticInfo.h>
++#include <llvm/IR/DiagnosticPrinter.h>
++#include <llvm/ProfileData/InstrProf.h>
++#include <llvm/ProfileData/InstrProfReader.h>
++#include <llvm/Support/Error.h>
++#include <llvm/Support/VirtualFileSystem.h>
++#include <llvm/Support/raw_ostream.h>
++
++namespace dolllvm {
++
++using namespace llvm;
++
++namespace {
++
++struct Listener : DiagnosticHandler {
++  std::shared_ptr<ProfileGuard::Lost> lost;
++  explicit Listener(std::shared_ptr<ProfileGuard::Lost> to)
++      : lost(std::move(to)) {}
++  // Only notes it: false, so that LLVM prints it (and ends at an error) as ever
++  bool handleDiagnostics(const DiagnosticInfo &info) override {
++    if (info.getKind() != DK_PGOProfile)
++      return false;
++    std::string text;
++    raw_string_ostream stream(text);
++    DiagnosticPrinterRawOStream printer(stream);
++    info.print(printer);
++    stream.flush();
++    // "... function control flow change detected (hash mismatch) NAME Hash = N up to M count discarded"
++    StringRef rest = text;
++    const size_t end = rest.find(" Hash = ");
++    StringRef name = rest.substr(0, end);
++    name = name.substr(name.rfind(' ') + 1);
++    lost->emplace_back(end == StringRef::npos ? "?" : name.str(), text);
++    return false;
++  }
++};
++
++} // namespace
++
++ProfileGuard::ProfileGuard(LLVMContext &context, const char *profile_path)
++    : profile_(profile_path ? profile_path : "") {
++  if (!profile_.empty())
++    context.setDiagnosticHandler(std::make_unique<Listener>(lost_));
++}
++
++void ProfileGuard::checkNames(const Module &module) {
++  if (profile_.empty())
++    return;
++  auto reader =
++      IndexedInstrProfReader::create(profile_, *vfs::getRealFileSystem());
++  if (!reader) { // the optimization says so itself, and ends
++    consumeError(reader.takeError());
++    return;
++  }
++  for (const Function &function : module) {
++    // The game's functions; not the helpers beside them, which a profile may lack
++    if (function.isDeclaration() || function.hasLocalLinkage() ||
++        !function.getName().starts_with("func_"))
++      continue;
++    auto record =
++        (*reader)->getInstrProfRecord(getIRPGOFuncName(function), 0);
++    if (record)
++      continue;
++    handleAllErrors(record.takeError(), [&](const InstrProfError &error) {
++      if (error.get() == instrprof_error::unknown_function)
++        lost_->emplace_back(function.getName().str(), "not in the profile");
++    });
++  }
++}
++
++bool ProfileGuard::write(const char *path, FILE *diagnostics) const {
++  if (!path || !path[0] || lost_->empty())
++    return true;
++  FILE *file = fopen(path, "w");
++  bool good = file != nullptr;
++  if (file) {
++    for (const auto &[name, why] : *lost_)
++      good = fprintf(file, "%s: %s\n", name.c_str(), why.c_str()) > 0 && good;
++    good = fclose(file) == 0 && good;
++  }
++  if (!good)
++    fprintf(diagnostics, "dolllvm: cannot write %s\n", path);
++  return good;
++}
++
++} // namespace dolllvm
+diff --git a/src/backend/llvm/profile_guard.h b/src/backend/llvm/profile_guard.h
+new file mode 100644
+index 0000000..3f1ec67
+--- /dev/null
++++ b/src/backend/llvm/profile_guard.h
+@@ -0,0 +1,39 @@
++#ifndef DOLRECOMP_LLVM_PROFILE_GUARD_H
++#define DOLRECOMP_LLVM_PROFILE_GUARD_H
++
++#include <llvm/IR/LLVMContext.h>
++#include <llvm/IR/Module.h>
++
++#include <cstdio>
++#include <memory>
++#include <string>
++#include <utility>
++#include <vector>
++
++namespace dolllvm {
++
++// Functions a speed profile (--profile-use) says nothing about: their flow
++// changed since it was made (LLVM: "hash mismatch", only a warning there), or
++// they aren't in it at all (LLVM: no word). They would only be slower, and
++// nobody would see why.
++class ProfileGuard {
++public:
++  // Listens to `context` from now on. A null or empty path: does nothing.
++  ProfileGuard(llvm::LLVMContext &context, const char *profile_path);
++  // Before the optimization: which functions of the game aren't in the profile
++  void checkNames(const llvm::Module &module);
++  // After it: writes what was lost to `path`, a line each (NAME: why); no file
++  // when nothing was. False: can't be written.
++  bool write(const char *path, FILE *diagnostics) const;
++
++  using Lost = std::vector<std::pair<std::string, std::string>>;
++  const Lost &lost() const { return *lost_; }
++
++private:
++  std::string profile_;
++  std::shared_ptr<Lost> lost_ = std::make_shared<Lost>();
++};
++
++} // namespace dolllvm
++
++#endif

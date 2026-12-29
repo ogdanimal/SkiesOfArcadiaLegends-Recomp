@@ -13,7 +13,9 @@
 #                  (no DOL in any; checked)
 # The profiles are trained on Linux from the same patched DOLs and serve every target. They are keyed by
 # the code: each game has its own, and a new DOL patch needs new ones. A missing one stops this script,
-# since that build would only be slower, without a word (NO_PGO=1: builds without). DOLRECOMP defaults to lib/ModernGekko/build/dolrecomp;
+# since that build would only be slower, without a word (NO_PGO=1: builds without). So does one that doesn't fit: a function
+# whose code changed after the profile was made (hash mismatch), or that isn't in it. To let that pass on purpose:
+# DOLRECOMP_LOST_PROFILES=allow; not in CI, whose cache would hand the slower code on to later runs. DOLRECOMP defaults to lib/ModernGekko/build/dolrecomp;
 # TARGETS (default: all of codegen-targets.txt) and REGIONS (default: "us" and each of "eu" / "jp"
 # whose main-eu.dol / main-jp.dol the secrets have) limit the run. CI runs it once per target and region.
 # The repository files the output depends on (for a cache key), besides the secrets, the target's
@@ -36,12 +38,25 @@ gen() {  # gen DOL NAME PROFILE [env...] -- [dolrecomp args...]  (PROFILE "" or 
   local envs=() pgo=(); while [ "$1" != -- ]; do envs+=("$1"); shift; done; shift
   if [ -n "$prof" ] && [ -f "$prof" ]; then pgo=(--profile-use "$prof"); else echo "($name: no profile, no PGO)"; fi
   echo "== $name"
+  # In CI the switch counts for nothing
+  [ -z "${GITHUB_ACTIONS:-}" ] || envs+=(DOLRECOMP_LOST_PROFILES=)
   env "${envs[@]}" "$DOLRECOMP" -j"$NPROC" --backend=llvm --state-in-memory "$@" \
     ${pgo[@]+"${pgo[@]}"} --cpu gekko --gamecube "$dol" "$OUT/$name" > "$OUT/$name.log" 2>&1 ||
     { rc=$?  # not the log itself: its lines carry game addresses and code, and CI logs go public
+      local lost; lost=$(grep -c '^error: lost its speed profile: ' "$OUT/$name.log" || true)
+      if [ "$lost" != 0 ]; then
+        echo "$name: $lost functions lost their speed profile: it was made for other game code, or by another generator. Make a new one."
+        [ -n "${GITHUB_ACTIONS:-}" ] || sed -n 's/^error: lost its speed profile: /  /p' "$OUT/$name.log"
+      fi
       echo "dolrecomp failed for $name (exit $rc, $(grep -ciE 'error|fatal' "$OUT/$name.log") error lines);" \
         "rerun tools/ci-codegen.sh locally to read the log"; exit 1; }
   local g=$OUT/$name/generated
+  local state; state=$(sed -n 's,^// speed profile: ,,p' "$g/generated.c")
+  echo "   speed profile: ${state:-?}"
+  if [ ${#pgo[@]} != 0 ] && [ "$state" != "every function" ] &&
+     { [ -z "$state" ] || [ -n "${GITHUB_ACTIONS:-}" ] || [ "${DOLRECOMP_LOST_PROFILES:-}" != allow ]; }; then
+    echo "$name: this generator doesn't say that every function has its speed profile (patches/dolrecomp-profile-guard.patch)"; exit 1
+  fi
   python3 -I "$TABLES" "$g/generated.h" "$g/generated_smc.txt" "$dol" "$g/module_tables.inc"
 }
 

@@ -9,13 +9,15 @@
 # build/android/apk/skies-recomp-NAME-<date>.apk (TEST_ID=1: the debug build as com.skiesofarcadia.recomp.test,
 # beside the release app: skies-recomp-NAME-<date>-test.apk).
 # The European game (GEAP8P) gets a module of its own beside the USA one when its DOL is there:
-# DOL_EU (default build/game/GEAP8P-NAME/sys/main.dol) or, in CI, PREGEN_EU=DIR; no PGO until there is
-# a European profile (build/android/pgo/skies-android-eu.profdata). BRAND=1 then also bundles
+# DOL_EU (default build/game/GEAP8P-NAME/sys/main.dol) or, in CI, PREGEN_EU=DIR; its profile is
+# build/android/pgo/skies-android-eu.profdata. BRAND=1 then also bundles
 # release/skies-widescreen-eu.dolpatch and release/GEAP8P.ini. The Japanese game (GEAJ8P) likewise: DOL_JP
 # (default build/game/GEAJ8P-NAME/sys/main.dol) or PREGEN_JP=DIR, profile skies-android-jp.profdata,
 # release/skies-widescreen-jp.dolpatch and release/GEAJ8P.ini.
 # APP_ID_SUFFIX=.bench (without BRAND) builds the plain app as org.dolphinemu.dolphinemu.bench beside the .debug one
 # (build/android/apk/skies-NAME-<date>-bench.apk): a benchmark install that touches no other app.
+# Speed profiles: a missing one stops a BRAND=1 build (NO_PGO=1: builds without), others say so. One that doesn't fit
+# stops every build and names the functions (DOLRECOMP_LOST_PROFILES=allow: goes on).
 # MODULE_ONLY=1 stops after the native module(s) (build/android/jniLibs-NAME); JNILIBS=DIR builds only the
 # APK, around a module built that way (CI: the job that decrypts the generated code builds the module,
 # and Gradle with its downloaded dependencies runs in a job of its own that never sees that code or the
@@ -117,18 +119,27 @@ if [ -n "${JNILIBS:-}" ]; then
   fi
 else
 # module ID DOL PREGEN PROFILE: the module for disc ID into jniLibs-NAME (from DOL, or PREGEN's
-# DolRecomp output; PROFILE "" or missing: no PGO)
+# DolRecomp output)
 module() {
   local id=$1 dol=$2 pregen=$3 profile=$4 gen tables=() pgo=()
   if [ -n "$pregen" ]; then
     gen=$pregen/generated
     tables=(-DMODULE_TABLES_INC=$gen/module_tables.inc)
   else
-    [ -n "$profile" ] && [ -f "$profile" ] && pgo=(--profile-use "$profile")
+    if [ "${NO_PGO:-0}" != 1 ] && [ -s "$profile" ]; then
+      pgo=(--profile-use "$profile")
+    elif [ "${NO_PGO:-0}" != 1 ] && [ "${BRAND:-0}" = 1 ]; then
+      echo "no speed profile $profile for $id (NO_PGO=1: builds without)"; exit 1
+    else
+      echo "$id: no speed profile, this module will be slower"
+    fi
     rm -rf $A/llvm-gen-$NAME-$id
     DOLRECOMP_LLVM_CPU=cortex-a77 DOLRECOMP_LLVM_TARGET=aarch64-unknown-linux-android24 lib/ModernGekko/build/dolrecomp -j$(nproc) \
-      --backend=llvm --state-in-memory --targets=aarch64 "${pgo[@]}" \
-      --cpu gekko --gamecube $dol $A/llvm-gen-$NAME-$id > $A/llvm-gen-$NAME-$id.log 2>&1
+      --backend=llvm --state-in-memory --targets=aarch64 "${pgo[@]+"${pgo[@]}"}" \
+      --cpu gekko --gamecube $dol $A/llvm-gen-$NAME-$id > $A/llvm-gen-$NAME-$id.log 2>&1 ||
+      { grep ': lost its speed profile: ' $A/llvm-gen-$NAME-$id.log || true
+        echo "dolrecomp failed for $id; see $A/llvm-gen-$NAME-$id.log"; exit 1; }
+    sed -n "s,^// speed profile: ,$id: speed profile: ,p" $A/llvm-gen-$NAME-$id/generated/generated.c
     cp $dol $A/llvm-gen-$NAME-$id/generated/
     gen=$A/llvm-gen-$NAME-$id/generated
   fi

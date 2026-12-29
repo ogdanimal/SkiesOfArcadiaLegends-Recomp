@@ -6139,3 +6139,12 @@ imitated there: `MODERNGEKKO_NO_FMA3=1`, and FMA and AVX2 off in glibc. Medians.
 - Log, once a fight while it isn't Normal: `[drops] Always: unit 4: item 240 3% > 76%, item 258 1% > 100%`. The second number counts only when the first roll fails, so 100 % there means 24 %.
   Enemies of one kind share a record and stand there once.
 - Android 7 and 8 use the older engine and have no such row.
+
+## A speed profile that doesn't fit stops the build (2026-12-28)
+- A profile holds a number for each function's flow. When a game patch or the generator changes that flow, LLVM throws the function's counts away, with a warning only (`hash mismatch`). Such a function works, but is slower.
+- Nobody saw it: the warning went into a log that CI neither shows nor keeps, and a piece from the generator's cache wasn't mentioned again. A function that isn't in the profile at all never got a word.
+- Now the generator stops with `--profile-use` and names each (`patches/dolrecomp-profile-guard.patch`), on every platform, as all modules come from it. Such a piece never goes into the cache.
+- `DOLRECOMP_LOST_PROFILES=allow` lets it pass on purpose; the names still come. CI ignores the switch (its own cache would hand the slower code on). `NO_PGO=1`: no profile at all.
+- `generated.c` says what it got: `// speed profile: every function`, `N functions without` or `none`. `tools/ci-codegen.sh` stops when that line is missing, so an unpatched generator doesn't pass either.
+- In CI's public log only the number stands, no names.
+- Test: `tools/sa-profile-guard-test.sh`. **[run]** the listening part and the cache part alone, with planted faults. **[not run]:** the whole generator, this test, CI.
