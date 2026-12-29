@@ -101,6 +101,8 @@ u32 Read32Reg(u32 address)
     return ExiRead32(offset);
   case 0x1B:  // 0x6C00
     return AiRead32(offset);
+  case 0x1C:  // 0x7000: no hardware; the game patch asks about a cutscene shot here
+    return ShotRead(offset);
   default:
     break;
   }
@@ -129,6 +131,9 @@ void Write32Reg(u32 address, u32 value)
     return;
   case 0x1B:
     AiWrite32(offset, value);
+    return;
+  case 0x1C:
+    ShotWrite(offset, value);
     return;
   default:
     break;

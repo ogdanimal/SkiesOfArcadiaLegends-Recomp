@@ -24,7 +24,8 @@
     "wide56.c", "uv_scroll.S",
     "skin.c", "pieces.c", "shards.S", "search.c",
     "late_tasks.S", "farthest.S", "trees.c",
-    "behind.S", "shots.S"
+    "behind.S", "shots.S",
+    "left_out.c"
   ],
   "symbols": {
     "FontIsReady": "0x801E34AC",
@@ -64,6 +65,14 @@
     "fn_801CBE38": "0x801CBE38"
   },
   "redirect_sites": [
+    {
+      "sites": [
+        "0x8015E7D8", "0x8015EACC"
+      ],
+      "target": "fn_8015F3B0",
+      "to": "cs_person",
+      "why": "fn_8015E600 (what a script has one person do in a frame): his copy is drawn, unless the shot leaves him out (left_out.c, ws63)"
+    },
     {
       "sites": [
         "0x80287348", "0x8028735C", "0x80287390", "0x802873A4", "0x80287BA0", "0x80287BB4",

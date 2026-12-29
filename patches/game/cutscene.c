@@ -52,7 +52,7 @@ __attribute__((section(".late_bss_ws29"), used)) struct cs_shot cs_shot;
 /* The list (cutscene_shots.c) was here, in ".trkcave_late", from ws32 to ws48. A jump and as many bytes stay, so no
  * code after it moves: a save state brings back addresses. */
 __asm__(".section .trkcave_late,\"ax\",@progbits\n"
-        "cs_shot_list:\n  b cs_shot_aspect_ws61\n  .space 144\n  .text\n");
+        "cs_shot_list:\n  b cs_shot_asked\n  .space 144\n  .text\n");
 int cs_shot_list(int map, u32 key);
 static inline int cs_shot_aspect(int map, u32 key) {
   const int aspect = cs_shot_list(map, key);

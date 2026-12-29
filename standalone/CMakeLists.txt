@@ -86,6 +86,7 @@ set(SKIES_STANDALONE_SOURCES
   src/boot.cpp
   src/disc.cpp
   src/mmio.cpp
+  src/shots.cpp
   src/hw_pi.cpp
   src/hw_vi.cpp
   src/hw_gpu.cpp

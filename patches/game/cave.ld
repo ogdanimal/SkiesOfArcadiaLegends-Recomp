@@ -13,7 +13,7 @@ SECTIONS
   .text : {
     *(.text .text.*)
     /* (ws56: the area is full; turn.c's and wide56.c's numbers are in the fifth one) */
-    *(EXCLUDE_FILE(*turn.c.o *wide56.c.o *skin.c.o *pieces.c.o *trees.c.o) .rodata EXCLUDE_FILE(*turn.c.o *wide56.c.o *skin.c.o *pieces.c.o *trees.c.o) .rodata.* .sdata2 .sdata2.*)
+    *(EXCLUDE_FILE(*turn.c.o *wide56.c.o *skin.c.o *pieces.c.o *trees.c.o *left_out.c.o) .rodata EXCLUDE_FILE(*turn.c.o *wide56.c.o *skin.c.o *pieces.c.o *trees.c.o *left_out.c.o) .rodata.* .sdata2 .sdata2.*)
   }
   ASSERT(. <= 0x80002A00, "patch code doesn't fit below 0x80002A00")
   . = 0x80002A00;
@@ -197,6 +197,9 @@ SECTIONS
     *(.trkcave6_trees)
     *(.trkcave6_trees_rodata)
     *trees.c.o(.rodata .rodata.*)
+    /* left_out.c, ws63 */
+    *(.trkcave6_asks)
+    *left_out.c.o(.rodata .rodata.*)
   }
   ASSERT(. <= 0x80263350, "code doesn't fit in the seventh area (0x80262C00-0x80263350)")
 }

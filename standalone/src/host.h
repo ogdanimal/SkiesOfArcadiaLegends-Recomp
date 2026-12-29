@@ -221,6 +221,9 @@ void DiscAdoptGuestFst();  // after a load: the files at the offsets of the game
 // ---- MMIO (mmio.cpp) ---------------------------------------------------------------------------
 u64 MmioRead(u32 address, u8 size);
 void MmioWrite(u32 address, u64 value, u8 size);
+// The game patch's questions about a cutscene shot (shots.cpp), at 0xCC007000
+u32 ShotRead(u32 offset);
+void ShotWrite(u32 offset, u32 value);
 
 // ---- devices -------------------------------------------------------------------------------------
 // PI: interrupt cause/mask (bit numbers as Dolphin's ProcessorInterface)
