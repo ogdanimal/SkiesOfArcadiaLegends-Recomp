@@ -1,0 +1,420 @@
+diff --git a/GXRuntime/graphics/aurora/include/aurora/texture.hpp b/GXRuntime/graphics/aurora/include/aurora/texture.hpp
+--- a/GXRuntime/graphics/aurora/include/aurora/texture.hpp
++++ b/GXRuntime/graphics/aurora/include/aurora/texture.hpp
+@@ -60,6 +60,24 @@
+ void clear_replacements();
+ 
+ ReplacementGroup load_replacement_directory(const std::filesystem::path& root, ReplacementOptions options = {});
++// A texture the game has read into its memory but not drawn yet, its palette with it if it has one of its own.
++struct TextureInMemory {
++  const void* data = nullptr;
++  uint32_t width = 0;
++  uint32_t height = 0;
++  uint32_t format = 0;
++  const void* tlut = nullptr;  // tlutEntries * 2 bytes
++  uint32_t tlutEntries = 0;
++  uint32_t tag = 0;  // the caller's
++};
++// Gets the replacement files of these textures ready, so they are there when the game first draws them. Any
++// thread, returns at once: a loader thread hashes the textures and decodes the files, after the files of
++// textures that are being drawn. What isn't asked for within waitingBytes of later ones is dropped again.
++// The memory has to stay readable; when it changes meanwhile, nothing is found or a file is read for nothing.
++void prepare_replacements(std::span<const TextureInMemory> textures, uint64_t waitingBytes);
++// The tags of the textures no file was found for since the last call: not read in completely yet, or not in the pack
++std::vector<uint32_t> take_unprepared();
++
+ void reload_replacement_directory(const std::filesystem::path& root, ReplacementGroup& group,
+                                   ReplacementOptions options = {});
+ 
+@@ -76,6 +94,10 @@
+   double loadMsMax = 0.0;
+   double uploadMsTotal = 0.0;
+   double uploadMsMax = 0.0;
++  uint32_t prepared = 0;  // prepare_replacements: files decoded before their texture was drawn,
++  uint32_t preparedUsed = 0;  // of these drawn since,
++  uint32_t preparedDropped = 0;  // or dropped for later ones;
++  uint64_t preparedBytes = 0;  // what waits now
+ };
+ ReplacementStats replacement_stats();
+ // Whether BC7 (BPTC) DDS replacements can load: the GPU has BC textures and draws BC7 right.
+diff --git a/GXRuntime/graphics/aurora/lib/gfx/common.cpp b/GXRuntime/graphics/aurora/lib/gfx/common.cpp
+--- a/GXRuntime/graphics/aurora/lib/gfx/common.cpp
++++ b/GXRuntime/graphics/aurora/lib/gfx/common.cpp
+@@ -1416,6 +1416,7 @@
+ 
+ bool begin_frame() {
+   ZoneScoped;
++  texture_replacement::begin_frame();
+   // pace_frame_start();
+   const size_t frameSlot = acquire_frame_slot();
+   const auto stagingSlot = acquire_mapped_staging_buffer();
+diff --git a/GXRuntime/graphics/aurora/lib/gfx/texture_replacement.cpp b/GXRuntime/graphics/aurora/lib/gfx/texture_replacement.cpp
+--- a/GXRuntime/graphics/aurora/lib/gfx/texture_replacement.cpp
++++ b/GXRuntime/graphics/aurora/lib/gfx/texture_replacement.cpp
+@@ -35,6 +35,7 @@
+ #include <string>
+ #include <string_view>
+ #include <thread>
++#include <utility>
+ #include <vector>
+ 
+ #if defined(__linux__)
+@@ -141,8 +142,35 @@
+   std::unique_ptr<StagedImage> staging;
+ };
+ absl::flat_hash_map<uint64_t, DecodedFile> s_loadDone;
++// Files the game will ask for soon (prepare_replacements), all under s_loadMutex. The textures to look up,
++// then their files, wait behind s_loadQueue. s_preparedIds: decoded and not asked for yet, oldest first.
++struct PreparedFile {
++  uint64_t id = 0;
++  uint64_t bytes = 0;
++};
++std::deque<aurora::texture::TextureInMemory> s_prepareTextures;
++std::deque<LoadJob> s_prepareQueue;
++std::deque<PreparedFile> s_preparedIds;
++std::vector<uint32_t> s_unprepared;
++uint64_t s_preparedBytes = 0;
++uint64_t s_preparedLimit = 0;
++uint32_t s_preparedCount = 0;  // since the last clear: decoded ahead, and of these asked for / dropped unused
++uint32_t s_preparedUsed = 0;
++uint32_t s_preparedDropped = 0;
+ std::vector<std::thread> s_loaders;
+ bool s_loadersStop = false;
++bool s_loadersClosed = false;  // the renderer is shutting down: none is started any more
++absl::flat_hash_set<uint64_t> s_askedWhileDecoding;  // prepared files whose texture was drawn meanwhile
++// What the files a picture asks for may bring to the GPU in it (render thread). The rest wait for the next picture
++// with the game's own textures, as they do while a file is decoded. A picture always gets one file, however large.
++// AURORA_HD_FRAME_MB: another number, 0 = no limit.
++const uint64_t s_uploadBytesPerFrame = [] {
++  const char* env = std::getenv("AURORA_HD_FRAME_MB");
++  const long mb = env != nullptr ? std::atol(env) : 16;
++  return mb > 0 ? static_cast<uint64_t>(mb) << 20 : UINT64_MAX;
++}();
++uint64_t s_frameUploadBytes = 0;
++bool s_uploadsLeft = false;
+ std::atomic<uint32_t> s_loadGeneration{0};
+ double s_loadMsTotal = 0.0;  // the time decodes took, all and the longest (s_loadMutex)
+ double s_loadMsMax = 0.0;
+@@ -946,40 +974,157 @@
+   return staged;
+ }
+ 
++// A prepared file leaves the list: asked for, dropped or unregistered (s_loadMutex held)
++bool forget_prepared(uint64_t id) noexcept {
++  const auto it = std::find_if(s_preparedIds.begin(), s_preparedIds.end(),
++                               [id](const PreparedFile& file) { return file.id == id; });
++  if (it == s_preparedIds.end()) {
++    return false;
++  }
++  s_preparedBytes -= std::min(s_preparedBytes, it->bytes);
++  s_preparedIds.erase(it);
++  return true;
++}
++
++// The file for a texture the game has just read: queued unless it is on the GPU, decoded or queued already
++void look_up_prepared(const aurora::texture::TextureInMemory& texture) noexcept {
++  GXTexObj_ obj;
++  obj.data = texture.data;
++  obj.mWidth = texture.width;
++  obj.mHeight = texture.height;
++  obj.mFormat = texture.format;
++  auto key = build_source_key_base(obj);
++  if (key.hasTlut) {
++    key.tlutHash = compute_referenced_tlut_hash(obj, {static_cast<const uint8_t*>(texture.tlut),
++                                                      texture.tlut != nullptr ? size_t{texture.tlutEntries} * 2 : 0})
++                       .value_or(0);
++  }
++  std::optional<ReplacementEntry> entry;
++  bool ready = false;
++  {
++    std::lock_guard lk(s_registryMutex);
++    if (const auto found = find_source_replacement_key_locked(key)) {
++      if (const auto* selected = find_selected_entry_locked(*found);
++          selected != nullptr && selected->kind == EntryKind::File && !s_failedIds.contains(selected->id)) {
++        const auto cache = s_cacheByKey.find(*found);
++        ready = cache != s_cacheByKey.end() && cache->second.id == selected->id;
++        if (!ready) {
++          entry = *selected;
++        }
++      } else {
++        ready = true;  // not a file, or one that can't be read: nothing to prepare
++      }
++    }
++  }
++  std::lock_guard lk(s_loadMutex);
++  if (entry) {
++    if (!s_loadDone.contains(entry->id) && s_loadWanted.insert(entry->id).second) {
++      s_prepareQueue.push_back({.id = entry->id, .entry = std::move(*entry)});
++    }
++  } else if (!ready && s_unprepared.size() < 4096) {
++    s_unprepared.push_back(texture.tag);
++  }
++}
++
+ void loader_thread() noexcept {
+   for (;;) {
+     LoadJob job;
++    bool ahead = false;  // not drawn yet when its turn came
++    std::optional<aurora::texture::TextureInMemory> texture;
+     {
+       std::unique_lock lk(s_loadMutex);
+-      s_loadWake.wait(lk, [] { return s_loadersStop || !s_loadQueue.empty(); });
++      s_loadWake.wait(lk, [] {
++        return s_loadersStop || !s_loadQueue.empty() || !s_prepareTextures.empty() || !s_prepareQueue.empty();
++      });
+       if (s_loadersStop) {
+         return;
+       }
+-      job = std::move(s_loadQueue.front());
+-      s_loadQueue.pop_front();
++      if (!s_loadQueue.empty()) {
++        job = std::move(s_loadQueue.front());
++        s_loadQueue.pop_front();
++      } else if (!s_prepareTextures.empty()) {
++        texture = s_prepareTextures.front();
++        s_prepareTextures.pop_front();
++      } else {
++        job = std::move(s_prepareQueue.front());
++        s_prepareQueue.pop_front();
++        ahead = true;
++      }
++    }
++    if (texture) {
++      look_up_prepared(*texture);
++      continue;
+     }
+     const auto start = std::chrono::steady_clock::now();
+     DecodedFile result{.image = load_file_replacement(job.entry)};
+     const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+-    if (result.image && s_stageLarge) {
++    if (result.image && s_stageLarge && !ahead) {  // (the one staging buffer is for a texture that is drawn now)
+       const auto stage = std::chrono::steady_clock::now();
+       result.staging = stage_large_image(*result.image);
+       if (s_traceReplacements && result.staging)
+         std::fprintf(stderr, "[hd-stage] id=%llu ms=%.2f\n", static_cast<unsigned long long>(job.id),
+                      std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - stage).count());
+     }
++    bool asked = false;
+     {
+       std::lock_guard lk(s_loadMutex);
++      asked = s_askedWhileDecoding.erase(job.id) != 0;
+       // Dropped by a clear or unregister while decoding: nothing waits for it
+       if (s_loadWanted.erase(job.id) != 0) {
++        const uint64_t bytes = result.image ? result.image->data.size() : 0;
+         s_loadDone.emplace(job.id, std::move(result));
++        if (ahead && !asked) {
++          ++s_preparedCount;
++          s_preparedIds.push_back({.id = job.id, .bytes = bytes});
++          s_preparedBytes += bytes;
++          while (s_preparedBytes > s_preparedLimit && !s_preparedIds.empty()) {
++            const uint64_t oldest = s_preparedIds.front().id;
++            forget_prepared(oldest);
++            s_loadDone.erase(oldest);
++            ++s_preparedDropped;
++          }
++        }
+       }
+       s_loadMsTotal += ms;
+       s_loadMsMax = std::max(s_loadMsMax, ms);
+     }
+     if (s_traceReplacements)
+-      std::fprintf(stderr, "[hd-decode] id=%llu ms=%.2f\n", static_cast<unsigned long long>(job.id), ms);
+-    s_loadGeneration.fetch_add(1, std::memory_order_release);
++      std::fprintf(stderr, "[hd-decode] id=%llu ms=%.2f%s\n", static_cast<unsigned long long>(job.id), ms,
++                   ahead ? " ahead" : "");
++    // The texture caches look again, unless nobody has drawn this one yet
++    if (!ahead || asked) {
++      s_loadGeneration.fetch_add(1, std::memory_order_release);
++    }
++  }
++}
++
++// (s_loadMutex held)
++void start_loaders() {
++  if (!s_loaders.empty()) {
++    return;
++  }
++  s_loadersStop = false;
++  const unsigned threads = std::clamp(std::thread::hardware_concurrency() / 4, 1u, 2u);
++#if defined(__linux__)
++  cpu_set_t creator;
++  const bool pinned = sched_getaffinity(0, sizeof(creator), &creator) == 0 &&
++                      CPU_COUNT(&creator) < cpu_count();
++  if (pinned) {
++    Log.info("texture_replacement: loader threads off the {} core(s) of the thread that started them",
++             CPU_COUNT(&creator));
++  }
++#endif
++  for (unsigned i = 0; i < threads; ++i) {
++#if defined(__linux__)
++    s_loaders.emplace_back([pinned, creator] {
++      if (pinned) {
++        set_loader_affinity(creator);
++      }
++      loader_thread();
++    });
++#else
++    s_loaders.emplace_back(loader_thread);
++#endif
+   }
+ }
+ 
+@@ -988,44 +1133,49 @@
+ std::optional<DecodedFile> take_loaded_file(const ReplacementEntry& entry) {
+   std::lock_guard lk(s_loadMutex);
+   if (const auto it = s_loadDone.find(entry.id); it != s_loadDone.end()) {
++    const uint64_t bytes = it->second.image ? it->second.image->data.size() : 0;
++    if (s_frameUploadBytes != 0 && bytes > s_uploadBytesPerFrame - std::min(s_frameUploadBytes, s_uploadBytesPerFrame)) {
++      s_uploadsLeft = true;
++      return std::nullopt;
++    }
++    s_frameUploadBytes += bytes;
+     auto result = std::move(it->second);
+     s_loadDone.erase(it);
++    if (forget_prepared(entry.id)) {
++      ++s_preparedUsed;
++    }
+     return result;
+   }
+   if (s_loadWanted.insert(entry.id).second) {
+-    if (s_loaders.empty()) {
+-      s_loadersStop = false;
+-      const unsigned threads = std::clamp(std::thread::hardware_concurrency() / 4, 1u, 2u);
+-#if defined(__linux__)
+-      cpu_set_t creator;
+-      const bool pinned = sched_getaffinity(0, sizeof(creator), &creator) == 0 &&
+-                          CPU_COUNT(&creator) < cpu_count();
+-      if (pinned) {
+-        Log.info("texture_replacement: loader threads off the {} core(s) of the thread that started them",
+-                 CPU_COUNT(&creator));
+-      }
+-#endif
+-      for (unsigned i = 0; i < threads; ++i) {
+-#if defined(__linux__)
+-        s_loaders.emplace_back([pinned, creator] {
+-          if (pinned) {
+-            set_loader_affinity(creator);
+-          }
+-          loader_thread();
+-        });
+-#else
+-        s_loaders.emplace_back(loader_thread);
+-#endif
+-      }
+-    }
++    start_loaders();
+     s_loadQueue.push_back({.id = entry.id, .entry = entry});
+     s_loadWake.notify_one();
++  } else if (const auto it = std::find_if(s_prepareQueue.begin(), s_prepareQueue.end(),
++                                          [&](const LoadJob& job) { return job.id == entry.id; });
++             it != s_prepareQueue.end()) {
++    s_loadQueue.push_back(std::move(*it));  // drawn before its turn came: now it is urgent
++    s_prepareQueue.erase(it);
++    s_loadWake.notify_one();
++  } else {
++    s_askedWhileDecoding.insert(entry.id);
+   }
+   return std::nullopt;
+ }
+ 
++// (s_loadMutex held)
++void clear_prepared() noexcept {
++  s_prepareTextures.clear();
++  s_prepareQueue.clear();
++  s_preparedIds.clear();
++  s_unprepared.clear();
++  s_askedWhileDecoding.clear();
++  s_preparedBytes = 0;
++  s_preparedCount = s_preparedUsed = s_preparedDropped = 0;
++}
++
+ void drop_loads() noexcept {
+   std::lock_guard lk(s_loadMutex);
++  clear_prepared();
+   s_loadQueue.clear();
+   s_loadWanted.clear();
+   s_loadDone.clear();
+@@ -1037,12 +1187,16 @@
+   s_loadWanted.erase(id);
+   s_loadDone.erase(id);
+   std::erase_if(s_loadQueue, [id](const LoadJob& job) { return job.id == id; });
++  std::erase_if(s_prepareQueue, [id](const LoadJob& job) { return job.id == id; });
++  forget_prepared(id);
+ }
+ 
+ void stop_loaders() noexcept {
+   {
+     std::lock_guard lk(s_loadMutex);
+     s_loadersStop = true;
++    s_loadersClosed = true;
++    clear_prepared();
+     s_loadQueue.clear();
+     s_loadWanted.clear();
+     s_loadDone.clear();
+@@ -1336,6 +1490,25 @@
+   clear_static_texture_cache();
+ }
+ 
++void prepare_replacements(std::span<const TextureInMemory> textures, uint64_t waitingBytes) {
++  if (textures.empty() || s_syncReplacements) {
++    return;
++  }
++  std::lock_guard lk(s_loadMutex);
++  if (s_loadersClosed) {
++    return;
++  }
++  s_preparedLimit = waitingBytes;
++  start_loaders();
++  s_prepareTextures.insert(s_prepareTextures.end(), textures.begin(), textures.end());
++  s_loadWake.notify_all();
++}
++
++std::vector<uint32_t> take_unprepared() {
++  std::lock_guard lk(s_loadMutex);
++  return std::exchange(s_unprepared, {});
++}
++
+ ReplacementGroup load_replacement_directory(const std::filesystem::path& root, ReplacementOptions options) {
+   ReplacementGroup group;
+   if (root.empty() || !ensure_directory(root)) {
+@@ -1417,6 +1590,10 @@
+       .loadMsMax = s_loadMsMax,
+       .uploadMsTotal = s_uploadMsTotal,
+       .uploadMsMax = s_uploadMsMax,
++      .prepared = s_preparedCount,
++      .preparedUsed = s_preparedUsed,
++      .preparedDropped = s_preparedDropped,
++      .preparedBytes = s_preparedBytes,
+   };
+ }
+ 
+@@ -1424,7 +1601,17 @@
+ } // namespace aurora::texture
+ 
+ namespace aurora::gfx::texture_replacement {
+-void initialize() noexcept {}
++void initialize() noexcept {
++  std::lock_guard lk(s_loadMutex);
++  s_loadersClosed = false;
++}
++
++void begin_frame() noexcept {
++  s_frameUploadBytes = 0;
++  if (std::exchange(s_uploadsLeft, false)) {
++    s_loadGeneration.fetch_add(1, std::memory_order_release);  // the ones left over are looked up again
++  }
++}
+ 
+ void shutdown() noexcept {
+   stop_loaders();
+diff --git a/GXRuntime/graphics/aurora/lib/gfx/texture_replacement.hpp b/GXRuntime/graphics/aurora/lib/gfx/texture_replacement.hpp
+--- a/GXRuntime/graphics/aurora/lib/gfx/texture_replacement.hpp
++++ b/GXRuntime/graphics/aurora/lib/gfx/texture_replacement.hpp
+@@ -6,6 +6,7 @@
+ namespace aurora::gfx::texture_replacement {
+ void initialize() noexcept;
+ void shutdown() noexcept;
++void begin_frame() noexcept;  // render thread, before a picture is recorded
+ void register_tlut(const GXTlutObj* obj, const void* data, GXTlutFmt format, uint16_t entries) noexcept;
+ void load_tlut(const GXTlutObj* obj, uint32_t idx) noexcept;
+ // nullopt with *pending set: the replacement's file is decoding on a loader thread; draw the game's

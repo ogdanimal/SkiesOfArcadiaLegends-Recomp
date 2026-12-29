@@ -3256,6 +3256,7 @@ void MenuApplyGame()
   }();
   (void)s_pack_read;
   VideoHdTextures(s_texture_pack && Get(HD_TEXTURES) != 0);
+  HdTexturesAhead();
   static const bool s_env_vsync = std::getenv("SKIES_VSYNC") != nullptr;
   // SKIES_VSYNC_AUTO=1 (a trial): while the player hasn't chosen (no VSync in GFX.ini), by the screen's rate
   static const bool s_vsync_auto = [] {

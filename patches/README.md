@@ -147,6 +147,7 @@ git -C lib/ModernGekko/vendor/dolphin apply ../../../../patches/recompcore-auror
 git -C lib/ModernGekko/vendor/dolphin apply ../../../../patches/recompcore-android-item-drops.patch
 git -C lib/ModernGekko/vendor/dolphin apply ../../../../patches/recompcore-android-world-view.patch
 git -C lib/ModernGekko/vendor/dolphin apply ../../../../patches/recompcore-android-text-font.patch
+git -C lib/ModernGekko/vendor/dolphin apply ../../../../patches/recompcore-aurora-textures-ahead.patch
 git -C lib/ModernGekko/vendor/dolphin apply ../../../../patches/recompcore-android-second-start.patch
 git -C lib/ModernGekko/vendor/dolphin/DolRecomp apply ../../../../../patches/dolrecomp-mtmsr-entry.patch
 git -C lib/ModernGekko/vendor/dolphin/DolRecomp apply ../../../../../patches/dolrecomp-gather-pipe.patch
@@ -330,6 +331,7 @@ target, not by `ninja dolrecomp`.
 | `recompcore-android-item-drops.patch` | `skies/SkiesSettingsPanel.kt`: the Gameplay page's row Item drops, as in the launcher; only for the emulator-free game (the older engine doesn't know the setting) | The same setting on every platform |
 | `recompcore-android-world-view.patch` | `skies/SkiesSettingsPanel.kt`: the Gameplay page's row World map view, only for the emulator-free game | The same setting on every system |
 | `recompcore-android-text-font.patch` | `skies/SkiesSettingsPanel.kt`: the Language page's row Text font, only for the emulator-free game | The same setting on every system |
+| `recompcore-aurora-textures-ahead.patch` | `graphics/aurora`: `prepare_replacements`, files of a texture pack decoded before their texture is drawn; at most 16 MB of them go to the GPU in one picture | The pack's textures are there as a place or a fight opens, and don't all arrive in one picture (`standalone/src/hd_textures.cpp`) |
 | `recompcore-android-second-start.patch` | `skies/SkiesGame.kt` `takeStartAgain`, `SkiesLauncherActivity.kt` `onResume`: a game that was opened while its last process was still ending is started again, in a new process (`SkiesGameActivity.waitForLastGame`) | It closed at once, without a word |
 | `recompcore-module-sine-counters.patch` | `module-template/module.exports`: the Linux and Android modules show `skies_sine_counters` and `skies_vertices_counters` too, which the host logs (`[sine]`, `[vertices]`, `standalone/module/sine.cpp`) |
 | `highlytheoretical-dsp-shift-wrap.patch` | `lib/HighlyTheoretical/Core/yam.c` `dsp_sample_interpret`: the shifter's SHIFT 2 / 3 output wrapped to 24 bits (sign-extended), as MAME's SCSP / AICA DSP; SHIFT 0 / 1 already saturated | Issue #26: the Dreamcast music's level stuck (a constant -9830 on both channels in the reporter's video) in some songs since the reverb (v0.80): an unwrapped value past 24 bits stayed in the reverb's feedback. Both builds. |
