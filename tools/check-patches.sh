@@ -45,7 +45,7 @@ git -C "$R/mg" apply "$P/moderngekko-launcher-item-drops.patch"
 git -C "$R/mg" apply "$P/moderngekko-launcher-world-view.patch"
 git -C "$R/mg" apply "$P/moderngekko-launcher-text-font.patch"
 for p in $(grep -v '^#' "$P/recompcore.series"); do git -C "$R/mg/vendor/dolphin" apply "$P/recompcore-$p.patch"; done
-for p in mtmsr-entry gather-pipe llvm-cpu win64-sjlj-frame coff-uwtable halfword-byterev macho-sections fast-fp no-reservations usual-floats profile-guard fewer-questions preserve-none; do
+for p in mtmsr-entry gather-pipe llvm-cpu win64-sjlj-frame coff-uwtable halfword-byterev macho-sections fast-fp no-reservations usual-floats profile-guard fewer-questions preserve-none profile-once; do
   git -C "$R/mg/vendor/dolphin/DolRecomp" apply "$P/dolrecomp-$p.patch"
 done
 git -C "$R/ht" apply "$P/highlytheoretical-dsp-shift-wrap.patch"

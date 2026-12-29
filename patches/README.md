@@ -166,6 +166,7 @@ git -C lib/ModernGekko/vendor/dolphin/DolRecomp apply ../../../../../patches/dol
 git -C lib/ModernGekko/vendor/dolphin/DolRecomp apply ../../../../../patches/dolrecomp-profile-guard.patch
 git -C lib/ModernGekko/vendor/dolphin/DolRecomp apply ../../../../../patches/dolrecomp-fewer-questions.patch
 git -C lib/ModernGekko/vendor/dolphin/DolRecomp apply ../../../../../patches/dolrecomp-preserve-none.patch
+git -C lib/ModernGekko/vendor/dolphin/DolRecomp apply ../../../../../patches/dolrecomp-profile-once.patch
 git -C lib/HighlyTheoretical apply ../../patches/highlytheoretical-dsp-shift-wrap.patch
 git -C lib/HighlyTheoretical apply ../../patches/highlytheoretical-lpf-precision.patch
 ```
@@ -354,6 +355,7 @@ target, not by `ninja dolrecomp`.
 | `dolrecomp-profile-guard.patch` | With `--profile-use` the generator stops when a function lost its speed profile (hash mismatch) or isn't in the profile at all, and names each. Such an object never goes into the cache. `generated.c` says `// speed profile: every function`, `none` or `N functions without`. `DOLRECOMP_LOST_PROFILES=allow`: goes on, still names them | LLVM only warns about the first, in a log nobody reads, and says nothing about the second; a piece from the cache wasn't mentioned again. Such functions are only slower |
 | `dolrecomp-fewer-questions.patch` | Two switches for the generator, both off: the same code as without. `DOLRECOMP_LLVM_FP=kept`: "floating point allowed?" isn't asked again after an ordinary load or store. `DOLRECOMP_LLVM_PIPE=first`: a store at a register - 0x8000 asks for the write-gather pipe before main memory, where the speed profile says so. New `question_pass.cpp`; `generated.c` says `// questions: ...` | Both questions stand in front of hundreds of thousands of instructions a picture. Not measured |
 | `dolrecomp-preserve-none.patch` | `DOLRECOMP_LLVM_CALLS=preserve-none`: the generated bodies call each other with LLVM's `preserve_none` (no register is kept) and not `fastcc`; `generated.c` says so (`// calls: preserve-none`) and the link scripts read it. Off unless set; the output is then as before. LLVM 20 or 21 | A body that ends in a tail call puts registers aside that nobody needs any more: counted 5% of the instructions on ARM64 and Linux, 7.5 to 8% on Windows. Assembly and C++ beside the generated code: `standalone/module/parts.h` |
+| `dolrecomp-profile-once.patch` | `src/app/pipeline.c`: the speed profile goes into the objects' cache names as one number, made once a run | Each of the 5,000 to 6,000 parts of a disc read and hashed the whole profile (23 MB) anew: about 127 GB and 4 to 5 minutes. The objects are the same; their names in the cache change once |
 
 None of these change behaviour when mods are loaded, except that LLVM regions now enter natively
 when no mod intercepts them (the intended DolRecomp semantics).

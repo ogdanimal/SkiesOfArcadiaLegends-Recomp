@@ -1,0 +1,50 @@
+diff --git a/src/app/pipeline.c b/src/app/pipeline.c
+index 13b3688..a983d65 100644
+--- a/src/app/pipeline.c
++++ b/src/app/pipeline.c
+@@ -235,18 +235,36 @@ static u64 hash_bytes(u64 hash, const void* data, size_t size) {
+     return hash;
+ }
+ 
++// [Skies] A file's own number, made once a run: every job of a run mixes in the same speed profile, and that is 23 MB. The
++// jobs' numbers are made one after the other, before the workers start.
++static u64 file_number(const char* path) {
++    static char* known = NULL;
++    static u64 number = 0;
++    if (known && strcmp(known, path) == 0)
++        return number;
++    number = 1469598103934665603ull;
++    FILE* file = fopen(path, "rb");
++    if (file) {
++        unsigned char bytes[4096];
++        size_t count;
++        while ((count = fread(bytes, 1, sizeof(bytes), file)) != 0)
++            number = hash_bytes(number, bytes, count);
++        fclose(file);
++    } else {
++        number = hash_bytes(number, path, strlen(path));
++    }
++    free(known);
++    known = (char*)malloc(strlen(path) + 1u);
++    if (known)
++        strcpy(known, path);
++    return number;
++}
++
+ static u64 hash_file_contents(u64 hash, const char* path) {
+     if (!path || !path[0])
+         return hash;
+-    FILE* file = fopen(path, "rb");
+-    if (!file)
+-        return hash_bytes(hash, path, strlen(path));
+-    unsigned char bytes[4096];
+-    size_t count;
+-    while ((count = fread(bytes, 1, sizeof(bytes), file)) != 0)
+-        hash = hash_bytes(hash, bytes, count);
+-    fclose(file);
+-    return hash;
++    const u64 number = file_number(path);
++    return hash_bytes(hash, &number, sizeof(number));
+ }
+ 
+ static u64 llvm_job_hash(const LLVMChunkJob* job) {
