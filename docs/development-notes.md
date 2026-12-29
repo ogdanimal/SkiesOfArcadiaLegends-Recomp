@@ -6379,6 +6379,7 @@ imitated there: `MODERNGEKKO_NO_FMA3=1`, and FMA and AVX2 off in glibc. Medians.
 - Log, at each change: `[map] draw distance: far (2250)`.
 
 ## Two questions fewer in the generated code (2026-12-29, off)
+- FP's mark holds the MSR's value, not the comparison: with a second user of the comparison LLVM keeps `!=` before it reads the speed profile, and the check number no longer fits (76 of 136 objects lost it on a laptop; PIPE and the calls 0). **[not run]** in this form.
 - `patches/dolrecomp-fewer-questions.patch`. **[not run]:** no compiler, no module, no time.
 - `DOLRECOMP_LLVM_FP=kept`: once a block has asked whether floating point is allowed, an ordinary load or store doesn't make it ask again. `mtmsr`, `rfi`, calls and the interpreter still do.
   **Rule:** a host hook for reads and writes outside memory must never clear that MSR bit.

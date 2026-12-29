@@ -306,7 +306,7 @@ diff --git a/src/backend/llvm/question_pass.cpp b/src/backend/llvm/question_pass
 new file mode 100644
 --- /dev/null
 +++ b/src/backend/llvm/question_pass.cpp
-@@ -0,0 +1,197 @@
+@@ -0,0 +1,213 @@
 +#include "backend/llvm/question_pass.h"
 +#include "backend/llvm/llvm_backend.h"
 +
@@ -365,11 +365,27 @@ new file mode 100644
 +  return -1;
 +}
 +
++// The successor `branch` takes when `msr` allows floating point; -1 when it
++// asks something else, or another MSR.
++int wayWhenAllowed(const BranchInst *branch, Value *msr) {
++  using namespace PatternMatch;
++  if (!branch || !branch->isConditional() ||
++      branch->getSuccessor(0) == branch->getSuccessor(1))
++    return -1;
++  auto *compare = dyn_cast<ICmpInst>(branch->getCondition());
++  if (!compare || !compare->isEquality() ||
++      !match(compare->getOperand(0),
++             m_And(m_Specific(msr), m_SpecificInt(APInt(32, kFPAllowed)))) ||
++      !match(compare->getOperand(1), m_Zero()))
++    return -1;
++  return compare->getPredicate() == ICmpInst::ICMP_NE ? 0 : 1;
++}
++
 +// The mark says the answer is yes: the jump behind it always goes one way.
 +bool keepAnswer(CallInst *known) {
 +  BasicBlock *block = known->getParent();
 +  auto *own = dyn_cast<BranchInst>(block->getTerminator());
-+  const int yes = wayWhen(own, known->getArgOperand(0));
++  const int yes = wayWhenAllowed(own, known->getArgOperand(0));
 +  if (yes < 0)
 +    return false;
 +  own->getSuccessor(1 - yes)->removePredecessor(block);
@@ -508,7 +524,7 @@ diff --git a/src/backend/llvm/question_pass.h b/src/backend/llvm/question_pass.h
 new file mode 100644
 --- /dev/null
 +++ b/src/backend/llvm/question_pass.h
-@@ -0,0 +1,38 @@
+@@ -0,0 +1,39 @@
 +#ifndef DOLRECOMP_LLVM_QUESTION_PASS_H
 +#define DOLRECOMP_LLVM_QUESTION_PASS_H
 +
@@ -525,12 +541,13 @@ new file mode 100644
 +bool pipeFirst();
 +
 +// Marks the emitter leaves; the flow stays the one the profile was made for.
-+//   known(i1 allowed)              the answer here is yes
++//   known(i32 msr)                 this MSR allows floating point
 +//   ask(i32 address, i32 number)   before a store's first question
 +//   here(i32 address, i32 number, i1 page)   before its question for the pipe
 +inline constexpr char kKnownMark[] = "dolrecomp.fp.known";
 +inline constexpr char kPipeAskMark[] = "dolrecomp.pipe.ask";
 +inline constexpr char kPipeHereMark[] = "dolrecomp.pipe.here";
++inline constexpr unsigned kFPAllowed = 1u << 13; // the MSR's bit
 +// The pipe's page, an effective address
 +inline constexpr unsigned kPipePageMask = 0xFFFFF000u, kPipePage = 0xCC008000u;
 +
@@ -579,16 +596,18 @@ diff --git a/src/backend/llvm/special_instructions.cpp b/src/backend/llvm/specia
  
  #include <llvm/ADT/SmallVector.h>
  #include <llvm/IR/Constants.h>
-@@ -72,6 +73,8 @@ Value *FunctionEmitter::emitFPAvailable(u32 pc) {
+@@ -72,6 +73,10 @@ Value *FunctionEmitter::emitFPAvailable(u32 pc) {
    BasicBlock *fast = builder_.GetInsertBlock();
    BasicBlock *good = BasicBlock::Create(context_, "fp_ok", function_);
    BasicBlock *cold = BasicBlock::Create(context_, "fp_check", function_);
++  // The MSR and not `enabled`: with a second user of the comparison LLVM can't
++  // turn it round (!= to ==, both ways swapped) before it reads the profile
 +  if (fp_held_)
-+    markQuestion(kKnownMark, {enabled});
++    markQuestion(kKnownMark, {msr});
    builder_.CreateCondBr(enabled, good, cold);
    builder_.SetInsertPoint(cold);
    materialize(pc);
-@@ -100,6 +103,7 @@ Value *FunctionEmitter::emitFPAvailable(u32 pc) {
+@@ -100,6 +105,7 @@ Value *FunctionEmitter::emitFPAvailable(u32 pc) {
    checked->addIncoming(ConstantInt::getTrue(context_), fast);
    checked->addIncoming(available, reload);
    fp_available_checked_ = true;
