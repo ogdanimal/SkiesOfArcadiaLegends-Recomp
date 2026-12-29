@@ -6180,10 +6180,15 @@ InterpHandoff InterpFrameEndGame()
     limited = s_audio_pressure.Frame(now, std::chrono::duration_cast<std::chrono::microseconds>(
                                                ThrottleIdle()).count());
     static bool was_limited = false;
-    if (limited != was_limited)
-      Log("[interp] in-betweens %s the sound at %.3f s (%u frames, %lld us to spare)\n",
-          limited ? "off for" : "on again after", static_cast<double>(g_cycles) / CPU_HZ, s_audio_pressure.age,
-          static_cast<long long>(s_audio_pressure.spare_us));
+    // (LogLater: the game is late just now)
+    if (limited && !was_limited)
+      LogLater("[interp] in-betweens off for the sound at %.3f s (%d ms of sound left, %.1f ms late)\n",
+               static_cast<double>(g_cycles) / CPU_HZ, s_audio_pressure.low_queue_ms,
+               static_cast<double>(s_audio_pressure.low_late_us) / 1000);
+    else if (was_limited && !limited)
+      LogLater("[interp] in-betweens on again after the sound at %.3f s (%u frames, %lld us to spare)\n",
+               static_cast<double>(g_cycles) / CPU_HZ, s_audio_pressure.age,
+               static_cast<long long>(s_audio_pressure.spare_us));
     was_limited = limited;
   }
   else

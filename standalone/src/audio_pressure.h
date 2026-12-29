@@ -34,6 +34,8 @@ struct AudioPressure
   unsigned lone_hold = 4;
   bool lone = false;
   std::int64_t stop_us = 0;  // the last frame with pressure
+  int low_queue_ms = 0;  // what set the pressure off, for the log
+  std::int64_t low_late_us = 0;
 
   void Reset()
   {
@@ -59,7 +61,12 @@ struct AudioPressure
     // A lone low reading is common just before a pair of pushes. Act on
     // consecutive pressure or one critical miss without waiting another frame.
     const bool pressure = queue_ms <= 24 && late_us >= 12000;
-    low |= (previous_low && pressure) || (queue_ms <= 12 && late_us >= 20000);
+    if (!low && ((previous_low && pressure) || (queue_ms <= 12 && late_us >= 20000)))
+    {
+      low = true;
+      low_queue_ms = queue_ms;
+      low_late_us = late_us;
+    }
     previous_low = pressure;
     recovered &= queue_ms >= 24 && (late_us < 16000 || queue_ms >= 36);
   }

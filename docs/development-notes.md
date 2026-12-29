@@ -4441,7 +4441,7 @@ what attacks wait for (*Attacks without a freeze on every platform*, at the end)
   copies, a million slices). Boss fight at 4x on the Deck, two runs each: 16 and 13 ms of sound missing without it, 12
   and 7 with it, at 2.8x and 2.9x.
 - **The cost:** `SKIES_INTERP_AUDIO` stops the in-between pictures while the sound queue runs low, so 60 fps turns
-  into 30 for a while. The log says when: `[interp] in-betweens off for the sound at ...` and `on again after ...`.
+  into 30 for a while. The log says when: `[interp] in-betweens off for the sound at ...` and `on again after ...`. The first gives how much sound was left and how late the game was.
   Without 4 ms a frame to spare it tries again after 30 frames, and after 90 when such a try failed within the
   last ten seconds (v0.95: always 90, so the one hitch of a map loading cost three seconds of 60 fps). `SKIES_INTERP_AUDIO_RETRY=90`
   is the old way; `tools/sa-audio-pressure-test.cpp` tests the rule.
