@@ -3139,6 +3139,8 @@ void MenuApplyGame()
     Log("[menu] resolution %s\n", scale > 0 ? (std::to_string(scale) + "x").c_str() : "the window's");
     VideoPost([scale] { VISetFrameBufferScale(static_cast<float>(scale)); });
   }
+  if (unsigned lines = 0; scale > 0 || VideoSurfaceSize(nullptr, &lines))
+    SharpText(scale > 0 ? static_cast<u32>(scale) * 480 : lines);
   // Anti-aliasing, texture filtering, anisotropy and scaling: live in Aurora (fork 0038)
   const int msaa = MsaaRunning(Get(MSAA));
   if (msaa != s_applied_msaa)

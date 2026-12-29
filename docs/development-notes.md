@@ -6237,3 +6237,11 @@ imitated there: `MODERNGEKKO_NO_FMA3=1`, and FMA and AVX2 off in glibc. Medians.
 - A number that is neither zero nor between 2^-40 and 2^40, or a sum that x86 might round differently, takes the whole go back; the module does it.
 - `SKIES_REVERB_LOOP=0`: off; `=verify`: each go against the module's own. Log at the end: `[reverbloop]`.
 - **[not run]** yet.
+
+## Sharp letters without a texture pack, a trial (`sharp_text.cpp`, issue 29, 2026-12-29)
+- The game writes its text with pictures of 24x24 points from `FontData`, two narrow letters in each. `SKIES_SHARP_TEXT=1` draws the same letters from the program's own font (DejaVu Sans) for the picture's height,
+  `=2` to `=10` at that many times the size, and hands them to Aurora's texture replacement, below a texture pack's. Off without it.
+- Each letter stands where the game's stands in its box of 12x24, so widths and line breaks stay. Only the narrow letters; only the three discs' own `FontData` (by hash), as a translation's may hold other signs.
+- Not reached: painted texts (the command wheel, headings of the camp menu, the big damage digits), kana and kanji.
+- To find out: the look in play, and what the search for replacements costs on a phone. The log: `[letters]`.
+- **[not run]** yet.

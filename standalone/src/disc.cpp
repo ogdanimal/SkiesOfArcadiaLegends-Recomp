@@ -477,6 +477,20 @@ const u8* DiscHeader()
   return s_boot.data();
 }
 
+bool DiscFile(std::string_view name, std::vector<u8>& out)
+{
+  for (const Extent& e : s_extents)
+  {
+    if (!e.data.empty() || std::filesystem::path(e.path).filename().string() != name)
+      continue;
+    out.assign(static_cast<size_t>(std::min<u64>(e.size, e.on_disk)), 0);
+    std::ifstream file(e.path, std::ios::binary);
+    file.read(reinterpret_cast<char*>(out.data()), static_cast<std::streamsize>(out.size()));
+    return static_cast<size_t>(file.gcount()) == out.size();
+  }
+  return false;
+}
+
 bool DiscRunsAsNtsc()
 {
   return s_boot[3] != 'P' || std::memcmp(s_boot.data(), "GEAP8P", 6) == 0;

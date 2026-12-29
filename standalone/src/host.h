@@ -199,6 +199,7 @@ void DiscFightAhead(u32 arena);
 void DiscAhead(const std::vector<std::string>& names, bool first);
 std::string DiscPathAt(u64 offset, u64* place = nullptr);  // the file at a disc offset, relative to the game folder (traces)
 const u8* DiscHeader();  // boot.bin (0x440 bytes)
+bool DiscFile(std::string_view name, std::vector<u8>& out);  // a whole file of the game folder, by its name alone
 // The console region the game boots on: the disc's, except the European game, which runs as an NTSC-U
 // game as in the Dolphin build (SConfig::SetPathsAndGameMetadata): its render mode follows the TV format
 // and only NTSC gives it the 60 Hz mode the port is built for. Its card lives in GC/USA there too.
@@ -438,6 +439,8 @@ std::string TexturesDir();
 bool TexturePackImported();  // something to load in TexturesDir (TexturePackImport::Describe)
 int TexturePackBc7Skipped();  // the pack's BC7 textures when this GPU can't draw them, else 0
 void VideoHdTextures(bool on);
+// Sharp letters without a texture pack (sharp_text.cpp, a trial: SKIES_SHARP_TEXT), for a picture this many lines high
+void SharpText(u32 picture_height);
 void HdTexturesLog();  // video.cpp, every 600 frames: how many are in use
 // --import-texture-pack / --remove-texture-packs: the exit code
 int TexturePackCommand(const std::string& pack, bool remove);
