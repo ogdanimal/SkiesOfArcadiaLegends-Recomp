@@ -6344,6 +6344,7 @@ imitated there: `MODERNGEKKO_NO_FMA3=1`, and FMA and AVX2 off in glibc. Medians.
 - Which screen: with one on, that one. The Deck's own is an upright 800x1280 at the kernel, 1280x800 at the desktop, and the 59.81 Hz there are made up by Xwayland. With more, exactly one must fit by size and rate, and all must be known.
 - No answer (NVIDIA's own driver as it comes, no right to open the card): the pictures go as before, with one line in the log.
 - `SKIES_PRESENT_PACING=1` counts the refreshes between two hand-overs, with every setting of the switch. It is our own word, not the screen's.
+- Display refresh with 2 (Windows as well) makes its pictures at the measured rate, not at the mode's. On a Deck the mode says 59.81 Hz and the screen has 59.998: a picture repeated every 5 seconds, and the place between two refreshes was lost as often, so it gave up within a minute. With 0 and 1 the mode's rate stays.
 - **[not run]**, not compiled either.
 
 ## The deck's flash at the first fight: a longer shader list (`release/initial_pipeline_cache.db`, 2026-12-29)

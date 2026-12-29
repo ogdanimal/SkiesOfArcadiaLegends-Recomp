@@ -2310,7 +2310,7 @@ void AndroidRequestFrameRate(bool high)
 }
 #endif
 
-// A refresh, from the display (SDL's mode on the desktop, Choreographer's measured period on Android), at
+// A refresh, from the display (SDL's mode or the clock's measure on the desktop, Choreographer's period on Android), at
 // most [Skies] MaxFrameRate; looked at again every second (the window may move to another display)
 std::chrono::nanoseconds DisplayPeriod()
 {
@@ -2357,6 +2357,26 @@ std::chrono::nanoseconds DisplayPeriod()
       hz = 60.0;  // unknown
     if (cap >= 30 && hz > cap)
       hz = cap;
+#if !defined(__ANDROID__)
+    // With the screen's own clock (screen_clock.h) the rate it measured, or a whole part of it under MaxFrameRate: the
+    // mode's is rounded, and Xwayland makes one up (a Steam Deck's 59.998 Hz reads 59.81). Each time the two are a refresh
+    // apart a picture repeats, and SnapToRefresh has to choose its place again. Only while the pictures have their place
+    // between two refreshes: the right rate alone could keep them at a refresh's edge for minutes.
+    const s64 refresh = s_screen_fits.load(std::memory_order_relaxed) && s_env_hz <= 0.0 ? ScreenPeriod() : 0;
+    bool measured = false;
+    if (refresh > 0)
+    {
+      const double screen = 1e9 / static_cast<double>(refresh);
+      const double part = screen / std::max(1.0, std::round(screen / hz));
+      measured = std::abs(part - hz) < 1.0;
+      if (measured)
+        hz = part;
+    }
+    static bool s_measured = false;
+    if (measured != s_measured)
+      Log("[video] Display refresh takes the %s: %.3f Hz\n", measured ? "screen's measured rate" : "mode's rate", hz);
+    s_measured = measured;
+#endif
     if (std::abs(hz - s_hz) > 1.0)
       Log("[video] the display's rate: %.2f Hz\n", hz);
     s_hz = hz;
