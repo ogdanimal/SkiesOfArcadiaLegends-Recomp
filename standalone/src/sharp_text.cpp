@@ -166,9 +166,9 @@ bool Draw(const stbtt_fontinfo& font, float cap_height, int glyph, const Ink& in
   float tall = (BASE - CAP_TOP) / cap_height, base = BASE;  // points a font unit
   const float wide = std::min(tall, (box - 2 * EDGE) / static_cast<float>(x1 - x0));
   float tail = 1.0f;  // what hangs below the line (g, p, Q, a comma) is made shorter if the box ends first: the game's hang little too
-  if (base - static_cast<float>(y1) * tall < 0.0f)
+  if (y1 <= 0 || base - static_cast<float>(y1) * tall < 0.0f)
   {
-    // (a capital with an accent: as high as the game's)
+    // (a capital with an accent, or a sign wholly below the line: as high as the game's)
     tall = (ink.bottom - ink.top) / static_cast<float>(y1 - y0);
     base = ink.bottom + static_cast<float>(y0) * tall;
   }
@@ -262,7 +262,7 @@ std::shared_ptr<Letters> Make(u32 scale)
         known = &one;
     }
   const auto data = moderngekko::frontend::UiFont(false);
-  stbtt_fontinfo font;
+  stbtt_fontinfo font{};
   int x0, y0, x1, cap = 0;
   if (!known || !stbtt_InitFont(&font, static_cast<const unsigned char*>(data.data), 0) ||
       !stbtt_GetCodepointBox(&font, 'H', &x0, &y0, &x1, &cap) || cap <= 0)
