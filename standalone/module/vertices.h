@@ -21,6 +21,7 @@
 #include <array>
 #include <bit>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 
 #if defined(__aarch64__) || defined(_M_ARM64)
@@ -162,15 +163,24 @@ inline bool Single(double from, float& to)
 }
 
 inline Byte* At(Byte* ram, Word address) { return ram + (address & 0x01ffffffu); }
+// The other byte order (std::byteswap is C++23; the Windows program is built by MSVC, which has no __builtin)
+inline Word Swap(Word v)
+{
+#if defined(_MSC_VER) && !defined(__clang__)
+  return _byteswap_ulong(v);
+#else
+  return __builtin_bswap32(v);
+#endif
+}
 inline Word Get(const Byte* p)
 {
   Word v;
   std::memcpy(&v, p, 4);
-  return __builtin_bswap32(v);
+  return Swap(v);
 }
 inline void Put(Byte* p, Word v)
 {
-  v = __builtin_bswap32(v);
+  v = Swap(v);
   std::memcpy(p, &v, 4);
 }
 inline bool InRam(Word at, Word bytes) { return at >= 0x80003000u && at <= 0x81800000u - 16 && bytes <= 0x81800000u - 16 - at; }
