@@ -668,6 +668,8 @@ int FollowScreenMode()
 #endif
 // PC: the game's speed fits the screen's (main.cpp FollowDisplay), and the pictures come at 30 fps
 std::atomic<bool> s_screen_fits{false}, s_screen_plain{false};
+// The player's V-Sync as the window has it. The settings' lines belong to the game's thread, the video thread asks here
+std::atomic<bool> s_vsync{false};
 
 // A present time moved to a refresh: Choreographer's vsync plus SKIES_VSYNC_OFFSET_MS (10), so a frame always
 // reaches the compositor at the same point of a refresh. Unsnapped, present times that drift across the
@@ -990,7 +992,7 @@ static void FollowScreenCheck()
   double hz = 0.0;
 #if defined(_WIN32)
   const bool all = FollowScreenMode() >= 2;
-  const bool vsync = std::getenv("SKIES_VSYNC") || SettingGet(SettingFile::Gfx, "Hardware", "VSync", 0) != 0;
+  const bool vsync = s_vsync.load(std::memory_order_relaxed);
   const AuroraBackend api = aurora_get_backend();
   SDL_Window* const window = MainWindow();
   if (window && Throttled() && (all || (!vsync && s_screen_plain.load(std::memory_order_relaxed))) &&
@@ -1207,12 +1209,12 @@ bool VideoInit(bool headless)
   if (!w && !h)
     GamescopeWindowSize(window_width, window_height);
 #endif
+  s_vsync.store(std::getenv("SKIES_VSYNC") || SettingGet(SettingFile::Gfx, "Hardware", "VSync", 0) != 0, std::memory_order_relaxed);
   const AuroraBackendConfig config = {
       .app_name = g_window.title.c_str(),
       .window_width = w ? static_cast<unsigned>(std::atoi(w)) : window_width,
       .window_height = h ? static_cast<unsigned>(std::atoi(h)) : window_height,
-      .vsync = std::getenv("SKIES_VSYNC") != nullptr ||
-               SettingGet(SettingFile::Gfx, "Hardware", "VSync", 0) != 0,
+      .vsync = s_vsync.load(std::memory_order_relaxed),
       .allow_texture_dumps = false,
       // Aurora's info lines are a few at startup (OS, CPU, the graphics adapter, API and driver): in every
       // log, so a player's report says which GPU ran the game (issue #32, a laptop with two). Its graphics
@@ -2973,6 +2975,18 @@ void RetraceVideo(std::chrono::steady_clock::time_point wall)
 }
 }  // namespace
 #endif
+
+void VideoSetVsync(bool on)
+{
+#ifdef SKIES_STANDALONE_AURORA
+  VideoPost([on] {
+    s_vsync.store(on, std::memory_order_relaxed);
+    aurora_enable_vsync(on);
+  });
+#else
+  (void)on;
+#endif
+}
 
 // On when the screen is a little faster than the game's fields: then the slow drift between the two costs whole
 // pictures, and a queue of pictures (Fifo) never fills. Not on an equal or slower screen, where the queue would hold

@@ -42,7 +42,6 @@ void aurora_backend_set_overlay(const void* vertices, uint32_t vertex_count, con
                                 uint32_t index_count, const AuroraOverlayCmd* cmds, uint32_t cmd_count,
                                 float display_width, float display_height);
 void aurora_backend_set_overlay_texture(uint32_t id, uint32_t width, uint32_t height, const uint8_t* rgba);
-void aurora_enable_vsync(bool enabled);
 }
 #endif
 
@@ -3275,7 +3274,7 @@ void MenuApplyGame()
   {
     // The window opened with the setting; later changes go to the swap chain
     if (s_applied_vsync >= 0)
-      VideoPost([vsync] { aurora_enable_vsync(vsync != 0); });
+      VideoSetVsync(vsync != 0);
     s_applied_vsync = vsync;
   }
 #endif

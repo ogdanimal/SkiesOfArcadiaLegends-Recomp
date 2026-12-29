@@ -6023,12 +6023,17 @@ imitated there: `MODERNGEKKO_NO_FMA3=1`, and FMA and AVX2 off in glibc. Medians.
 - The first new game patch since v0.95.1: **ws61**, on three discs. 171 words differ from ws60. Rows with the SHA-1s: `patches/game/README.md`.
 - Every part has a section below. **[not run]** = nobody has seen it in a running game yet.
 - A new game patch means new modules (they are made for one DOL) and a new `.dolpatch` for each disc.
+- **[run]**, the state of 28 December, replays of the opening, a fight, a ship battle, and a fight with the world map after it, no fault: Linux, three discs (just before the last change of the black floor's cure); macOS, USA, with the fights on Europe and Japan too;
+  Pocket 5, USA. The Pocket 5 has 10 to 14 short sound gaps in the opening when the logos and the film are skipped, v0.95.5 just as many.
+- **[run]**, speed of that state against v0.95.5, both built on the same machine, a fight with the world map after it at 60 fps, the game's thread for each picture: 3.1 % fewer instructions on the Thor, 3.2 % on the Pocket 5.
+  Cycles: 3.7 % fewer on the Thor, the same on the Pocket 5. So no promise about speed or battery.
 
 ## Six more story shots without a black strip (ws61, 2026-12-28)
 - Six shots in three scenes showed the end of the scenery at the side in widescreen: the throne hall (me230a, four shots), the ship's bridge (me017e) and the
   falling throne hall (me250a). They get a frame of their own now, like the others in `cutscene_shots.c`.
 - The list there is full. The new lines stand in `shots.S`, in the fifth code area, and are asked first.
-- **[run]**, Linux, USA, the values put into the running game by hand: all six look right. **[not run]:** the new game files.
+- **[run]**, Linux, USA, the values put into the running game by hand: all six look right.
+- **[run]**, Linux, the new game files: the strip is gone in all three scenes (USA), and in me230a on Europe and Japan too.
 
 ## The black floor in the Temple of Pyrynn (ws61, issue 19, 2026-12-28)
 - In one shot of me109a a large part of the floor is black. The Moon Crystal's glow is a flat sheet just above the floor. The game places a sheet among the late draws by the
@@ -6039,6 +6044,7 @@ imitated there: `MODERNGEKKO_NO_FMA3=1`, and FMA and AVX2 off in glibc. Medians.
   that lost something: a bright burst in me028c (`40E9340E`, half a second) and a glow in me250a (`1F16A063`, one picture). The scenes were made with the game's own order,
   so it stays everywhere else.
 - **[run]** Linux, USA, every picture against v0.95.5: the floor is there from the third picture after `7A1287F6` on, and `40E9340E`, `1F16A063` and me017h are the same as before.
+- **[run]** Linux, Europe and Japan: the floor is there.
 
 ## Less work for the game in ship battles (ws61, 2026-12-28)
 - `search.c`: the game looks for one joint of a model (where a beam starts, where a hand is) by building every joint on the way. Now a branch that can't hold the joint is
@@ -6047,7 +6053,8 @@ imitated there: `MODERNGEKKO_NO_FMA3=1`, and FMA and AVX2 off in glibc. Medians.
 - `late_tasks.S`: the place of a late draw in the sorted list is found by halving, not from the start. 11,650 places on three discs, 0 differ. Ship battle about 2 % fewer
   cycles, world map 0.5 %.
 - `cutscene_light.S`: in the very first picture of a scene with a camera cut, an actor's shadow took a light direction of 0, 0, 0. It takes the record's now.
-- Cycles aren't time. The speed on a phone is **[not run]**.
+- **[run]** Linux, two ship battles with attacks, old and new game files: 274 of 274 pictures the same (me522a and me550a USA, me550a Europe). me522a Europe: 269 the same, in 5 the command wheel stood one picture apart.
+- Cycles aren't time. The speed of a ship battle on a phone is **[not run]**.
 
 ## A game update without the disc on PC and Mac (2026-12-28)
 - Until now a new game patch asked for the disc again on Windows, Linux and macOS (Android keeps the original).
@@ -6055,7 +6062,9 @@ imitated there: `MODERNGEKKO_NO_FMA3=1`, and FMA and AVX2 off in glibc. Medians.
 - `FromEarlierRelease`: for imports made before that. The new patch's runs are laid over the old release's `main.dol`. `earlier-call` lines in the `.dolpatch` turn calls that only
   an old release had changed back. `output-sha256` decides: if one byte is wrong, the launcher asks for the disc.
 - `tools/mkdolpatch.py --earlier` checks each old release while the patch is made: without the disc from 0.10.0 to 0.95.5, but **not from 0.92.0**, which had changed 11 places that are no calls.
-- **[run]:** `dol_patch_test` and that check, three discs. **[not run]:** the update in the launcher on Windows and on a Mac.
+- **[run]:** `dol_patch_test` and that check, three discs.
+- **[run]**, the launcher on Linux: imports of 0.95.5 and 0.95.0, three discs, saves and settings the same, old save states load. Every release's game file from 0.93.0 to 0.95.5 too. 0.92.0 and a file with changed bytes ask for the disc and stay as they were.
+- **[run]**, from 0.95.5: the launcher on a Mac, the app on a Pocket 5. **[not run]:** Windows.
 - If the disk is full, the launcher says so and keeps the old file.
 
 ## A release takes only its own game module (2026-12-28)
@@ -6071,8 +6080,9 @@ imitated there: `MODERNGEKKO_NO_FMA3=1`, and FMA and AVX2 off in glibc. Medians.
   time began at the loop's top.
 - Now also anywhere inside the three routines (the program alone), and from their first step (`standalone/module/vertices.cpp`, linked into the module like the sine).
 - Slices end where they did, so the game's time doesn't change.
-- **In a test program only**, a PC with FMA: 2 to 5 % less work a picture (town, map, fight, dungeon). In the game: **[not run]**.
-- Checked: all 13 places that call them, three discs, 0 differ. The ARM version is only compiled **[not run]**.
+- **In a test program only**, a PC with FMA: 2 to 5 % less work a picture (town, map, fight, dungeon). How much it saves alone in the game: **[not run]**.
+- Checked: all 13 places that call them, three discs, 0 differ. ARM: 300,000 calls each on two handhelds, three discs, 0 differ.
+- **[run]**, `SKIES_VERTEX_LOOP=verify` in the game, 0 differ: Linux, USA 9.9 million loops and 5.5 million calls, Europe and Japan as well; macOS, three discs; Windows and Android, USA. With `SKIES_VERTEX_LOOP=0` the four replays end with the same numbers.
 - `SKIES_VERTEX_LOOP=verify` runs both ways and counts differences: the first run with new modules. `SKIES_VERTEX_LOOP=0`: the game's own code, the older small loop too.
 - **When a speed profile is recorded:** `SKIES_AFFINE=0 SKIES_SINE=0 SKIES_VERTEX_LOOP=0 SKIES_COPY_LOOP=0`, or the game's own routines are missing from it.
 - **`recompcore-module-sine-counters.patch` changed:** in a working tree take the old one out before the new one goes in (`module-template/module.exports`).
@@ -6107,7 +6117,7 @@ imitated there: `MODERNGEKKO_NO_FMA3=1`, and FMA and AVX2 off in glibc. Medians.
   - Cupil has 16 shapes: all of them before the first fight, then the last one seen.
 - At most 12.5 MB for a fight, on each disc; 6.5 MB in a usual one. If the files are in memory already, nothing is read from the storage.
 - Not reached: the music itself, the voices, the files of an attack later in the fight, and files of our own (Uncensored, Dreamcast).
-- **[run]**, this code outside the game with 46 fights and a made-up slow disk: 1,325 of 2,281 reads weren't in memory, with it 107. **[not run]:** a phone.
+- **[run]**, this code outside the game with 46 fights and a made-up slow disk: 1,325 of 2,281 reads weren't in memory, with it 107. **[not run]:** on a phone whose memory doesn't hold the files yet, the case it was made for.
 - Log: `[ahead] 112 ms for e9901000.mld` from 20 ms on, at most 40 lines: what the game was spared. A `[wait]` line with `disc` in the same place means that it didn't help.
 - `SKIES_FIGHT_AHEAD=0`: off.
 
@@ -6116,7 +6126,7 @@ imitated there: `MODERNGEKKO_NO_FMA3=1`, and FMA and AVX2 off in glibc. Medians.
   missing at every new place.
 - Now the list is prepared again in the background after a change (`pipeline_cache_new_sample_count`), what is on the screen first.
 - After each one the thread rests as long as it took, so it needs at most half a core: 40 to 80 s on a phone, about 7 s on a Deck (calculated).
-- **[run]:** the threads' test, 12 orders of changes, the thread checker without a warning. **[not run]:** the game, a phone.
+- **[run]:** the threads' test, 12 orders of changes, the thread checker without a warning. In the game: below.
 - `AURORA_MSAA_PREPARE=0`: off.
 - **The change itself waits** (`pipeline_cache_prepare_samples`). Taken at once, a Pocket Nova showed about 0.6 s of pictures with missing parts. Taken when only the last pictures' programs
   were there, a Pocket 5 still missed parts in every new scene of the first minute.
@@ -6127,7 +6137,11 @@ imitated there: `MODERNGEKKO_NO_FMA3=1`, and FMA and AVX2 off in glibc. Medians.
   - The menu takes over its values when it closes. So the player gets a message at the begin and at the end, and the row shows the percent when the menu is opened again.
   - While the menu is open the thread rests only a quarter as long (`aurora_set_msaa_hurry`).
   - A game closed before that starts with the new setting: the menu has saved it.
-  - **[run]:** the real file with stand-ins for the graphics, the list we ship, the thread checker without a warning. **[not run]:** the game, a phone.
+  - **[run]:** the real file with stand-ins for the graphics, the list we ship, the thread checker without a warning.
+  - **[run]**, Off to 4x while playing: Pocket 5, three runs with a fight about 5 s after the change: 1,233 of 1,233 made beforehand in about 75 s, 1.00x, no sound gap, no picture with missing parts by the change.
+    Pocket Nova: 1,232 of 1,232 in 59 s. Linux: 1,215 of 1,215, no draw left out.
+  - It costs memory: 642 MB before the change, 812 after it (Pocket 5), as the old setting's programs stay.
+  - **[not run]:** Windows; macOS with this last form (an earlier one, that waited for the pictures' programs only, passed there).
   - Log: `MSAA 4x: 1295 pipelines of 1295 made beforehand, 0 missing, after 235 pictures, ... ms`. `AURORA_MSAA_WAIT=0`: at once. `AURORA_MSAA_WAIT=2`: only what the pictures use, at the latest
     after 300 pictures, the list after the change.
 - **The first start with another setting takes longer once** ("Preparing shaders"): the list we ship fits every setting, but each device's driver has to make its own programs from it. After
@@ -6142,14 +6156,15 @@ imitated there: `MODERNGEKKO_NO_FMA3=1`, and FMA and AVX2 off in glibc. Medians.
 - The game uses only the chance's low byte. The high one keeps the game's own number, so Normal puts everything back, also in a save state. An older version that loads a state from
   the middle of such a fight keeps the raised chances until the area's files are loaded anew.
 - The results screen has room for three different items; a fourth is lost, as in the game.
-- The game's four entries were read from three discs: 664 records, the same on each. `ScaleDrops` was tried with all of them: no item gets rarer. **[not run]:** a fight.
+- The game's four entries were read from three discs: 664 records, the same on each. `ScaleDrops` was tried with all of them: no item gets rarer.
+- **[run]**, Linux, USA, 60 enemies each: Normal 2 items (4.2 expected), More often 21 (20.9), Always 60. On a Mac the items stand on the results screen of a won fight. The row is there in Android's settings. **[not run]:** a save state from the middle of a fight.
 - Log, once a fight while it isn't Normal: `[drops] Always: unit 4: item 240 3% > 76%, item 258 1% > 100%`. The second number counts only when the first roll fails, so 100 % there means 24 %.
   Enemies of one kind share a record and stand there once.
 - **Ship battles (2026-12-29):** a ship has up to three items, each rolled for itself by one of eight rules (list at USA `802E5D50`, EU `802E4A10`, JP `802E5870`): always, 1, 10, 20 or 50 %, our own ship's
   state, or a crew member on duty. `qol::WriteShipDrops` puts the rule nearest to the setting into the four chance places while a ship battle runs, and the game's own list back outside. 45 ships: 50 items are
   sure, 15 need Kalifa or Osman on duty, 13 go by chance. More often and Always differ for one of them.
   - A save state from the middle of a ship battle holds the changed list. An older version that loads it keeps those 13 items frequent until the game is started anew.
-  - Log: `[drops] ship battle, Always: 1% > 100% 10% > 100% 20% > 100% 50% > 100%`. The list was read from three discs. **[not run]** yet.
+  - Log: `[drops] ship battle, Always: 1% > 100% 10% > 100% 20% > 100% 50% > 100%`. The list was read from three discs. **[not run]:** a ship battle with it.
 - Android 7 and 8 use the older engine and have no such row.
 
 ## A speed profile that doesn't fit stops the build (2026-12-28)
@@ -6159,7 +6174,7 @@ imitated there: `MODERNGEKKO_NO_FMA3=1`, and FMA and AVX2 off in glibc. Medians.
 - `DOLRECOMP_LOST_PROFILES=allow` lets it pass on purpose; the names still come. CI ignores the switch (its own cache would hand the slower code on). `NO_PGO=1`: no profile at all.
 - `generated.c` says what it got: `// speed profile: every function`, `N functions without` or `none`. `tools/ci-codegen.sh` stops when that line is missing, so an unpatched generator doesn't pass either.
 - In CI's public log only the number stands, no names.
-- Test: `tools/sa-profile-guard-test.sh`. **[run]** the listening part and the cache part alone, with planted faults. **[not run]:** the whole generator, this test, CI.
+- **[run]:** `tools/sa-profile-guard-test.sh`. The whole generator with fitting profiles, three discs, Linux, macOS and Android: no function without its profile. **[not run]:** the whole generator with an old profile, CI.
 
 ## Mixed letters when a text changes (issue 59, 2026-12-29)
 - Report: above 30 fps, moving the cursor in a shop shows "Nasr eanLaim" for a moment instead of "Nasrean Mail", and wrong numbers and help texts.
@@ -6187,7 +6202,8 @@ imitated there: `MODERNGEKKO_NO_FMA3=1`, and FMA and AVX2 off in glibc. Medians.
   - The place-name sign on the world map, a fight with its results: no difference.
   - Cost with the status page open: 0.5 % more instructions on the video thread.
 - Left: the two arrows beside the tabs stand halfway for one in-between at a tab change (they have no object).
-- **[not run]** Europe, Japan, Windows, Linux, macOS; a text box that opens; the target mark in a fight moved by hand.
+  - The target mark in a fight, moved by hand: right.
+- **[not run]** Europe, Japan, Windows, Linux, macOS; a text box that opens.
 
 ## Sky beside Maramba's gate, a rock that jumps (issue 24, 2026-12-29)
 - Report (v0.95.5, 144 fps): while the camera turns, sky shows beside the town's gate for one picture; at 60 fps not. A rock in the sky jumps.
@@ -6202,7 +6218,8 @@ imitated there: `MODERNGEKKO_NO_FMA3=1`, and FMA and AVX2 off in glibc. Medians.
   - The falling stars (Irnagun), which the rule was made for: 197 pictures the same. In the log of their draws the rule never acted there; what they share comes from the trails.
   - Cost while turning in the town: less than equal runs differ among themselves.
 - A new piece larger than a quarter of its distance still stands at its new place (`MoveNewcomers`): seen only behind the camera.
-- **[not run]** Europe, Japan, Windows, Linux, macOS; a fade in a cutscene.
+- **[run, Windows, USA]** at 60 fps: 441 pictures of the gate and 525 of the rock, 0 differ from a run without the whole rule; `SKIES_INTERP_HALVES=0` brings both faults back. Display refresh at 120: right by eye at five places.
+- **[not run]** Europe, Japan, Linux, macOS; a fade in a cutscene.
 
 ## Less work in our own program (2026-12-29)
 - On a phone in a fight our own library takes about a quarter of the game's thread (Thor, 24.7 %), the main loop 8.6 % and the sound 4.9 % of it.
@@ -6211,7 +6228,9 @@ imitated there: `MODERNGEKKO_NO_FMA3=1`, and FMA and AVX2 off in glibc. Medians.
 - **The cache loop (`cacheloop.h`):** once a picture the game throws its drawing buffer of 1.5 MB out of the data cache: 47,088 turns, 368 dispatches, 1.25 % of the game's thread in that fight. No cache is
   modelled here, so whole dispatches are done at once, as in `copyloop.h`: same registers, cycles and number of dispatches. Places USA `80232E54`, EU `802360F4`, JP `802329D8`, their words are checked first.
   `SKIES_CACHE_LOOP=0`: off; `=verify`: each dispatch compared with the module's own.
-- All of them give the same results by design. **[not run]** yet.
+- All of them give the same results by design.
+- **[run]**, the cache loop with `=verify`, 0 differ: Pocket 5, USA 1,065,609 and Europe 836,173 dispatches; Thor, Japan 835,550; Windows 1,044,385.
+- **[run]**, a fight on the Thor, four runs with these parts, the order camera and the ship battles' drops against four without: 4.2 % fewer instructions on the game's thread. The cycles spread too much for a number.
 
 ## 60 fps in fights: the camera says itself whether it glides (2026-12-29)
 - Between two fighters who stand far apart (a fight on the world map) the order camera's glide begins with a step of up to a quarter of the distance. By the numbers that was a cut, and the step after it
@@ -6219,7 +6238,7 @@ imitated there: `MODERNGEKKO_NO_FMA3=1`, and FMA and AVX2 off in glibc. Medians.
 - `NextOrderStep` (interp60.cpp) reads the camera's own notes: `battle_camera` + 0x44 is its view, a pointer at +0x6C there leads to them: +0x00 what it is busy with (1 = orders), +0x02 the fighter, +0x08 the
   angle, +0x2C the steps left of a glide, +0x30 the stage. The steps count only in stages 2 and 3 of orders. The same on three discs. What stands there at a picture's end belongs to the next picture.
 - A glide step is a cut only over 75 degrees; a jump is one from 2 degrees or 3 % of the distance on. `SKIES_INTERP_ORDER_CAMERA=0`: as before. `SKIES_INTERP_CUT_LOG=1` ends its lines with `order` 0, 1 (glide) or 2 (jump).
-- **[not run]** yet.
+- **[run]** on Android as part of the program in fights, no fault. **[not run]:** whether the pictures without an in-between are gone.
 
 ## Smooth edges on leaves and fences with anti-aliasing: tried twice, left out (2026-12-29)
 - Leaves, fences and ropes are flat pictures with holes; anti-aliasing smooths a polygon's own edges only. Most of the jungle's slim leaves are soft pictures (alpha over 0, blended, depth written).
@@ -6233,7 +6252,8 @@ imitated there: `MODERNGEKKO_NO_FMA3=1`, and FMA and AVX2 off in glibc. Medians.
   dispatches. No go passes an event, and none is done when an event lies between its two slices.
 - A number that is neither zero nor between 2^-40 and 2^40, or a sum that x86 might round differently, takes the whole go back; the module does it.
 - `SKIES_REVERB_LOOP=0`: off; `=verify`: each go against the module's own. Log at the end: `[reverbloop]`.
-- **[not run]** yet.
+- **[run]**, `=verify`, 0 differ: Pocket 5, USA 1,431,083 and Europe 1,151,870 goes; Thor, Japan 2,105,649; Windows 975,536. A test program with made-up sounds (ARM): 576,972 goes, no fault.
+- For the speed see "One look instead of thirty".
 
 ## Sharp letters without a texture pack, a trial (`sharp_text.cpp`, issue 29, 2026-12-29)
 - The game writes its text with pictures of 24x24 points from `FontData`, two narrow letters in each. `SKIES_SHARP_TEXT=1` draws the same letters from BIZ UDGothic (Open Font License) for the picture's height,
@@ -6241,14 +6261,15 @@ imitated there: `MODERNGEKKO_NO_FMA3=1`, and FMA and AVX2 off in glibc. Medians.
 - Each letter stands where the game's stands in its box of 12x24, so widths and line breaks stay. What hangs below the line (g, p, Q) is made shorter where the box ends. Only the narrow letters; only the three discs' own `FontData` (by hash), as a translation's may hold other signs.
 - Not reached: painted texts (the command wheel, headings of the camp menu, the big damage digits), kana and kanji.
 - To find out: the look in play, and what the search for replacements costs on a phone. The log: `[letters]`.
-- **[not run]** yet.
-- The first try used the menu's DejaVu Sans. It isn't made for boxes twice as high as wide: the m got thin legs next to thick letters, and the capital I had no bars. BIZ UDGothic is made for them and is the closest
-  to the game's letters. 213 letters, 24 KB, in `letter_font.cpp` (`tools/make-ui-font.py -l`). **[not run]** yet.
+- **[run]** with the first font, Pocket 5, 3x, 60 fps: USA 94 letters in 3 to 4 ms, Europe 205 in 8 ms. The search for replacements costs 0.1 % of the game's thread. The first font was the menu's DejaVu Sans. It isn't
+  made for boxes twice as high as wide: letters nearly touched, the m got thin legs next to thick letters, and the capital I had no bars.
+- Now BIZ UDGothic, made for such boxes and the closest to the game's letters: 213 letters, 24 KB, in `letter_font.cpp` (`tools/make-ui-font.py -l`). **[not run]** yet.
+- **[not run]:** Japan, with a texture pack, Windows, Linux, macOS.
 
 ## A full store says so (`recompcore-aurora-store-sizes.patch`, 2026-12-29)
 - Each picture has fixed stores for vertices (12 MB), uniforms (24), indices (8) and storage (8). One that runs over ends the program; the log had only `[crash] abort()`. Now it says how much was needed.
-- From more than half on, the log names the store and its size, once for each further eighth. Whether a scene of the game comes near is **not known** yet.
-- **[not run]** yet.
+- From more than half on, the log names the store and its size, once for each further eighth.
+- **[run]**, Thor, the film before the fight with the red Gigas, its second half at 1x and 6x: no such line, so no store got half full there. **[not run]:** a store that does.
 
 ## "Who wants this part's place?" in the program (`partsearch.h`, 2026-12-29)
 - In a fight the game asks for every body part whether an effect or a weapon wants its place (USA 8007629C, Europe 800765B0, Japan 800762E4), through a pointer, so each question is a dispatch of its own. It walks a
@@ -6256,14 +6277,16 @@ imitated there: `MODERNGEKKO_NO_FMA3=1`, and FMA and AVX2 off in glibc. Medians.
 - The program answers "nobody" itself, with the same registers, stack words and cycles, one dispatch for one. Somebody found, or anything out of the ordinary: the module does it. Found by a hash, the same on the three discs.
 - `SKIES_PART_SEARCH=0`: off; `=verify`: each one against the module's. The log: `[partsearch]`, with the longest list.
 - Recording the compiler's speed profiles: `SKIES_CACHE_LOOP=0`, `SKIES_REVERB_LOOP=0` and `SKIES_PART_SEARCH=0` as well as the older switches, or the modules' own routines count as never used.
-- **[not run]** yet.
+- **[run]**, `=verify`, 0 differ: Pocket 5, USA 287,110 and Europe 824,972 questions; Thor, Japan 256,992; Windows 1,336,356. The longest list had 35 entries.
 
 ## One look instead of thirty in the main loop (`SpecialPlaces`, `cpu.cpp`, 2026-12-29)
 - `RunCpu` compared every dispatch's address with some forty places (waits, the loops the program does itself). It takes 5.7 % of the game's thread on the Thor, `LoadWaits::At` 1.7 %.
 - Now one bit says whether an address can be one of them; the others, nearly all, go straight to the module. An address that shares a bit takes the old way, so nothing changes but the work.
 - **A new place that `RunCpu` looks for must be added in `AddPlaces`, or it is never found.**
 - `SKIES_PLACES_FILTER=0`: as before. Proof: the same run with and without ends with the same dispatches and cycles, and the same counts in every line of the log's end.
-- **[not run]** yet.
+- **[run]**, Pocket 5, USA and Europe, on and off: the same dispatches, cycles and counts. Thor, Japan: the same dispatches (91,494,390) and cycles as the program before it.
+- **[run]**, the speed of this, the reverb, the part search and the sounds together, a fight on the Thor, two pairs: 14.9 % fewer instructions and 9.5 % fewer cycles on the game's thread, 13.6 and 7.4 % on all threads.
+- **[not run]:** on and off on Windows (its runs don't repeat exactly), Linux, macOS.
 
 ## Sounds decoded in pieces (`sound_blocks.h`, 2026-12-29)
 - All sounds of the game are 4-bit ones, 14 samples to a block. Each sample was a call of `ReadSample` with two more inside: 2.1 % of the game's thread on the Thor, so that is the most this can save.
@@ -6272,7 +6295,8 @@ imitated there: `MODERNGEKKO_NO_FMA3=1`, and FMA and AVX2 off in glibc. Medians.
 - Other formats, more than 16 samples read for one heard, and places outside the sound memory: the old way.
 - `SKIES_SOUND_BLOCKS=0`: off; `=verify`: each voice's millisecond both ways, the samples, the voice and the decoder's state compared. The log: `[soundblocks]`.
 - `tools/sa-sound-blocks-test.cpp`: made-up voices both ways, without the game.
-- **[not run]** yet.
+- **[run]**, `=verify`, 0 differ: Pocket 5, USA 2,954,941 and Europe 2,365,747; Thor, Japan 2,480,844, where 93 % of the samples went the fast way; Windows 1,904,794.
+- **[run]**, the test program: 200,000 voices on ARM, and on Windows, no fault.
 
 ## Questions that nearly always say no (`SKIES_RARE`, 2026-12-29)
 - On the phone `InterpCommand` saved 15 registers and took 736 bytes of stack for each drawing command before it asked whether a frame is recorded, and `Watch` made each dispatch a call to find that no address is watched: 0.66 and 0.58 % of the game's thread on the Thor.
@@ -6280,25 +6304,27 @@ imitated there: `MODERNGEKKO_NO_FMA3=1`, and FMA and AVX2 off in glibc. Medians.
 - `ProcessCommands` looks for the note "who drew this" from where the last command's was, not from the first one each time. The place only grows, so it finds the same.
 - The note goes on to `interp60.cpp` only when it is another one than the last command's, and an empty note after an empty one isn't written: with 60 fps off all of them are.
 - Nothing to switch off: the same steps in the same order. Proof: the same dispatches, cycles, draw-dones and tokens; with 60 fps on the same in-between counters.
-- **[not run]** yet.
+- **[run]**, all but the last point: Pocket 5 at 60 fps, USA and Europe: the same dispatches, cycles and in-between counters. Thor, Japan: the same dispatches and cycles.
+- **[not run]:** that comparison for the last point (the note that is handed on only when it changes).
 
 ## Settings asked every picture keep their number (`SettingHeld`, `settings.cpp`, 2026-12-29)
 - About 30 settings a picture were each looked up in the file's lines by text: 0.14 % of the game's thread on the Thor.
 - Now each place keeps the number with the edition of the settings it came from; `Load`, `Set` and `SettingsInit` make a new edition. The place lies in the key itself (`menu.cpp`), so two keys can't share one.
 - `SKIES_SETTINGS_HELD=0`: as before, `=verify`: both ways compared, `[settings]` in the log.
-- **[not run]** yet.
+- **[run]**, Windows, `=verify`, a fight on the world map: no difference logged, with fewer than 100,000 questions. **[not run]:** Android, Linux, macOS.
 
 ## Smooth 30 on Windows: the pictures keep the screen's time (`screen_clock_win.cpp`, `refresh_grid.h`, 2026-12-29, a trial)
 - Without V-Sync a picture went up at whatever refresh came next. The game's 29.97 against the screen's 60.025 Hz and our wobble of 0.75 ms gave 27 to 40 pictures a minute that stayed 50 ms (laptop, PresentMon).
 - As on Android: the game takes the screen's rate (here within 0.25 %), and each picture gets a fixed place between two refreshes. The clock is a small thread that waits for the refreshes of the window's screen.
 - `SKIES_FOLLOW_SCREEN`: 0 or unset off, 1 at 30 fps without V-Sync, 2 also with V-Sync, 60 fps and Display refresh. Off above 130 Hz, at 50, 75 and 144 Hz, with Vulkan, hidden or minimised. Android's measuring moved to `refresh_grid.h` and is the same.
 - Open: a variable refresh rate that runs in step with us can't be told apart (way back: 5 minutes off); Linux and macOS have no clock yet.
-- **[not run]** yet.
+- **[run]**, a Windows laptop, D3D12: locks to its 60.026 Hz, the game 0.1 % faster, no sound lost in a town and a fight. The sound's delay grows from about 40 to 50 ms. Minimised it stops, and starts again afterwards.
+- **[not run]:** how many pictures still stay 50 ms, the number it was made for.
 
 ## The deck's flash at the first fight: a longer shader list (`release/initial_pipeline_cache.db`, 2026-12-29)
 - As the first fight began after an install, the ship's deck was missing for a picture or two: draws whose pipeline isn't ready are left out, and two of them weren't on the shipped list.
 - 134 pipelines from our own runs added, one row each without anti-aliasing (the program puts the player's own count in). 1,644 -> 1,778 rows, the old ones as they were.
-- Pocket 5, empty store, `AURORA_LOG_SKIPPED=1`: old list 2 pictures with draws left out, new list none. The first start takes 36.8 s instead of 35.2 s.
+- Pocket 5, empty store, `AURORA_LOG_SKIPPED=1`: old list 2 pictures with draws left out, new list none. The first start takes 36.8 s instead of 35.2 s. That was at 1x; at 4x no draw is left out either.
 
 ## World map view: the world map from almost twice as far (2026-12-29, off)
 - Menu, launcher and Android settings, **Gameplay**, row **World map view**: Original, Far. `[Skies] WorldView` = 0, 1. Off is the default.
