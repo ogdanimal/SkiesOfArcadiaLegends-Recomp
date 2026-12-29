@@ -6236,13 +6236,14 @@ imitated there: `MODERNGEKKO_NO_FMA3=1`, and FMA and AVX2 off in glibc. Medians.
 - **[not run]** yet.
 
 ## Sharp letters without a texture pack, a trial (`sharp_text.cpp`, issue 29, 2026-12-29)
-- The game writes its text with pictures of 24x24 points from `FontData`, two narrow letters in each. `SKIES_SHARP_TEXT=1` draws the same letters from the program's own font (DejaVu Sans) for the picture's height,
+- The game writes its text with pictures of 24x24 points from `FontData`, two narrow letters in each. `SKIES_SHARP_TEXT=1` draws the same letters from BIZ UDGothic (Open Font License) for the picture's height,
   `=2` to `=10` at that many times the size, and hands them to Aurora's texture replacement, below a texture pack's. Off without it.
 - Each letter stands where the game's stands in its box of 12x24, so widths and line breaks stay. What hangs below the line (g, p, Q) is made shorter where the box ends. Only the narrow letters; only the three discs' own `FontData` (by hash), as a translation's may hold other signs.
 - Not reached: painted texts (the command wheel, headings of the camp menu, the big damage digits), kana and kanji.
 - To find out: the look in play, and what the search for replacements costs on a phone. The log: `[letters]`.
 - **[not run]** yet.
-- The capital I (and Ì Í Î Ï) gets the bars that the game's has and our font's lacks: 6 points wide, 2 thick. Without them "Item" began like an l (seen on the Pocket 5, both discs). **[not run]** yet.
+- The first try used the menu's DejaVu Sans. It isn't made for boxes twice as high as wide: the m got thin legs next to thick letters, and the capital I had no bars. BIZ UDGothic is made for them and is the closest
+  to the game's letters. 213 letters, 24 KB, in `letter_font.cpp` (`tools/make-ui-font.py -l`). **[not run]** yet.
 
 ## A full store says so (`recompcore-aurora-store-sizes.patch`, 2026-12-29)
 - Each picture has fixed stores for vertices (12 MB), uniforms (24), indices (8) and storage (8). One that runs over ends the program; the log had only `[crash] abort()`. Now it says how much was needed.

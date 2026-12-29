@@ -2,12 +2,12 @@
 // times the game's size; off without it.
 //
 // The game writes its text with pictures of 24x24 points from its file FontData, two narrow letters side by side in each. Every letter
-// has a fixed box of 12x24. Here the same letters are drawn from the program's own font into bigger pictures, each where the
+// has a fixed box of 12x24. Here the same letters are drawn from a font made for such narrow boxes (BIZ UDGothic) into bigger pictures, each where the
 // game's stands in its box, and handed to Aurora in place of the game's (as a texture pack's are, which go first). So widths and line breaks stay.
 // Only the narrow letters, and only for a FontData that is known by its hash: a translation's may have other signs at the same places.
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "host.h"
-#include "ui_font.hpp"
+#include "letter_font.h"
 
 #include <algorithm>
 #include <array>
@@ -38,7 +38,6 @@ namespace
 constexpr u32 BOX = 24, NARROW = 12, PICTURE = BOX * BOX / 2;  // points, points, bytes
 constexpr u32 FORMAT_I4 = 0, FORMAT_RGBA8 = 0x46;              // GX_TF_I4, GX_TF_RGBA8_PC
 constexpr float CAP_TOP = 2.0f, BASE = 21.0f;                  // the rows a capital letter fills in the game's pictures
-constexpr float BAR = 2.0f, BAR_WIDE = 6.0f;                   // the capital I's bars, as thick and wide as the game's
 constexpr float EDGE = 0.5f;                                   // free at a box's sides: the neighbour lies right behind
 
 struct KnownFont
@@ -157,14 +156,8 @@ int Sign(u32 code)
   return code >= 0x80 && code < 0xA0 ? HIGH[code - 0x80] : static_cast<int>(code);
 }
 
-// The capital I, with and without an accent: a bare stroke in our font, with a bar at both ends in the game's ("Item" would begin like an l)
-bool HasBars(int sign)
-{
-  return sign == 'I' || (sign >= 0xCC && sign <= 0xCF);
-}
-
 // One letter into its half of the picture (RGBA, `scale` pixels a point). False: the font hasn't got it
-bool Draw(const stbtt_fontinfo& font, float cap_height, int glyph, bool bars, const Ink& ink, u32 half, u32 scale, std::vector<u8>& out)
+bool Draw(const stbtt_fontinfo& font, float cap_height, int glyph, const Ink& ink, u32 half, u32 scale, std::vector<u8>& out)
 {
   int x0, y0, x1, y1;
   if (!glyph || !stbtt_GetGlyphBox(&font, glyph, &x0, &y0, &x1, &y1) || x1 <= x0 || y1 <= y0)
@@ -223,22 +216,6 @@ bool Draw(const stbtt_fontinfo& font, float cap_height, int glyph, bool bars, co
       const size_t at = static_cast<size_t>(py) * static_cast<size_t>(across) * 2 + half * static_cast<size_t>(across) + static_cast<size_t>(px);
       std::fill_n(out.begin() + static_cast<std::ptrdiff_t>(at * 4), 4, gray[static_cast<size_t>(y) * static_cast<size_t>(w) + static_cast<size_t>(x)]);
     }
-  if (bars)
-  {
-    // On the stroke's middle (an accent makes the letter's own box lopsided), on whole pixels
-    int advance = 0, bearing = 0;
-    stbtt_GetGlyphHMetrics(&font, glyph, &advance, &bearing);
-    const auto pixel = [size](float points) { return static_cast<int>(std::lround(points * size)); };
-    const float middle = left + (static_cast<float>(advance) / 2 - static_cast<float>(x0)) * wide;
-    const int from = pixel(std::max(middle - BAR_WIDE / 2, EDGE)), to = pixel(std::min(middle + BAR_WIDE / 2, box - EDGE)), thick = pixel(BAR);
-    for (const int top : {pixel(base - cap_height * tall), pixel(base) - thick})
-      for (int py = std::max(top, 0); py < std::min(top + thick, down); ++py)
-      {
-        const size_t row = static_cast<size_t>(py) * static_cast<size_t>(across) * 2 + half * static_cast<size_t>(across);
-        std::fill(out.begin() + static_cast<std::ptrdiff_t>((row + static_cast<size_t>(from)) * 4),
-                  out.begin() + static_cast<std::ptrdiff_t>((row + static_cast<size_t>(to)) * 4), u8{255});
-      }
-  }
   return true;
 }
 
@@ -284,11 +261,9 @@ std::shared_ptr<Letters> Make(u32 scale)
       if (hash == one.hash)
         known = &one;
     }
-  const auto data = moderngekko::frontend::UiFont(false);
   stbtt_fontinfo font{};
   int x0, y0, x1, cap = 0;
-  if (!known || !stbtt_InitFont(&font, static_cast<const unsigned char*>(data.data), 0) ||
-      !stbtt_GetCodepointBox(&font, 'H', &x0, &y0, &x1, &cap) || cap <= 0)
+  if (!known || !stbtt_InitFont(&font, LetterFont(), 0) || !stbtt_GetCodepointBox(&font, 'H', &x0, &y0, &x1, &cap) || cap <= 0)
   {
     Log("[letters] no sharp letters: %s\n", known ? "the font can't be read" : "the game's FontData isn't one known here");
     return nullptr;
@@ -310,7 +285,7 @@ std::shared_ptr<Letters> Make(u32 scale)
       if (!FindInk(picture, half, ink))
         continue;
       const int sign = Sign(0x20 + pair * 2 + half);
-      whole = whole && sign && Draw(font, static_cast<float>(cap), stbtt_FindGlyphIndex(&font, sign), HasBars(sign), ink, half, scale, pixels);
+      whole = whole && sign && Draw(font, static_cast<float>(cap), stbtt_FindGlyphIndex(&font, sign), ink, half, scale, pixels);
       ++signs;
     }
     if (!whole || !signs)

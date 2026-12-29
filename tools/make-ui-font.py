@@ -3,6 +3,9 @@
 
 tools/make-ui-font.py DejaVuSans.ttf DejaVuSans-Bold.ttf > lib/ModernGekko/tools/ui_font.cpp
 
+tools/make-ui-font.py -l BIZUDGothic-Regular.ttf > standalone/src/letter_font.cpp
+
+The second form: the font of the sharp letters (standalone/src/sharp_text.cpp), Windows' Western letters only.
 Kept: the outlines and widths of the letters below. Left out: every other letter, the hinting and the tables
 that ImGui's reader (stb_truetype) doesn't use. Needs nothing but Python. With -t DIR the two cut fonts are written there too.
 """
@@ -144,8 +147,37 @@ def cut(data, letters):
     return font + rest, len(letters)
 
 
+# Every sign that sharp_text.cpp's Sign() can ask for
+WESTERN = [*range(0x21, 0x7F), *range(0xA1, 0x100), 0x152, 0x153, 0x160, 0x161, 0x178, 0x192, 0x2C6, 0x2DC, 0x2013, 0x2014, 0x2018, 0x2019,
+           0x201A, 0x201C, 0x201D, 0x201E, 0x2020, 0x2021, 0x2022, 0x2026, 0x2030, 0x2039, 0x203A, 0x2122]
+
+
+def letter_font(path):
+    whole = open(path, 'rb').read()
+    data, kept = cut(whole, WESTERN)
+    cmap = glyph_of(tables(whole)['cmap'])
+    print(f'{kept} letters, {len(data)} bytes; not in the font: {" ".join(hex(c) for c in WESTERN if c not in cmap) or "none"}', file=sys.stderr)
+    words = struct.unpack(f'<{len(data) // 4}I', data)
+    print('''// BIZ UDGothic, regular, cut down to Western letters by tools/make-ui-font.py -l: don't edit.
+// Copyright 2022 The BIZ UDGothic Project Authors (https://github.com/googlefonts/morisawa-biz-ud-mincho)
+// SIL Open Font License 1.1: release/licenses/BIZUDGothic-OFL.txt.
+#include "letter_font.h"
+
+namespace host
+{
+// (words of a little-endian processor, as every one this runs on is)
+static const std::uint32_t LETTERS[] = {''')
+    for i in range(0, len(words), 10):
+        print('  ' + ','.join(f'0x{w:x}' for w in words[i:i + 10]) + ',')
+    print('''};
+const unsigned char* LetterFont() { return reinterpret_cast<const unsigned char*>(LETTERS); }
+}  // namespace host''')
+
+
 def main():
     args = sys.argv[1:]
+    if args[:1] == ['-l'] and len(args) == 2:
+        return letter_font(args[1])
     folder = None
     if args[:1] == ['-t']:
         folder, args = args[1], args[2:]

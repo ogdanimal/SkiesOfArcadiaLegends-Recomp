@@ -242,7 +242,7 @@ if(SKIES_STANDALONE_AURORA)
   # The HD texture pack import (texture_pack.cpp, the Dolphin build's TexturePackImport.cpp): .zip
   # packs through Dolphin's minizip-ng on Aurora's zlib, .7z packs through the LZMA SDK's decoder
   # (public domain; the repo's lib/lzma-sdk), as VideoCommon/CMakeLists.txt builds them there.
-  target_sources(skies-standalone PRIVATE src/texture_pack.cpp src/hd_textures.cpp src/sharp_text.cpp)
+  target_sources(skies-standalone PRIVATE src/texture_pack.cpp src/hd_textures.cpp src/sharp_text.cpp src/letter_font.cpp)
   # Controller 1's bindings in the Dolphin build's GCPadNew.ini (input.cpp): its expressions and key
   # names, dev's Core/SkiesBindings.cpp as it is
   target_sources(skies-standalone PRIVATE src/skies_bindings/Core/SkiesBindings.cpp)

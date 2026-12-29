@@ -52,5 +52,8 @@ regular and bold, cut down to Latin, Greek and Cyrillic letters and built into b
 Bitstream, Inc., Copyright (c) 2006 by Tavmjong Bah; DejaVu's changes are in the public domain
 (`licenses/DejaVu-LICENSE.txt`).
 
+The sharp letters are drawn from [BIZ UDGothic](https://github.com/googlefonts/morisawa-biz-ud-gothic), cut down to Western
+letters: Copyright 2022 The BIZ UDGothic Project Authors, SIL Open Font License 1.1 (`licenses/BIZUDGothic-OFL.txt`).
+
 The launcher background art (I_LIKE_SONIC) and the app icon art (Reckoner) are from SteamGridDB and
 belong to their artists; they aren't covered by the GPL.
