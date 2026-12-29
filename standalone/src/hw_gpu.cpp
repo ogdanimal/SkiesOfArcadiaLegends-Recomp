@@ -518,7 +518,8 @@ void ProcessCommands()
   const u32 size = static_cast<u32>(s_pending.size());
   const u8* data = s_pending.data();
   s_pending_needed = 0;
-  size_t task = 0;  // the note of the command at pos: pos only grows, so the search goes on from the last one's
+  size_t task = 0;     // the note of the command at pos: pos only grows, so the search goes on from the last one's
+  bool changed = true;  // another note than the last command's: only then it is handed on
   while (pos < size)
   {
     const u32 len = CommandLength(s_vtx, data + pos, size - pos);
@@ -527,9 +528,11 @@ void ProcessCommands()
       s_pending_needed = s_needed;
       break;
     }
-    while (task + 1 < s_pending_tasks.size() && s_pending_tasks[task + 1].first <= pos)
+    for (; task + 1 < s_pending_tasks.size() && s_pending_tasks[task + 1].first <= pos; changed = true)
       ++task;
-    InterpTopLevelTask(task < s_pending_tasks.size() ? s_pending_tasks[task].second : InterpObject{});
+    if (changed)
+      InterpTopLevelTask(task < s_pending_tasks.size() ? s_pending_tasks[task].second : InterpObject{});
+    changed = false;
     const Effect effect = Apply(data + pos, len, 0);
     if (data[pos] == 0x40)
       VideoNoteDisplayList(BE32(data + pos + 5));
@@ -610,7 +613,8 @@ void RunGpu()
       have_task = parse = true;
       // Always mark the first burst after a reset or restoration, including
       // when the restored FIFO already contains unassigned pending bytes.
-      if (!CompactTasks() || s_pending_tasks.empty() || !(s_pending_tasks.back().second == task))
+      // "Nobody known" after "nobody known" (always so while no frame is recorded) says nothing new.
+      if (s_pending_tasks.empty() || !(s_pending_tasks.back().second == task) || (task.task != 0 && !CompactTasks()))
         s_pending_tasks.emplace_back(static_cast<u32>(s_pending.size()), task);
     }
     s_pending.Append(src, 32);

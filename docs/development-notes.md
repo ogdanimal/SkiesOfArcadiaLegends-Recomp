@@ -6281,6 +6281,7 @@ imitated there: `MODERNGEKKO_NO_FMA3=1`, and FMA and AVX2 off in glibc. Medians.
 - On the phone `InterpCommand` saved 15 registers and took 736 bytes of stack for each drawing command before it asked whether a frame is recorded, and `Watch` made each dispatch a call to find that no address is watched: 0.66 and 0.58 % of the game's thread on the Thor.
 - The rare halves are functions of their own now (`RecordCommand`, `WatchChanged`, `TraceCommand`), and the question stays with the caller.
 - `ProcessCommands` looks for the note "who drew this" from where the last command's was, not from the first one each time. The place only grows, so it finds the same.
+- The note goes on to `interp60.cpp` only when it is another one than the last command's, and an empty note after an empty one isn't written: with 60 fps off all of them are.
 - Nothing to switch off: the same steps in the same order. Proof: the same dispatches, cycles, draw-dones and tokens; with 60 fps on the same in-between counters.
 - **[not run]** yet.
 
