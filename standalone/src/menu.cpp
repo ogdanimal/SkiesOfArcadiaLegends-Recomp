@@ -624,6 +624,16 @@ int MsaaRunning(int samples)
   return running;
 }
 
+// How much of a change of it is ready, in percent; -1: none is under way (Aurora makes its shaders first)
+int MsaaProgress()
+{
+#ifdef SKIES_STANDALONE_AURORA
+  return aurora_get_msaa_progress();
+#else
+  return -1;
+#endif
+}
+
 // ---- options read from the settings ----------------------------------------------------------------
 Values ReadValues()
 {
@@ -3086,6 +3096,18 @@ void MenuApplyGame()
     Log("[menu] anti-aliasing %s\n", msaa > 1 ? (std::to_string(msaa) + "x MSAA").c_str() : "off");
     VideoPost([msaa] { aurora_set_msaa(static_cast<u32>(msaa)); });
   }
+  // Aurora takes it once its shaders are made, up to a minute or so later on a phone. The menu is closed by then (it applies
+  // its values when it closes), so the player is told. Opened again it shows how far it is, and it goes faster meanwhile.
+  static bool s_msaa_waits = false;
+  if (const bool waits = MsaaProgress() >= 0; waits != s_msaa_waits)
+  {
+    s_msaa_waits = waits;
+    if (waits)
+      MenuMessage("Anti-aliasing: getting ready. The game keeps the old setting until then.", 5000);
+    else
+      MenuMessage("Anti-aliasing is now " + (msaa > 1 ? std::to_string(msaa) + "x MSAA." : std::string("off.")), 3000);
+  }
+  aurora_set_msaa_hurry(s_mode == Mode::Open);
   const int texture_filter = std::clamp(Get(TEXTURE_FILTER), 0, 2);
   if (texture_filter != s_applied_texture_filter)
   {
@@ -3496,9 +3518,15 @@ void Draw(float scale)
       return {"Resolution", ResolutionText(v.efb_scale), s_text.c_str()};
     }
     case Option::Antialiasing:
-      return {"Anti-aliasing", v.msaa > 1 ? std::to_string(v.msaa) + "x MSAA" : "Off",
-              "Smooths jagged edges. Higher settings need a faster graphics chip. After a change, small "
-              "parts can be missing for a moment."};
+    {
+      static std::string s_text;  // (as the Resolution row's)
+      const int ready = MsaaProgress();
+      s_text = ready >= 0 ? "Smooths jagged edges. Getting ready: " + std::to_string(ready) +
+                                "%. The game keeps the old setting until then." :
+                            std::string("Smooths jagged edges. Higher settings need a faster graphics chip. "
+                                        "A change can take about a minute to show.");
+      return {"Anti-aliasing", v.msaa > 1 ? std::to_string(v.msaa) + "x MSAA" : "Off", s_text.c_str()};
+    }
     case Option::TextureFilter:
       return {"Texture filtering",
               v.texture_filter == 2 ? "Smooth" : v.texture_filter == 1 ? "Sharp" : "Original",

@@ -1,29 +1,113 @@
+--- a/GXRuntime/graphics/aurora/include/aurora/aurora.h
++++ b/GXRuntime/graphics/aurora/include/aurora/aurora.h
+@@ -159,6 +159,11 @@
+ /* Live MSAA: a count from aurora_get_msaa_modes (others round down to one), applied by the next
+  * frame buffer resize (requested here), which rebuilds the frame buffers. */
+ void aurora_set_msaa(uint32_t samples);
++/* The count keeps what it was until the pipelines for the new one are made: how many of them are, in percent (0 to 99);
++ * -1 when no change is waiting. Any thread. */
++int aurora_get_msaa_progress(void);
++/* Nobody plays just now (a menu is open): make them with shorter pauses. Any thread. */
++void aurora_set_msaa_hurry(bool hurry);
+ /* The MSAA counts this device renders, ascending: WebGPU's 1 and 4, plus 2 and 8 with a Dawn that
+  * has the extra sample counts patch (DAWN_NATIVE_EXTRA_SAMPLE_COUNTS) on hardware that has them.
+  * Writes up to `capacity` counts and returns how many there are. */
+--- a/GXRuntime/graphics/aurora/lib/aurora.cpp
++++ b/GXRuntime/graphics/aurora/lib/aurora.cpp
+@@ -9,6 +9,7 @@
+ #include "gfx/wait_stats.hpp"
+ #include "webgpu/present_hold.hpp"
+ #include "gfx/overlay.hpp"
++#include "gfx/pipeline_cache.hpp"
+ #include "gfx/efb_readback.hpp"
+ #include "gfx/render_worker.hpp"
+ #include "gfx/restore_pacing.hpp"
+@@ -659,6 +660,20 @@
+   return 1;
+ #endif
+ }
++int aurora_get_msaa_progress(void) {
++#ifdef AURORA_ENABLE_GX
++  return aurora::gfx::pipeline_cache_prepare_percent();
++#else
++  return -1;
++#endif
++}
++void aurora_set_msaa_hurry(bool hurry) {
++#ifdef AURORA_ENABLE_GX
++  aurora::gfx::pipeline_cache_hurry(hurry);
++#else
++  (void)hurry;
++#endif
++}
+ void aurora_set_msaa(uint32_t samples) {
+ #ifdef AURORA_ENABLE_GX
+   if (aurora::webgpu::set_msaa(samples)) {
 --- a/GXRuntime/graphics/aurora/lib/gfx/pipeline_cache.cpp
 +++ b/GXRuntime/graphics/aurora/lib/gfx/pipeline_cache.cpp
-@@ -25,6 +25,7 @@
- #include <optional>
- #include <thread>
- #include <utility>
-+#include <vector>
+@@ -143,7 +143,13 @@
+ static std::mutex g_pipelineCacheWriterMutex;
+ static std::deque<PipelineCacheWrite> g_pipelineCacheWriteQueue;
+ static bool g_pipelineCacheWriterStop = false;
+-static uint32_t g_pipelineCacheNewSamples = 0; // asked for and not begun (g_pipelineCacheWriterMutex); 0 = nothing
++// The stored pipelines for another count: asked for and not begun (g_pipelineCacheWriterMutex); samples 0 = nothing
++struct StoredFor {
++  uint32_t samples = 0;
++  uint32_t round = 0;   // g_msaaRound then
++  bool waiting = false; // the change waits for them; false: it is done, what is queued in the background is of no use any more
++};
++static StoredFor g_pipelineCacheNewSamples;
+ static int g_sdlVfsRegisterResult = SQLITE_ERROR;
  
- #ifndef AURORA_NO_SDL
- #include <SDL3/SDL_iostream.h>
-@@ -489,6 +490,92 @@ static void notify_pipeline_ready(bool queued) {
+ static SdlVfsSqliteFile* sdl_vfs_file(sqlite3_file* file) { return reinterpret_cast<SdlVfsSqliteFile*>(file); }
+@@ -489,6 +495,192 @@
  
  static PipelineRef g_lastPipelineRef = std::numeric_limits<PipelineRef>::max();
  
-+// Local (fork): an anti-aliasing count chosen during play is taken when the pipelines of the last pictures are there for it
-+// too. Until then the pictures keep the count before, and each pipeline a draw asks for is made for the new one as well, before
-+// all that waits in the background. All of this belongs to the thread that draws. 0 = no change is waiting.
++// Local (fork): an anti-aliasing count chosen during play is taken when every stored pipeline is there for it, and those the
++// pictures use meanwhile (made first). Until then the pictures keep the count before. All of this belongs to the thread that
++// draws; what others touch too is said so. 0 = no change is waiting.
 +static uint32_t g_msaaPrepare = 0;
-+static absl::flat_hash_set<PipelineRef> g_msaaSeen;  // asked for by a draw since then (at the count before)
-+static std::vector<PipelineRef> g_msaaMissing;       // theirs for the new count, not made yet
-+static uint32_t g_msaaMade = 0, g_msaaQuiet = 0;     // how many were missing; pictures in a row without one
-+static uint32_t g_msaaPictures = 0;                  // since then, only those with draws: a pause doesn't count
-+static bool g_msaaDrawn = false;                     // this picture has some
-+static std::chrono::steady_clock::time_point g_msaaSince;
++static absl::flat_hash_set<PipelineRef> g_msaaSeen;   // asked for by a draw since then (at the count before)
++static absl::flat_hash_set<PipelineRef> g_msaaWanted; // for the new count and not made yet (g_pipelineMutex)
++static uint32_t g_msaaTotal = 0;                      // how many were put there (g_pipelineMutex)
++static uint32_t g_msaaRound = 0;                      // one more with every wish: an older list ends (g_pipelineMutex)
++static bool g_msaaListed = false;                     // this round's stored ones are all queued (g_pipelineMutex)
++static uint32_t g_msaaListFor = 0;                    // the count whose stored ones were asked for already
++static uint32_t g_msaaTotalBefore = 0, g_msaaMadeBefore = 0;
++static uint32_t g_msaaQuiet = 0;                      // pictures in a row for which nothing was missing
++static uint32_t g_msaaPictures = 0;                   // since then, only those with draws
++static bool g_msaaDrawn = false;                      // this picture has some
++static bool g_msaaLast = false;                       // the list is done, the last look at what the pictures use
++static std::chrono::steady_clock::duration g_msaaStill{}, g_msaaLastFor{}; // without progress; the last look's length
++static std::chrono::steady_clock::time_point g_msaaSince, g_msaaPicture;
++static std::atomic_int g_msaaPercent = -1;            // any thread reads it
++static std::atomic_bool g_msaaHurry = false;          // any thread sets it
 +constexpr uint32_t MsaaQuietPictures = 30;
-+constexpr uint32_t MsaaMostPictures = 300;
++constexpr uint32_t MsaaMostPictures = 300;            // MsaaWait::Drawn only
++constexpr auto MsaaStillLimit = std::chrono::seconds(20);
++
++// AURORA_MSAA_WAIT=0: the new count at once. 2: when what the pictures use is there, after 300 pictures anyway, and the stored
++// ones after the change. AURORA_MSAA_PREPARE=0: the stored ones not at all.
++enum class MsaaWait { No, Drawn, All };
++static bool msaa_list_enabled() {
++  static const bool enabled = [] {
++    const char* value = std::getenv("AURORA_MSAA_PREPARE");
++    return value == nullptr || value[0] != '0';
++  }();
++  return enabled;
++}
++static MsaaWait msaa_wait() {
++  static const MsaaWait wait = [] {
++    const char* value = std::getenv("AURORA_MSAA_WAIT");
++    if (value != nullptr && value[0] == '0') {
++      return MsaaWait::No;
++    }
++    return (value != nullptr && value[0] == '2') || !msaa_list_enabled() ? MsaaWait::Drawn : MsaaWait::All;
++  }();
++  return wait;
++}
++static void queue_stored_for(uint32_t samples, bool waiting);
 +
 +static auto pipeline_maker(const clear::PipelineConfig& config) { return [config] { return clear::create_pipeline(config); }; }
 +static auto pipeline_maker(const gx::PipelineConfig& config) { return [config] { return gx::create_pipeline(config); }; }
@@ -50,58 +134,126 @@
 +      g_pendingPipelines.insert(otherHash);
 +      ++queuedPipelines;
 +    }
++    if (g_msaaWanted.insert(otherHash).second) {
++      ++g_msaaTotal;
++    }
 +  }
-+  g_msaaMissing.push_back(otherHash);
-+  ++g_msaaMade;
 +  g_pipelineQueueCv.notify_one();
 +}
 +
-+bool pipeline_cache_prepare_samples(uint32_t samples) {
-+  static const bool enabled = [] {
-+    const char* value = std::getenv("AURORA_MSAA_WAIT");
-+    return value == nullptr || value[0] != '0';
-+  }();
-+  g_msaaPrepare = enabled && g_hasPipelineThread ? samples : 0;
++static void end_prepared_samples() {
++  g_msaaPrepare = 0;
 +  g_msaaSeen.clear();
-+  g_msaaMissing.clear();
-+  g_msaaMade = g_msaaQuiet = g_msaaPictures = 0;
-+  g_msaaDrawn = false;
-+  g_msaaSince = std::chrono::steady_clock::now();
-+  g_lastPipelineRef = std::numeric_limits<PipelineRef>::max(); // (the next draw asks, though it be the same)
-+  return g_msaaPrepare != 0;
++  g_msaaPercent = -1;
 +}
 +
-+bool pipeline_cache_preparing_samples() { return g_msaaPrepare != 0; }
++bool pipeline_cache_prepare_samples(uint32_t samples) {
++  end_prepared_samples();
++  {
++    std::lock_guard lock{g_pipelineMutex};
++    ++g_msaaRound;
++    g_msaaListed = false;
++    g_msaaTotal = 0;
++    // What waits for a count nobody wants any more. (Not what the start still has to make for the count in use.)
++    for (auto* queue : {&g_pipelineQueue, &g_backgroundPipelineQueue}) {
++      std::erase_if(*queue, [](const PendingPipeline& pending) {
++        if (!g_msaaWanted.contains(pending.hash)) {
++          return false;
++        }
++        g_pendingPipelines.erase(pending.hash);
++        --queuedPipelines;
++        return true;
++      });
++    }
++    g_msaaWanted.clear();
++  }
++  g_msaaListFor = 0;
++  if (samples == 0 || msaa_wait() == MsaaWait::No || !g_hasPipelineThread) {
++    return false;
++  }
++  g_msaaPrepare = samples;
++  g_msaaTotalBefore = g_msaaMadeBefore = g_msaaQuiet = g_msaaPictures = 0;
++  g_msaaDrawn = g_msaaLast = false;
++  g_msaaStill = g_msaaLastFor = {};
++  g_msaaSince = g_msaaPicture = std::chrono::steady_clock::now();
++  g_lastPipelineRef = std::numeric_limits<PipelineRef>::max(); // (the next draw asks, though it be the same)
++  if (msaa_wait() == MsaaWait::All) {
++    g_msaaPercent = 0;
++    queue_stored_for(samples, true);
++  }
++  return true;
++}
++
++// While only the list is made, draws may be joined: what they would use alone was drawn before and is in the list
++bool pipeline_cache_checking_samples() { return g_msaaPrepare != 0 && (g_msaaLast || msaa_wait() == MsaaWait::Drawn); }
++
++int pipeline_cache_prepare_percent() { return g_msaaPercent; }
++
++void pipeline_cache_hurry(bool hurry) { g_msaaHurry = hurry; }
 +
 +// At the start of a picture
 +static void check_prepared_samples() {
-+  if (g_msaaPrepare == 0 || !std::exchange(g_msaaDrawn, false)) {
++  if (g_msaaPrepare == 0) {
 +    return;
 +  }
-+  ++g_msaaPictures;
++  // The clock of the pictures: an app put away for an hour comes back to where it was
++  const auto now = std::chrono::steady_clock::now();
++  const auto passed = std::min<std::chrono::steady_clock::duration>(now - g_msaaPicture, std::chrono::milliseconds(100));
++  g_msaaPicture = now;
++  uint32_t total = 0, missing = 0;
++  bool listed = false;
 +  {
 +    std::lock_guard lock{g_pipelineMutex};
-+    std::erase_if(g_msaaMissing, [](PipelineRef hash) { return g_pipelines.contains(hash); });
++    total = g_msaaTotal;
++    missing = static_cast<uint32_t>(g_msaaWanted.size());
++    listed = g_msaaListed || g_pipelineCacheBroken; // (without its store the list never comes)
 +  }
-+  static uint32_t s_madeBefore = 0;
-+  g_msaaQuiet = g_msaaMissing.empty() && g_msaaMade == s_madeBefore ? g_msaaQuiet + 1 : 0;
-+  s_madeBefore = g_msaaMade;
-+  if (g_msaaQuiet < MsaaQuietPictures && g_msaaPictures < MsaaMostPictures) {
++  const uint32_t made = total - missing;
++  g_msaaStill = made != g_msaaMadeBefore ? std::chrono::steady_clock::duration{} : g_msaaStill + passed;
++  if (std::exchange(g_msaaDrawn, false)) {
++    ++g_msaaPictures;
++    g_msaaQuiet = missing == 0 && total == g_msaaTotalBefore ? g_msaaQuiet + 1 : 0;
++  }
++  g_msaaTotalBefore = total;
++  g_msaaMadeBefore = made;
++  bool ready = false;
++  if (msaa_wait() == MsaaWait::Drawn) {
++    ready = g_msaaQuiet >= MsaaQuietPictures || g_msaaPictures >= MsaaMostPictures;
++  } else if (!g_msaaLast) {
++    g_msaaPercent = listed && total != 0 ? static_cast<int>(std::min(uint64_t{made} * 100 / total, uint64_t{99})) : 0;
++    if (listed && missing == 0) {
++      g_msaaLast = true;
++      g_msaaQuiet = 0;
++      g_msaaStill = {};
++      g_lastPipelineRef = std::numeric_limits<PipelineRef>::max();
++    }
++  } else {
++    g_msaaPercent = 99;
++    g_msaaLastFor += passed;
++    // (always something new to draw: the first picture with nothing missing, or then any)
++    ready = g_msaaQuiet >= MsaaQuietPictures || (missing == 0 && g_msaaLastFor >= MsaaStillLimit) ||
++            g_msaaLastFor >= 3 * MsaaStillLimit;
++  }
++  const bool still = !ready && g_msaaStill >= MsaaStillLimit;
++  if (!ready && !still) {
 +    return;
 +  }
-+  Log.info("MSAA {}x: {} pipelines of {} made beforehand, {} missing, after {} pictures, {} ms", g_msaaPrepare, g_msaaMade,
-+           g_msaaSeen.size(), g_msaaMissing.size(), g_msaaPictures,
-+           std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - g_msaaSince).count());
-+  g_msaaPrepare = 0;
-+  g_msaaSeen.clear();
-+  g_msaaMissing.clear();
++  Log.info("MSAA {}x: {} pipelines of {} made beforehand, {} missing{}, after {} pictures, {} ms", g_msaaPrepare, made, total,
++           missing, still ? " (no progress any more)" : "", g_msaaPictures,
++           std::chrono::duration_cast<std::chrono::milliseconds>(now - g_msaaSince).count());
++  {
++    // What is still missing (only after a standstill) stays queued: it is for the count in use now
++    std::lock_guard lock{g_pipelineMutex};
++    g_msaaWanted.clear();
++  }
++  end_prepared_samples();
 +  webgpu::msaa_prepared();
 +}
 +
  // A draw with an already cached pipeline needs no owning callback.
  struct DeferredGXDraw { PipelineRef hash; };
  
-@@ -523,6 +610,11 @@ static PipelineRef find_pipeline_impl(ShaderType type, const PipelineConfig& con
+@@ -523,6 +715,11 @@
      return g_lastPipelineRef;
    }
    g_lastPipelineRef = hash;
@@ -113,15 +265,208 @@
    const uint32_t firstFrameUsed = firstFrameUsedOverride.value_or(current_frame());
    bool notifyWorker = false;
    bool persist = priority != PipelinePriority::Background;
-@@ -1360,6 +1452,7 @@ void initialize_pipeline_cache() {
+@@ -1024,7 +1221,7 @@
+ // alone uses the database once the start is over (it closes it when a write fails). Doesn't touch what belongs to the
+ // thread that draws (g_lastPipelineRef). False: broken off, by the end of the program or another change.
+ template <typename PipelineConfig, typename CreateFn>
+-static bool queue_stored_pipelines(ShaderType type, uint32_t configVersion, uint32_t samples, CreateFn&& create,
++static bool queue_stored_pipelines(ShaderType type, uint32_t configVersion, const StoredFor& wish, CreateFn&& create,
+                                    uint32_t& queued) {
+   bool finished = true;
+   if (sqlite3_bind_int(g_pipelineCacheLoadStmt, 1, underlying(type)) == SQLITE_OK &&
+@@ -1032,7 +1229,7 @@
+     while (sqlite3_step(g_pipelineCacheLoadStmt) == SQLITE_ROW) {
+       {
+         std::lock_guard lock{g_pipelineCacheWriterMutex};
+-        if (g_pipelineCacheWriterStop || g_pipelineCacheNewSamples != 0) {
++        if (g_pipelineCacheWriterStop || g_pipelineCacheNewSamples.samples != 0) {
+           finished = false;
+           break;
+         }
+@@ -1046,11 +1243,21 @@
+       if (config.version != configVersion) {
+         continue;
+       }
+-      config.msaaSamples = samples;
++      config.msaaSamples = wish.samples;
+       const PipelineRef hash = xxh3_hash(config, static_cast<HashType>(type));
+       {
+         std::lock_guard lock{g_pipelineMutex};
+-        if (g_pipelines.contains(hash) || g_pendingPipelines.contains(hash)) {
++        if (g_msaaRound != wish.round) {
++          finished = false;
++          break;
++        }
++        if (g_pipelines.contains(hash)) {
++          continue;
++        }
++        if (wish.waiting && g_msaaWanted.insert(hash).second) {
++          ++g_msaaTotal;
++        }
++        if (g_pendingPipelines.contains(hash)) {
+           continue;
+         }
+         g_backgroundPipelineQueue.emplace_back(PendingPipeline{
+@@ -1070,25 +1277,36 @@
+   return finished;
+ }
+ 
+-// Local (fork): the pipelines made so far are for the count before. Not without a compile thread (they would take the
+-// frames' own time). The writer's thread does it. The driver's results aren't pruned any more in this run: they would be
+-// the other count's. AURORA_MSAA_PREPARE=0: nothing is made before a draw asks for it.
+-void pipeline_cache_new_sample_count(uint32_t samples) {
+-  static const bool enabled = [] {
+-    const char* value = std::getenv("AURORA_MSAA_PREPARE");
+-    return value == nullptr || value[0] != '0';
+-  }();
+-  if (!enabled || !g_hasPipelineThread) {
+-    return;
+-  }
++// Local (fork): the stored pipelines for another count; the writer's thread does it. The driver's results aren't pruned any
++// more in this run: they would be the other count's.
++static void queue_stored_for(uint32_t samples, bool waiting) {
++  g_msaaListFor = samples;
+   g_gpuCachePrunePending = false;
++  uint32_t round = 0;
++  {
++    std::lock_guard lock{g_pipelineMutex};
++    round = g_msaaRound;
++  }
+   {
+     std::lock_guard lock{g_pipelineCacheWriterMutex};
+-    g_pipelineCacheNewSamples = samples;
++    g_pipelineCacheNewSamples = {samples, round, waiting};
+   }
+   g_pipelineCacheWriterCv.notify_one();
+ }
+ 
++// Local (fork): the count has changed. Only where the change didn't wait for the stored ones. Not without a compile thread
++// (they would take the frames' own time). AURORA_MSAA_PREPARE=0: nothing is made before a draw asks for it.
++void pipeline_cache_new_sample_count(uint32_t samples) {
++  if (!msaa_list_enabled() || !g_hasPipelineThread || g_msaaListFor == samples) {
++    return;
++  }
++  {
++    std::lock_guard lock{g_pipelineMutex};
++    ++g_msaaRound;
++  }
++  queue_stored_for(samples, false);
++}
++
+ static void pipeline_cache_writer() {
+ #ifdef TRACY_ENABLE
+   tracy::SetThreadName("Pipeline cache writer thread");
+@@ -1096,17 +1314,17 @@
+ 
+   while (true) {
+     std::deque<PipelineCacheWrite> batch;
+-    uint32_t newSamples = 0;
++    StoredFor wish;
+     {
+       std::unique_lock lock{g_pipelineCacheWriterMutex};
+       g_pipelineCacheWriterCv.wait(lock, [] {
+-        return g_pipelineCacheWriterStop || !g_pipelineCacheWriteQueue.empty() || g_pipelineCacheNewSamples != 0;
++        return g_pipelineCacheWriterStop || !g_pipelineCacheWriteQueue.empty() || g_pipelineCacheNewSamples.samples != 0;
+       });
+       if (g_pipelineCacheWriterStop && g_pipelineCacheWriteQueue.empty()) {
+         return;
+       }
+       batch.swap(g_pipelineCacheWriteQueue);
+-      newSamples = std::exchange(g_pipelineCacheNewSamples, 0);
++      wish = std::exchange(g_pipelineCacheNewSamples, {});
+     }
+ 
+     bool writeFailed = false;
+@@ -1134,24 +1352,30 @@
+       return;
+     }
+ 
+-    if (newSamples != 0) {
++    if (wish.samples != 0) {
+       {
+-        // What still waits in the background is for the count before
+         std::lock_guard lock{g_pipelineMutex};
+-        for (const auto& pending : g_backgroundPipelineQueue) {
+-          g_pendingPipelines.erase(pending.hash);
+-          --queuedPipelines;
++        if (!wish.waiting) {
++          // What still waits in the background is for the count before
++          for (const auto& pending : g_backgroundPipelineQueue) {
++            g_pendingPipelines.erase(pending.hash);
++            --queuedPipelines;
++          }
++          g_backgroundPipelineQueue.clear();
+         }
+-        g_backgroundPipelineQueue.clear();
+         g_backgroundDuringPlay = true;
+       }
+       uint32_t queued = 0;
+       const bool finished =
+-          queue_stored_pipelines<clear::PipelineConfig>(ShaderType::Clear, clear::ClearPipelineConfigVersion, newSamples,
++          queue_stored_pipelines<clear::PipelineConfig>(ShaderType::Clear, clear::ClearPipelineConfigVersion, wish,
+                                                         clear::create_pipeline, queued) &&
+-          queue_stored_pipelines<gx::PipelineConfig>(ShaderType::GX, gx::GXPipelineConfigVersion, newSamples,
++          queue_stored_pipelines<gx::PipelineConfig>(ShaderType::GX, gx::GXPipelineConfigVersion, wish,
+                                                      gx::create_pipeline, queued);
+-      Log.info("MSAA {}x: {} stored pipelines to prepare in the background{}", newSamples, queued,
++      if (finished) {
++        std::lock_guard lock{g_pipelineMutex};
++        g_msaaListed |= g_msaaRound == wish.round;
++      }
++      Log.info("MSAA {}x: {} stored pipelines to prepare in the background{}", wish.samples, queued,
+                finished ? "" : " (broken off)");
+     }
+   }
+@@ -1163,7 +1387,7 @@
+ #endif
+ 
+   // Local (fork): the pause after one made in the background during play, as long as it took itself: a phone's cores (and its
+-  // heat) are the game's. A draw's own pipeline ends the pause.
++  // heat) are the game's. A draw's own pipeline ends the pause. A quarter of it where nobody plays (pipeline_cache_hurry).
+   std::chrono::steady_clock::duration pause{};
+   while (g_hasPipelineThread || g_pipelinesPerFrame < BuildPipelinesPerFrame) {
+     PendingPipeline pending;
+@@ -1197,7 +1421,8 @@
+     auto result = pending.create();
+     if (paced) {
+       pause = std::min<std::chrono::steady_clock::duration>(std::chrono::steady_clock::now() - started,
+-                                                            std::chrono::milliseconds(50));
++                                                            std::chrono::milliseconds(50)) /
++              (g_msaaHurry ? 4 : 1);
+     }
+     {
+       std::lock_guard lock{g_pipelineMutex};
+@@ -1206,6 +1431,7 @@
+                                                 .firstFrameUsed = pending.firstFrameUsed,
+                                             });
+       g_pendingPipelines.erase(pending.hash);
++      g_msaaWanted.erase(pending.hash);
+     }
+     if (!g_hasPipelineThread) {
+       ++g_pipelinesPerFrame;
+@@ -1358,8 +1584,11 @@
+ void initialize_pipeline_cache() {
+   g_pipelineCacheBroken = false;
    g_pipelineCacheWriterStop = false;
-   g_pipelineCacheNewSamples = 0;
+-  g_pipelineCacheNewSamples = 0;
++  g_pipelineCacheNewSamples = {};
    g_backgroundDuringPlay = false;
-+  g_msaaPrepare = 0;
++  end_prepared_samples();
++  g_msaaListFor = 0;
++  g_msaaWanted.clear();
    g_pipelineThreadEnd = false;
    g_gpuCachePrunePending = false;
  
-@@ -1413,6 +1506,7 @@ static std::atomic<uint32_t> g_skippedDraws{0};
+@@ -1402,6 +1631,8 @@
+   g_pipelineQueue.clear();
+   g_backgroundPipelineQueue.clear();
+   g_pendingPipelines.clear();
++  end_prepared_samples();
++  g_msaaWanted.clear();
+ 
+   queuedPipelines = 0;
+   createdPipelines = 0;
+@@ -1413,6 +1644,7 @@
  static uint32_t g_skipLogFrame = 0;
  
  void begin_pipeline_frame() {
@@ -131,14 +476,17 @@
      return value != nullptr && value[0] != '0';
 --- a/GXRuntime/graphics/aurora/lib/gfx/pipeline_cache.hpp
 +++ b/GXRuntime/graphics/aurora/lib/gfx/pipeline_cache.hpp
-@@ -24,6 +24,10 @@ void initialize_pipeline_cache();
+@@ -24,6 +24,13 @@
  void shutdown_pipeline_cache();
  // Local (fork): the anti-aliasing count changed during play: the known pipelines for the new one, in the background
  void pipeline_cache_new_sample_count(uint32_t samples);
-+// Local (fork): a new count is wanted: make what the pictures use for it, then call webgpu::msaa_prepared(). 0 = not any more.
++// Local (fork): a new count is wanted: make the stored pipelines and what the pictures use for it, then call
++// webgpu::msaa_prepared(). 0 = not any more.
 +// False: nothing to wait for (AURORA_MSAA_WAIT=0, or no thread that makes pipelines), take it at once.
 +bool pipeline_cache_prepare_samples(uint32_t samples);
-+bool pipeline_cache_preparing_samples();
++bool pipeline_cache_checking_samples(); // every draw has to ask for its own pipeline just now
++int pipeline_cache_prepare_percent();   // any thread; -1: no change is waiting
++void pipeline_cache_hurry(bool hurry);  // any thread: shorter pauses between those made in the background
  void begin_pipeline_frame();
  void end_pipeline_frame();
  
@@ -152,28 +500,28 @@
  #include "../gfx/texture.hpp"
  #include "../webgpu/gpu.hpp"
  #include "../gfx/depth_peek.hpp"
-@@ -3353,7 +3354,8 @@ static bool shadow_active() { return shadow().step != ShadowStep::None; }
+@@ -3353,7 +3354,8 @@
  // they show that it is worth a second one, which is made meanwhile. Once that is there, the first change joins.
  static bool join_sides(GXPrimitive prim, u16 vtxCount) {
    auto& s = g_gxState;
 -  if (!sides_join() || vtxCount > SidesJoinStrip || prim == GX_LINES || prim == GX_LINESTRIP || prim == GX_POINTS ||
-+  // (nor while a new anti-aliasing count is prepared: every draw asks for its own pipeline then)
-+  if (!sides_join() || gfx::pipeline_cache_preparing_samples() || vtxCount > SidesJoinStrip || prim == GX_LINES || prim == GX_LINESTRIP || prim == GX_POINTS ||
++  // (nor in the last look before a new anti-aliasing count: every draw asks for its own pipeline then)
++  if (!sides_join() || gfx::pipeline_cache_checking_samples() || vtxCount > SidesJoinStrip || prim == GX_LINES || prim == GX_LINESTRIP || prim == GX_POINTS ||
        !one_sided(s.cullMode) || !one_sided(s.drawCullMode) || s.frontOffset != s.backOffset ||
        s.frontScale != s.backScale || shadow_active()) {
      return false;
-@@ -3413,7 +3415,7 @@ static PieceJoin join_piece(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, const
+@@ -3413,7 +3415,7 @@
    auto& last = s_last[in_replay_context() ? 1 : 0];
    const auto& shader = config.shaderConfig;
    const auto piece = [&] {
 -    if (!piece_join() || s_drawVertices == nullptr || !(prim == GX_TRIANGLESTRIP && (vtxCount == 3 || vtxCount == 4)) ||
-+    if (!piece_join() || gfx::pipeline_cache_preparing_samples() || s_drawVertices == nullptr || !(prim == GX_TRIANGLESTRIP && (vtxCount == 3 || vtxCount == 4)) ||
++    if (!piece_join() || gfx::pipeline_cache_checking_samples() || s_drawVertices == nullptr || !(prim == GX_TRIANGLESTRIP && (vtxCount == 3 || vtxCount == 4)) ||
          (shader.vtxStride != 24 && shader.vtxStride != 16) || vertRange.size != u32(vtxCount) * shader.vtxStride ||
          info.lightingEnabled || info.indexAttr.any() || info.usesPTTexMtx.any() || shader.pad2 != 0 || shader.sides != 0 ||
          config.minMax != 0 || alone || shadow_active() || g_gxState.currentPnMtx >= MaxPnMtx) {
 --- a/GXRuntime/graphics/aurora/lib/webgpu/gpu.cpp
 +++ b/GXRuntime/graphics/aurora/lib/webgpu/gpu.cpp
-@@ -379,6 +379,8 @@ AuroraSampler get_resampler() noexcept { return g_Resampler; }
+@@ -379,6 +379,8 @@
  
  // aurora_set_msaa's count, taken by the next resize_swapchain_internal (0 = no change asked)
  static std::atomic_uint32_t g_pendingMsaa{0};
@@ -182,7 +530,7 @@
  // The counts the device renders (probe_msaa_modes); WebGPU's until probed
  static std::vector<uint32_t> g_msaaModes{1, 4};
  
-@@ -424,11 +426,18 @@ bool set_msaa(uint32_t samples) noexcept {
+@@ -424,11 +426,18 @@
    if (samples == (pending != 0 ? pending : g_graphicsConfig.msaaSamples)) {
      return false;
    }
@@ -202,7 +550,7 @@
  
  Viewport calculate_present_viewport(uint32_t surface_width, uint32_t surface_height, uint32_t content_width,
                                      uint32_t content_height) noexcept {
-@@ -1267,7 +1276,7 @@ static void resize_swapchain_internal(uint32_t width, uint32_t height, uint32_t
+@@ -1267,7 +1276,7 @@
      return;
    }
    // A new MSAA count (aurora_set_msaa) rebuilds the frame buffers like a new size
@@ -213,7 +561,7 @@
      Log.info("MSAA {}x -> {}x", g_graphicsConfig.msaaSamples, msaa);
 --- a/GXRuntime/graphics/aurora/lib/webgpu/gpu.hpp
 +++ b/GXRuntime/graphics/aurora/lib/webgpu/gpu.hpp
-@@ -71,6 +71,7 @@ void set_resampler(AuroraSampler sampler) noexcept;
+@@ -71,6 +71,7 @@
  // aurora_set_msaa: true when the count changes (the caller then asks for a frame buffer resize)
  bool set_msaa(uint32_t samples) noexcept;
  bool msaa_pending() noexcept;

@@ -6117,12 +6117,18 @@ imitated there: `MODERNGEKKO_NO_FMA3=1`, and FMA and AVX2 off in glibc. Medians.
 - After each one the thread rests as long as it took, so it needs at most half a core: 40 to 80 s on a phone, about 7 s on a Deck (calculated).
 - **[run]:** the threads' test, 12 orders of changes, the thread checker without a warning. **[not run]:** the game, a phone.
 - `AURORA_MSAA_PREPARE=0`: off.
-- **The change itself waits** (`pipeline_cache_prepare_samples`): taken at once, a Pocket Nova showed about 0.6 s of pictures with missing parts. Now the old setting stays while the
-  programs of the pictures being drawn are made for the new one. When 30 pictures in a row had all of theirs, it changes. After 300 pictures it changes anyway.
-  - A pause without draws doesn't count. Choosing another setting meanwhile starts anew; choosing the old one ends it.
-  - Draws that are joined (`join_sides`, `join_piece`) are drawn one by one meanwhile: else the program of the second one would never be asked for.
-  - **[run]:** the real file with stand-ins for the graphics, a scene of 40 programs of 3 ms: at once 26 pictures with missing parts, waiting none. **[not run]:** the game, a phone.
-  - Log: `MSAA 4x: 40 pipelines of 40 made beforehand, 0 missing, after 58 pictures, ... ms`. `AURORA_MSAA_WAIT=0`: at once.
+- **The change itself waits** (`pipeline_cache_prepare_samples`). Taken at once, a Pocket Nova showed about 0.6 s of pictures with missing parts. Taken when only the last pictures' programs
+  were there, a Pocket 5 still missed parts in every new scene of the first minute.
+  - Now the old setting stays until the whole list is made for the new one, what the pictures use first. Then 30 pictures in a row must miss nothing, then it changes.
+  - 20 s without any progress: it changes anyway. The log says so, with the number still missing.
+  - Choosing another setting meanwhile starts anew; choosing the old one ends it and drops what still waits.
+  - Draws are joined (`join_sides`, `join_piece`) while the list is made, only not in the last look: there every draw has to ask for its own program.
+  - The menu takes over its values when it closes. So the player gets a message at the begin and at the end, and the row shows the percent when the menu is opened again.
+  - While the menu is open the thread rests only a quarter as long (`aurora_set_msaa_hurry`).
+  - A game closed before that starts with the new setting: the menu has saved it.
+  - **[run]:** the real file with stand-ins for the graphics, the list we ship, the thread checker without a warning. **[not run]:** the game, a phone.
+  - Log: `MSAA 4x: 1295 pipelines of 1295 made beforehand, 0 missing, after 235 pictures, ... ms`. `AURORA_MSAA_WAIT=0`: at once. `AURORA_MSAA_WAIT=2`: only what the pictures use, at the latest
+    after 300 pictures, the list after the change.
 - **The first start with another setting takes longer once** ("Preparing shaders"): the list we ship fits every setting, but each device's driver has to make its own programs from it. After
   each start `cache_prune` throws away what the driver made for other settings, so going back costs the same time again.
 
