@@ -6401,3 +6401,12 @@ imitated there: `MODERNGEKKO_NO_FMA3=1`, and FMA and AVX2 off in glibc. Medians.
 - Now a thread of its own reads all the songs once the music starts (116 files, 9 MB), and each is read once. What the game sees is the same at every step. `SKIES_SONGS_AHEAD=0`: as the game asks, still once.
 - At every poll of the controllers we asked the disc three times whether the music's files are there. Now once in 60 polls, about a second; switching the setting on looks at once.
 - Log: `Dreamcast music: 116 songs read ahead, ... KB in ... ms`. `SKIES_DREAMCAST_DEBUG=1`: the time of the polls, before and after. **[not run]**
+
+## A texture pack on a full graphics card (2026-12-29)
+- A texture the card had no memory for ended the game with `WebGPU error 3` in the log and no word to the player. Now a pack's texture that is refused is left out: the game's own is drawn, and asked
+  for again when the game makes it anew.
+- After a refusal the pack may take a quarter less than it had then (never under 64 MB), so that there is room for the rest: the limit was 4 GB on every card. At most every two seconds.
+- Over the limit the oldest go, but none that was drawn in the last 60 pictures. The store of the game's textures (above) held on to those dropped, so their memory never came back; it lets them go now.
+- The buffer a large texture is handed over in can be refused too, without an error: then the texture goes the direct way.
+- Log: `no graphics memory for ...; N MB of the pack are loaded, N MB from now on`, and `N refused` in the `[textures]` line. For tests: `AURORA_HD_REFUSE=N` (every Nth counts as refused),
+  `AURORA_HD_CACHE_MB=N` (a smaller limit). **[not run]** Still the end of the game: no memory for the game's own pictures, and a card that is lost.

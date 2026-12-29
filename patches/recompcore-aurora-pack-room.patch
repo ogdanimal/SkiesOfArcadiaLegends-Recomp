@@ -1,0 +1,262 @@
+diff --git a/GXRuntime/graphics/aurora/include/aurora/texture.hpp b/GXRuntime/graphics/aurora/include/aurora/texture.hpp
+index 81fb609..fd560f6 100644
+--- a/GXRuntime/graphics/aurora/include/aurora/texture.hpp
++++ b/GXRuntime/graphics/aurora/include/aurora/texture.hpp
+@@ -90,6 +90,7 @@ struct ReplacementStats {
+   uint32_t loaded = 0;
+   uint32_t shortNames = 0;  // textures whose file has a short name (short_name_key, texture_replacement.cpp)
+   uint32_t failed = 0;
++  uint32_t refused = 0;  // the graphics card had no memory for them: the game's own texture is drawn
+   uint64_t bytes = 0;
+   double loadMsTotal = 0.0;
+   double loadMsMax = 0.0;
+diff --git a/GXRuntime/graphics/aurora/lib/gfx/common.cpp b/GXRuntime/graphics/aurora/lib/gfx/common.cpp
+index 09240c9..024f6ed 100644
+--- a/GXRuntime/graphics/aurora/lib/gfx/common.cpp
++++ b/GXRuntime/graphics/aurora/lib/gfx/common.cpp
+@@ -562,7 +562,13 @@ void queue_texture_upload_data(const uint8_t* data, uint32_t bytesPerRow, uint32
+       .mappedAtCreation = true,
+   };
+   auto buffer = g_device.CreateBuffer(&descriptor);
+-  auto* dst = static_cast<uint8_t*>(buffer.GetMappedRange(0, uploadSize));
++  auto* dst = buffer ? static_cast<uint8_t*>(buffer.GetMappedRange(0, uploadSize)) : nullptr;
++  if (dst == nullptr) {
++    // No memory for the buffer (Dawn gives none, without an error): Dawn's own way, in pieces it has room for
++    const wgpu::TexelCopyBufferLayout direct{.bytesPerRow = bytesPerRow, .rowsPerImage = rowsPerImage};
++    g_queue.WriteTexture(&tex, data, static_cast<size_t>(bytesPerRow) * rowsPerImage, &direct, &size);
++    return;
++  }
+   for (uint32_t row = 0; row < rowsPerImage; ++row) {
+     memcpy(dst, data, bytesPerRow);
+     data += bytesPerRow;
+diff --git a/GXRuntime/graphics/aurora/lib/gfx/texture.hpp b/GXRuntime/graphics/aurora/lib/gfx/texture.hpp
+index b98c49f..a70cfe5 100644
+--- a/GXRuntime/graphics/aurora/lib/gfx/texture.hpp
++++ b/GXRuntime/graphics/aurora/lib/gfx/texture.hpp
+@@ -51,6 +51,7 @@ struct TextureRef {
+   bool sortLastDecal = false;
+   uint32_t replacementGeneration = 0;
+   uint32_t usedFrame = 0;  // gx::texture_frame of the last bind (gx.cpp's store)
++  bool droppedByPack = false;  // a replacement over the pack's limit: gx.cpp's store lets it go too once it isn't drawn
+ 
+   TextureRef(wgpu::Texture texture, wgpu::TextureView sampleTextureView, wgpu::TextureView attachmentTextureView,
+              wgpu::Extent3D size, wgpu::TextureFormat format, uint32_t mipCount, u32 gxFormat)
+diff --git a/GXRuntime/graphics/aurora/lib/gfx/texture_replacement.cpp b/GXRuntime/graphics/aurora/lib/gfx/texture_replacement.cpp
+index d8fef2e..31c2367 100644
+--- a/GXRuntime/graphics/aurora/lib/gfx/texture_replacement.cpp
++++ b/GXRuntime/graphics/aurora/lib/gfx/texture_replacement.cpp
+@@ -49,7 +49,15 @@ using aurora::webgpu::g_device;
+ namespace {
+ aurora::Module Log("aurora::texture");
+ 
+-constexpr uint64_t kReplacementCacheBudgetBytes = 4294967296; // 4GB
++// The most a pack's textures may take on the graphics card: 4 GB (AURORA_HD_CACHE_MB: another number, for tests), or
++// less once the card has refused one (note_refused)
++uint64_t s_replacementBudget = [] {
++  const char* env = std::getenv("AURORA_HD_CACHE_MB");
++  const long mb = env != nullptr ? std::atol(env) : 0;
++  return mb > 0 && mb < 4096 ? static_cast<uint64_t>(mb) << 20 : uint64_t{4} << 30;
++}();
++constexpr uint64_t kSmallestReplacementBudget = 64ull << 20;
++constexpr uint32_t kReplacementIdleFrames = 60;  // texture frames; one drawn since stays, whatever the limit
+ constexpr uint64_t kReplacementWildcardTextureHash = 0xFFFFFFFFFFFFFFFFull;
+ constexpr uint64_t kReplacementWildcardTlutHash = 0xFFFFFFFFFFFFFFFEull;
+ 
+@@ -115,6 +123,9 @@ uint64_t s_nextRegistrationId = 1;
+ uint64_t s_nextSequence = 1;
+ uint32_t s_sourceEntryCount = 0;
+ uint32_t s_loadedCount = 0;  // replacements loaded since the last clear (replacement_stats)
++uint32_t s_refusedCount = 0;  // the graphics card had no memory for
++uint32_t s_droppedCount = 0;  // dropped by the limit, ever (dropped_replacements)
++uint32_t s_nextBudgetFrame = 0;
+ std::atomic<uint32_t> s_shortNameEntries{0};  // files registered under a short name (short_name_key)
+ absl::flat_hash_set<aurora::texture::TextureSourceKey, SourceKeyHash> s_shortNamesFound;
+ 
+@@ -787,6 +798,29 @@ std::optional<aurora::gfx::ConvertedTexture> load_file_replacement(const Replace
+   };
+ }
+ 
++// Null when the graphics card has no memory for it: a texture of a pack isn't worth ending the game for, as any other
++// error of the card's does (gpu.cpp). Dawn answers a closed scope at once, on this thread. AURORA_HD_REFUSE=N: every
++// Nth one counts as refused, for tests.
++wgpu::Texture create_texture_if_room(const wgpu::TextureDescriptor& descriptor) noexcept {
++  static const long s_refuseEvery = [] {
++    const char* env = std::getenv("AURORA_HD_REFUSE");
++    return env != nullptr ? std::atol(env) : 0;
++  }();
++  static long s_asked = 0;
++  static bool s_refused;
++  s_refused = false;
++  g_device.PushErrorScope(wgpu::ErrorFilter::OutOfMemory);
++  auto texture = g_device.CreateTexture(&descriptor);
++  g_device.PopErrorScope(wgpu::CallbackMode::AllowSpontaneous,
++                         [](wgpu::PopErrorScopeStatus, wgpu::ErrorType type, wgpu::StringView) {
++                           s_refused = s_refused || type == wgpu::ErrorType::OutOfMemory;
++                         });
++  if (s_refused || (s_refuseEvery > 0 && ++s_asked % s_refuseEvery == 0)) {
++    return {};
++  }
++  return texture;
++}
++
+ aurora::gfx::TextureHandle create_converted_texture_handle(const aurora::texture::ReplacementKey& key,
+                                                            const ReplacementEntry& entry,
+                                                            const aurora::gfx::ConvertedTexture& replacement,
+@@ -806,7 +840,10 @@ aurora::gfx::TextureHandle create_converted_texture_handle(const aurora::texture
+       .mipLevelCount = replacement.mips,
+       .sampleCount = 1,
+   };
+-  auto texture = g_device.CreateTexture(&textureDescriptor);
++  auto texture = create_texture_if_room(textureDescriptor);
++  if (!texture) {
++    return {};
++  }
+   const auto viewLabel = fmt::format("{} view", label);
+   const wgpu::TextureViewDescriptor textureViewDescriptor{
+       .label = viewLabel.c_str(),
+@@ -871,13 +908,41 @@ void touch_cached_replacement(decltype(s_cacheByKey)::iterator it) noexcept {
+   }
+ }
+ 
++// Over the limit: the oldest go, but not one that was drawn just now, it would be loaded again at once. gx.cpp's store
++// has them too and lets them go when it sees droppedByPack.
+ void evict_replacement_cache_if_needed() noexcept {
+-  while (s_replacementCacheBytes > kReplacementCacheBudgetBytes && !s_replacementLru.empty()) {
++  const uint32_t now = aurora::gx::texture_frame();
++  for (size_t left = s_replacementLru.size(); left > 0 && s_replacementCacheBytes > s_replacementBudget; --left) {
+     const auto key = s_replacementLru.back();
++    const auto it = s_cacheByKey.find(key);
++    if (it->second.handle && now - it->second.handle->usedFrame < kReplacementIdleFrames) {
++      touch_cached_replacement(it);
++      continue;
++    }
++    if (it->second.handle) {
++      it->second.handle->droppedByPack = true;
++    }
++    ++s_droppedCount;
+     erase_cache_locked(key);
+   }
+ }
+ 
++// The card had no memory for a texture of the pack. What is loaded now is more than fits: a quarter less from here on.
++// Not again for two seconds, as what is dropped goes only when no picture on its way needs it.
++void note_refused(const ReplacementEntry& entry) noexcept {
++  ++s_refusedCount;
++  const uint32_t now = aurora::gx::texture_frame();
++  if (now >= s_nextBudgetFrame) {
++    s_nextBudgetFrame = now + 2 * kReplacementIdleFrames;
++    s_replacementBudget = std::max(kSmallestReplacementBudget,
++                                   std::min(s_replacementBudget, s_replacementCacheBytes - s_replacementCacheBytes / 4));
++    Log.warn("texture_replacement: no graphics memory for {}; {} MB of the pack are loaded, {} MB from now on",
++             entry.path.empty() ? entry.label : fs_path_to_string(entry.path.filename()), s_replacementCacheBytes >> 20,
++             s_replacementBudget >> 20);
++    evict_replacement_cache_if_needed();
++  }
++}
++
+ const ReplacementEntry* select_entry(const std::vector<ReplacementEntry>& entries) noexcept {
+   const ReplacementEntry* selected = nullptr;
+   for (const auto& entry : entries) {
+@@ -947,6 +1012,10 @@ aurora::gfx::TextureHandle load_entry_handle(const aurora::texture::ReplacementK
+       return {};
+     }
+     handle = create_converted_texture_handle(key, entry, *replacement);
++    if (!handle) {
++      note_refused(entry);
++      return {};
++    }
+     ++s_loadedCount;
+     const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+     std::lock_guard loadLock(s_loadMutex);
+@@ -1292,6 +1361,10 @@ find_replacement_for_key_locked(const aurora::texture::ReplacementKey& key, bool
+     const auto start = std::chrono::steady_clock::now();
+     handle = create_converted_texture_handle(
+         key, *entry, *loaded->image, loaded->staging ? std::move(loaded->staging->buffer) : wgpu::Buffer{});
++    if (!handle) {
++      note_refused(*entry);  // the game's own texture, as with a damaged file; asked again when the game makes it anew
++      return std::nullopt;
++    }
+     ++s_loadedCount;
+     const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+     if (s_traceReplacements)
+@@ -1306,6 +1379,7 @@ find_replacement_for_key_locked(const aurora::texture::ReplacementKey& key, bool
+     return std::nullopt;
+   }
+ 
++  handle->usedFrame = aurora::gx::texture_frame();
+   const uint64_t replacementBytes =
+       aurora::gfx::calc_texture_size(handle->format, handle->size.width, handle->size.height, handle->mipCount);
+   s_replacementLru.push_front(key);
+@@ -1652,6 +1726,7 @@ ReplacementStats replacement_stats() {
+       .loaded = s_loadedCount,
+       .shortNames = static_cast<uint32_t>(s_shortNamesFound.size()),
+       .failed = static_cast<uint32_t>(s_failedIds.size()),
++      .refused = s_refusedCount,
+       .bytes = s_replacementCacheBytes,
+       .loadMsTotal = s_loadMsTotal,
+       .loadMsMax = s_loadMsMax,
+@@ -1745,6 +1820,8 @@ std::optional<TextureHandle> find_source_replacement_locked(const GXTexObj_& obj
+ 
+ uint32_t load_generation() noexcept { return s_loadGeneration.load(std::memory_order_acquire); }
+ 
++uint32_t dropped_replacements() noexcept { return s_droppedCount; }
++
+ std::optional<TextureHandle> find_replacement(const GXTexObj_& obj, bool* pending) noexcept {
+   ZoneScoped;
+ 
+diff --git a/GXRuntime/graphics/aurora/lib/gfx/texture_replacement.hpp b/GXRuntime/graphics/aurora/lib/gfx/texture_replacement.hpp
+index 73dccf2..56e4bc7 100644
+--- a/GXRuntime/graphics/aurora/lib/gfx/texture_replacement.hpp
++++ b/GXRuntime/graphics/aurora/lib/gfx/texture_replacement.hpp
+@@ -15,5 +15,6 @@ std::optional<TextureHandle> find_replacement(const GXTexObj_& obj, bool* pendin
+ std::optional<TextureHandle> find_replacement(const GXTexObj_& obj, const GXTlutObj_& tlut,
+                                               bool* pending = nullptr) noexcept;
+ uint32_t load_generation() noexcept;
++uint32_t dropped_replacements() noexcept;  // how many the pack's limit has dropped so far (render thread)
+ std::string build_texture_replacement_name(const GXTexObj_& obj) noexcept;
+ } // namespace aurora::gfx::texture_replacement
+diff --git a/GXRuntime/graphics/aurora/lib/gx/gx.cpp b/GXRuntime/graphics/aurora/lib/gx/gx.cpp
+index dd8b065..229b0b9 100644
+--- a/GXRuntime/graphics/aurora/lib/gx/gx.cpp
++++ b/GXRuntime/graphics/aurora/lib/gx/gx.cpp
+@@ -156,6 +156,7 @@ constexpr u32 kRetailTextureIdleFrames = 60;  // far longer than a replay looks
+ constexpr size_t kRetailTexturesPerTick = 8;
+ std::vector<RetailTextureKey> s_leavingTextures;
+ u32 s_nextTrimFrame = 0;
++u32 s_seenPackDrops = 0;
+ const bool s_retailTextureCacheEnabled = [] {
+   const char* env = std::getenv("AURORA_RETAIL_TEXCACHE");
+   return env == nullptr || env[0] != '0';
+@@ -396,21 +397,29 @@ gfx::TextureHandle find_retail_texture(const RetailTextureKey& key) noexcept {
+ }
+ 
+ // Once a picture: with less than an eighth of the store free, the longest unused textures are noted, as many as an
+-// eighth, and leave a few at a time. One that is used again meanwhile stays.
++// eighth, and leave a few at a time. So do those a texture pack over its limit has dropped: here they were held on to,
++// and their memory with them. One that is used again meanwhile stays.
+ void trim_retail_textures() noexcept {
+   if (!s_trimRetailTextures) {
+     return;
+   }
+   const size_t part = s_retailTextureCacheMax / 8;
+   if (s_leavingTextures.empty()) {
+-    if (s_retailTextureCache.size() < s_retailTextureCacheMax - part || s_textureFrame < s_nextTrimFrame) {
++    const bool full = s_retailTextureCache.size() >= s_retailTextureCacheMax - part;
++    const u32 packDrops = gfx::texture_replacement::dropped_replacements();
++    if ((!full && packDrops == s_seenPackDrops) || s_textureFrame < s_nextTrimFrame) {
+       return;
+     }
++    s_seenPackDrops = packDrops;
+     std::vector<std::pair<u32, const RetailTextureKey*>> idle;  // how long unused
+     idle.reserve(s_retailTextureCache.size());
+     for (const auto& [key, texture] : s_retailTextureCache) {
+       if (const u32 frames = s_textureFrame - texture->usedFrame; frames >= kRetailTextureIdleFrames) {
+-        idle.emplace_back(frames, &key);
++        if (texture->droppedByPack) {
++          s_leavingTextures.push_back(key);
++        } else if (full) {
++          idle.emplace_back(frames, &key);
++        }
+       }
+     }
+     if (idle.size() > part) {

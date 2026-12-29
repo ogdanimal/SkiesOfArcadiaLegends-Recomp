@@ -196,16 +196,16 @@ void HdTexturesLog()
     return;
   static aurora::texture::ReplacementStats s_last;
   const aurora::texture::ReplacementStats stats = aurora::texture::replacement_stats();
-  if (stats.loaded == s_last.loaded && stats.failed == s_last.failed)
+  if (stats.loaded == s_last.loaded && stats.failed == s_last.failed && stats.refused == s_last.refused)
     return;
   s_last = stats;
   Log("[textures] %u of %u loaded, %u failed, %.0f MB; decodes %.0f ms (longest %.1f), uploads %.0f "
       "ms (longest %.1f); ahead %u, drawn %u, dropped %u, waiting %.0f MB; "
-      "%u by a short name\n",
+      "%u by a short name, %u refused\n",
       stats.loaded, stats.registered, stats.failed, static_cast<double>(stats.bytes) / (1 << 20),
       stats.loadMsTotal, stats.loadMsMax, stats.uploadMsTotal, stats.uploadMsMax, stats.prepared,
       stats.preparedUsed, stats.preparedDropped, static_cast<double>(stats.preparedBytes) / (1 << 20),
-      stats.shortNames);
+      stats.shortNames, stats.refused);
 }
 
 int TexturePackCommand(const std::string& pack, bool remove)
