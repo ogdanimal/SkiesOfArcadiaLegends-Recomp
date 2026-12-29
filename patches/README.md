@@ -164,6 +164,7 @@ git -C lib/ModernGekko/vendor/dolphin/DolRecomp apply ../../../../../patches/dol
 git -C lib/ModernGekko/vendor/dolphin/DolRecomp apply ../../../../../patches/dolrecomp-no-reservations.patch
 git -C lib/ModernGekko/vendor/dolphin/DolRecomp apply ../../../../../patches/dolrecomp-usual-floats.patch
 git -C lib/ModernGekko/vendor/dolphin/DolRecomp apply ../../../../../patches/dolrecomp-profile-guard.patch
+git -C lib/ModernGekko/vendor/dolphin/DolRecomp apply ../../../../../patches/dolrecomp-fewer-questions.patch
 git -C lib/HighlyTheoretical apply ../../patches/highlytheoretical-dsp-shift-wrap.patch
 git -C lib/HighlyTheoretical apply ../../patches/highlytheoretical-lpf-precision.patch
 ```
@@ -350,6 +351,7 @@ target, not by `ninja dolrecomp`.
 | `dolrecomp-no-reservations.patch` | Stores leave the reservation (lwarx / stwcx.) alone when no word of the code sections is one of the two | A guest store cost about 6 more host instructions to clear a reservation this game never takes (#43): 6% of the translated code's instructions in the busiest blocks. A program with lwarx or stwcx. keeps the code |
 | `dolrecomp-usual-floats.patch` | New `src/backend/llvm/scalar_usual.cpp`: the usual case of `fadd[s]`, `fsub[s]`, `fmul[s]`, the fused forms, `frsp`, `fctiwz` and `fcmpu/o` inline, everything else still the helper's; loaded singles widened by the host's conversion unless denormal, infinite or NaN; no 25-bit rounding of a multiplier proven to be a single; what a load proved about a register is forgotten when a scalar result replaces it. `DOLRECOMP_LLVM_FLOAT=reference` gives the longer code | The helpers were 5 to 8% of the game's thread, the calls around them more. The same bits: `tools/sa-float-test.sh`. New speed profiles are needed (the functions changed) |
 | `dolrecomp-profile-guard.patch` | With `--profile-use` the generator stops when a function lost its speed profile (hash mismatch) or isn't in the profile at all, and names each. Such an object never goes into the cache. `generated.c` says `// speed profile: every function`, `none` or `N functions without`. `DOLRECOMP_LOST_PROFILES=allow`: goes on, still names them | LLVM only warns about the first, in a log nobody reads, and says nothing about the second; a piece from the cache wasn't mentioned again. Such functions are only slower |
+| `dolrecomp-fewer-questions.patch` | Two switches for the generator, both off: the same code as without. `DOLRECOMP_LLVM_FP=kept`: "floating point allowed?" isn't asked again after an ordinary load or store. `DOLRECOMP_LLVM_PIPE=first`: a store at a register - 0x8000 asks for the write-gather pipe before main memory, where the speed profile says so. New `question_pass.cpp`; `generated.c` says `// questions: ...` | Both questions stand in front of hundreds of thousands of instructions a picture. Not measured |
 
 None of these change behaviour when mods are loaded, except that LLVM regions now enter natively
 when no mod intercepts them (the intended DolRecomp semantics).

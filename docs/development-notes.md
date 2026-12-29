@@ -6377,6 +6377,14 @@ imitated there: `MODERNGEKKO_NO_FMA3=1`, and FMA and AVX2 off in glibc. Medians.
 - A save state made on the world map with Far holds the numbers. This version puts them right when it loads it; an older one keeps the far view until the game is started anew.
 - `SKIES_POKE` lines for the same addresses no longer work: the setting puts its own numbers back.
 - Log, at each change: `[map] draw distance: far (2250)`.
+
+## Two questions fewer in the generated code (2026-12-29, off)
+- `patches/dolrecomp-fewer-questions.patch`. **[not run]:** no compiler, no module, no time.
+- `DOLRECOMP_LLVM_FP=kept`: once a block has asked whether floating point is allowed, an ordinary load or store doesn't make it ask again. `mtmsr`, `rfi`, calls and the interpreter still do.
+  **Rule:** a host hook for reads and writes outside memory must never clear that MSR bit.
+- `DOLRECOMP_LLVM_PIPE=first`: a store at a register - 0x8000 (the game's habit for the pipe) asks for the pipe's page before main memory. Only where the speed profile saw more of those than of the others.
+- The emitter leaves marks (calls that do nothing), a late pass turns them into shorter ways. So a speed profile made without the switches should fit; the profile guard tells.
+- An unknown word in a switch stops the generator. `generated.c` says which are on: `// questions: fp-kept,pipe-first`.
 - **[run]** with pokes instead of this code, on a Windows laptop and a Thor (USA): 1.00x on both. Thor: the game's thread 8.8 % more instructions, the chip 43 -> 48 % busy, no late pictures. Pocket 5, this code: 8.7 % more instructions, 1.5 % more cycles, the chip 71 -> 78 % busy, 1.00x.
 - **[run]**, this code: Thor, three discs, the switch in the menu and a saved state, 1.00x; Windows, USA, ten pairs of pictures. **[not run]:** Linux, macOS, other ships between 1200 and 2250.
 
