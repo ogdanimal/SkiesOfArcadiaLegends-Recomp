@@ -12,9 +12,7 @@ rem STANDALONE=DIR (configure and package): the emulator-free host built in DIR
 rem (tools\build-standalone-release.bat) is the runner: the launcher without the backend row, the host as
 rem skies-run.exe with Dawn's and libpng's DLLs.
 rem Local Build Tools unless the environment already has MSVC set up (CI: msvc-dev-cmd)
-if not defined VCINSTALLDIR (
-  call "C:\Program Files (x86)\Microsoft Visual Studio\18\BuildTools\VC\Auxiliary\Build\vcvars64.bat" >nul || exit /b 1
-)
+call "%~dp0find-vcvars64.bat" || exit /b 1
 cd /d "%~dp0.." || exit /b 1
 set B=lib\ModernGekko\build-release
 rem The DOLs the launcher must produce: the release patches' output hashes (as build-release-linux.sh)

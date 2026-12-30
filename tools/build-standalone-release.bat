@@ -4,9 +4,7 @@ rem tools/build-standalone-release.sh): Release, the three discs' DOL patches as
 rem Dawn package (webgpu_dawn.dll and DXC's dxil.dll / dxcompiler.dll are copied beside the exe by
 rem aurora_copy_runtime_dlls, with libpng's DLLs). tools\build-release-win.bat package ships it as skies-run.exe (STANDALONE=DIR there).
 rem usage: tools\build-standalone-release.bat [BUILD_DIR]     (default build\standalone-release)
-if not defined VCINSTALLDIR (
-  call "C:\Program Files (x86)\Microsoft Visual Studio\18\BuildTools\VC\Auxiliary\Build\vcvars64.bat" >nul || exit /b 1
-)
+call "%~dp0find-vcvars64.bat" || exit /b 1
 cd /d "%~dp0.." || exit /b 1
 set "SB=%~1"
 if "%SB%"=="" set SB=build\standalone-release
