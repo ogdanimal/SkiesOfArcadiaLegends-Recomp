@@ -6188,7 +6188,7 @@ imitated there: `MODERNGEKKO_NO_FMA3=1`, and FMA and AVX2 off in glibc. Medians.
   state, or a crew member on duty. `qol::WriteShipDrops` puts the rule nearest to the setting into the four chance places while a ship battle runs, and the game's own list back outside. 45 ships: 50 items are
   sure, 15 need Kalifa or Osman on duty, 13 go by chance. More often and Always differ for one of them.
   - A save state from the middle of a ship battle holds the changed list. An older version that loads it keeps those 13 items frequent until the game is started anew.
-  - Log: `[drops] ship battle, Always: 1% > 100% 10% > 100% 20% > 100% 50% > 100%`. The list was read from three discs. Compiles for Android and Windows. **[not run]:** a ship battle with it.
+  - Log: `[drops] ship battle, Always: 1% > 100% 10% > 100% 20% > 100% 50% > 100%`. The list was read from three discs. Compiles for Android and Windows. **[run]**, Pocket 5, the Black Pirates once with Normal and once with Always: the log line above, both of the ship's chance items on the page of rewards with Always, none with Normal, the game's own list again after the battle.
 - Android 7 and 8 use the older engine and have no such row.
 
 ## A speed profile that doesn't fit stops the build (2026-12-28)
@@ -6228,7 +6228,7 @@ imitated there: `MODERNGEKKO_NO_FMA3=1`, and FMA and AVX2 off in glibc. Medians.
 - The page of results after a fight tore for about 0.13 s when it closed: a strip of one row in another, a gap in a panel. The game's main loop calls that page, no task does, so its
   draws have no object and `FindSlides` never saw them. It moves and draws the members' rows twice a step, so two copies stand 53 units apart (the game's own look, all three discs), and all
   its pieces share one texture. By place they took the partner of a neighbour or of the other copy. `FindResults`: while the page is open its pieces are paired in the order they are drawn, each
-  that moved as a whole glides. `SKIES_INTERP_RESULTS=0`: off. **[calculated]** the same fault when the rows come in; **[not run]**.
+  that moved as a whole glides. `SKIES_INTERP_RESULTS=0`: off. **[run]**, Android, all three discs: the game's own pictures are the same, a few in-betweens differ. **[calculated]** the same fault when the rows come in.
 - Left: the two arrows beside the tabs stand halfway for one in-between at a tab change (they have no object).
   - The target mark in a fight, moved by hand: right.
 - **[run, Windows, USA]** a shop: at 60 fps the help box stood between old and new in 17 of 189 in-betweens before and in 5 now, all of one window sliding out; at 120 in 31 of 300 before, in 1 of 190 now.
@@ -6442,7 +6442,8 @@ imitated there: `MODERNGEKKO_NO_FMA3=1`, and FMA and AVX2 off in glibc. Medians.
   the game's thread, and once more as the song started. In a fight that is its first moment (issue #43).
 - Now a thread of its own reads all the songs once the music starts (116 files, 9 MB), and each is read once. What the game sees is the same at every step. `SKIES_SONGS_AHEAD=0`: as the game asks, still once.
 - At every poll of the controllers we asked the disc three times whether the music's files are there. Now once in 60 polls, about a second; switching the setting on looks at once.
-- Log: `Dreamcast music: 116 songs read ahead, ... KB in ... ms`. `SKIES_DREAMCAST_DEBUG=1`: the time of the polls, before and after. **[not run]**
+- Log: `Dreamcast music: 116 songs read ahead, ... KB in ... ms`. `SKIES_DREAMCAST_DEBUG=1`: the time of the polls.
+- **[run]**, Pocket 5, three pairs: an average poll 0.096 ms before and 0.018 now; the longest of a run 3.8 to 4.7 ms before and 1.7 to 9.6 now. So less work, but no proof that a hitch is gone.
 
 ## A texture pack on a full graphics card (2026-12-29)
 - A texture the card had no memory for ended the game with `WebGPU error 3` in the log and no word to the player. Now a pack's texture that is refused is left out: the game's own is drawn, and asked
@@ -6468,8 +6469,9 @@ imitated there: `MODERNGEKKO_NO_FMA3=1`, and FMA and AVX2 off in glibc. Medians.
 - A copy is drawn only on the shot's own map, and once for each time the game asks for the shot's width. Before, the first picture of the next map could get one (found by reading, 2026-12-29).
 - Left alone, with a line in the log: things that are turned, move, fade, face the camera or have a second place.
 - No save state is taken or loaded while a copy is being drawn.
-- The list (`shots_twins.inc`) has 13 shots, calculated from the disc's files. A new line needs somebody who has looked at the shot: of 12 shots picked by calculation none had a real fault.
-- Tests: `SKIES_SHOT_TWINS=0` (no list), `SKIES_SHOT_TWIN=map:shot:object:place:size:parts`, `SKIES_SHOT_LOG=1` (`[twin] ... drawn again: N parts, N points`). **[not run]**
+- The list (`shots_twins.inc`) has 15 shots, calculated from the disc's files. A new line needs somebody who has looked at the shot: of 12 shots picked by calculation none had a real fault.
+- Tests: `SKIES_SHOT_TWINS=0` (no list), `SKIES_SHOT_TWIN=map:shot:object:place:size:parts`, `SKIES_SHOT_LOG=1` (`[twin] ... drawn again: N parts, N points`).
+- **[run]**, Thor and Pocket 5, with and without the list: two shops (me004a), the stands (me106b, me253a), the living room (me002a, two shots; some ground still shows at its left edge) and more; nothing but the strip at the side differs.
 - Beside it: with two copies of the program started together the second found the shader store locked and compiled every shader anew, for the whole run. Now it waits up to 3 s.
 
 ## The European disc walks faster (ws65, 2026-12-29)
@@ -6479,4 +6481,4 @@ imitated there: `MODERNGEKKO_NO_FMA3=1`, and FMA and AVX2 off in glibc. Medians.
 - Followers and scripted walks have numbers of their own and stay as they are. Random fights go by pictures moved: on the same way there are now about as many as in America, a sixth more than before.
 - **Credits:** they roll 1.25 a picture there, and each picture stays for 153 pictures, not 197. 215 seconds with us, 258 on a European console, 269 in America. Four words.
 - **Two attacks at battle speed:** Blue Rogues and Prophecy have actions of their own, which `qol_special_action` didn't know. Their picture ran at 2x to 4x under a sound at normal speed (Prophecy's is 29 s long). They play at normal speed now, as every special attack.
-- Tests: the same way with the stick held for 5 s, Europe against America; Prophecy (and Blue Rogues) at 4x, the order held in Vyse's record by `SKIES_POKE`, with `80002BDC` = 1 all the time. **[not built, not run]**
+- Tests: the same way with the stick held for 5 s, Europe against America; Prophecy (and Blue Rogues) at 4x, the order held in Vyse's record by `SKIES_POKE`, with `80002BDC` = 1 all the time. **[run]**, Thor: half a second of walking 30.4 before, 25.3 now, in America 25.3, also with an old quick save; the word is 1 through both attacks and in the ordinary special attacks, 0 else. **[not run]:** the credits.
