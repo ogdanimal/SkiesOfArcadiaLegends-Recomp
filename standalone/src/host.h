@@ -56,15 +56,18 @@ int LogFileFd();  // the log file's descriptor (-1: none; stderr is 2)
 void CrashHandlerInstall(const std::string& logs_dir);
 // A crash writes "crash" into this open file first (-1: none): the Android renderer safeguard's marker (main.cpp)
 void CrashMarkInto(int fd);
-// Tests: crashes here when SKIES_CRASH_AT names this point ("vulkan", "shaders", "background")
+// Desktop: a crash makes this file first ("": none), for the renderer safeguard's next start (renderer_recovery.h)
+void CrashMarkFile(const std::string& path);
+// Tests: crashes here when SKIES_CRASH_AT names this point ("vulkan", "graphics", "shaders", "picture",
+// "background"), or stands still there when SKIES_HANG_AT does
 void CrashTestAt(const char* point);
 // main.cpp: USER/Logs/skies-standalone.log kept as .1.log before a start writes a new one (.2, .3 older)
 void RotateLogs(const std::string& logs_dir);
 // The game has shown its first frames: the renderer started (main.cpp, Vulkan's crash safeguard on Android)
 void GpuStartSurvived();
-// The graphics API the first frame went out with ("Direct3D 12", ...): the desktop crash safeguard notes it
+// `up`: pictures come out with this graphics API ("Direct3D 12", ...); the desktop crash safeguard notes it
 bool GpuStartAttempt(const char* name);
-void GpuStartApi(const char* name);
+void GpuStartApi(const char* name, bool up = true);
 // A tap or click at (x, y), fractions of the screen: true when the in-game menu is open and takes it (menu.cpp)
 bool MenuTap(float x, float y);
 [[noreturn]] void Fatal(const char* fmt, ...);

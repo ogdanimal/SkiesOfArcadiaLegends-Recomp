@@ -14,6 +14,7 @@
 #include "host.h"
 
 #include <atomic>
+#include <chrono>
 #include <cstdio>
 #include <csignal>
 #include <cstdlib>
@@ -21,6 +22,7 @@
 #include <ctime>
 #include <filesystem>
 #include <string>
+#include <thread>
 
 #if defined(_WIN32)
 #define WIN32_LEAN_AND_MEAN
@@ -30,6 +32,7 @@
 #include <io.h>
 #else
 #include <dlfcn.h>
+#include <fcntl.h>
 #include <signal.h>
 #include <unistd.h>
 #if defined(__ANDROID__)
@@ -47,6 +50,23 @@ namespace
 int s_log_fd = -1;          // the log file (beside stderr), kept open by cpu.cpp
 std::string s_logs_dir;     // USER/Logs (the minidump's folder)
 std::atomic<int> s_crashed{0};
+char s_mark_path[1200] = {};  // CrashMarkFile
+std::atomic<bool> s_mark_set{false};
+
+// Before the report, which can crash itself. Nothing here allocates
+void LeaveMark()
+{
+  if (!s_mark_set.load())
+    return;
+#if defined(_WIN32)
+  const HANDLE file = CreateFileA(s_mark_path, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+  if (file != INVALID_HANDLE_VALUE)
+    CloseHandle(file);
+#else
+  if (const int file = open(s_mark_path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600); file >= 0)
+    close(file);
+#endif
+}
 
 void Out(const char* text, size_t n)
 {
@@ -148,6 +168,7 @@ LONG WINAPI Filter(EXCEPTION_POINTERS* info)
 {
   if (s_crashed.exchange(1) != 0)
     return EXCEPTION_CONTINUE_SEARCH;
+  LeaveMark();
   LogLaterCrash(Out);
   const EXCEPTION_RECORD& record = *info->ExceptionRecord;
   char line[256];
@@ -290,6 +311,7 @@ void Handler(int sig, siginfo_t* info, void* context)
       const ssize_t ignored = write(mark, "crash", 5);
       (void)ignored;
     }
+    LeaveMark();
     LogLaterCrash(Out);
     char line[160];
     std::snprintf(line, sizeof(line), "[crash] %s (code %d) at address %p\n", SignalName(sig), info ? info->si_code : 0,
@@ -339,8 +361,23 @@ void CrashMarkInto(int fd)
 #endif
 }
 
+void CrashMarkFile(const std::string& path)
+{
+  s_mark_set.store(false);
+  if (path.empty() || path.size() >= sizeof(s_mark_path))
+    return;
+  std::memcpy(s_mark_path, path.c_str(), path.size() + 1);
+  s_mark_set.store(true);
+}
+
 void CrashTestAt(const char* point)
 {
+  if (const char* hang = std::getenv("SKIES_HANG_AT"); hang && std::strcmp(hang, point) == 0)
+  {
+    Log("[crash] SKIES_HANG_AT=%s\n", point);
+    for (;;)
+      std::this_thread::sleep_for(std::chrono::seconds(1));
+  }
   const char* at = std::getenv("SKIES_CRASH_AT");
   if (!at || std::strcmp(at, point) != 0)
     return;

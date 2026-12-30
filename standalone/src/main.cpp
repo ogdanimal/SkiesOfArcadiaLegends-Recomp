@@ -935,6 +935,7 @@ bool GpuStartAttempt(const char* name)
 {
 #if !defined(__ANDROID__) && !defined(__APPLE__)
   const bool allowed = s_recovery.Try(name);
+  CrashMarkFile(s_recovery.Mark());
   Log("[host] renderer: %s %s\n", allowed ? "trying" : "skipping prior attempt", name);
   return allowed;
 #else
@@ -942,13 +943,14 @@ bool GpuStartAttempt(const char* name)
 #endif
 }
 
-void GpuStartApi(const char* name)
+void GpuStartApi(const char* name, bool up)
 {
 #if !defined(__ANDROID__) && !defined(__APPLE__)
   if (name)
-    s_recovery.Confirm(name);
+    s_recovery.Confirm(name, up);
 #else
   (void)name;
+  (void)up;
 #endif
 }
 
@@ -962,6 +964,7 @@ void GpuStartSurvived()
     s_vulkan_marker.clear();
   }
 #elif !defined(__APPLE__)
+  CrashMarkFile({});
   s_recovery.Clear();
 #endif
 }
@@ -1467,6 +1470,7 @@ int main(int argc, char** argv)
       StateLoadAtStart(load_state);
     RunCpu();
   });
+  CrashMarkFile({});  // closing: what dies from here on isn't the start
   StateFinishWrites();
   Report();
   LogLaterFinish();

@@ -610,10 +610,16 @@ bool s_retrace_presents_wanted = false;  // the game's thread: 60 fps on at the 
 // presented, since at the display's rate (FrameMode 2) most frames' real pictures never show (the pictures
 // fall between frames), and counting a frame plus its in-betweens read over the display's rate (issue #24)
 std::atomic<u32> s_pictures_shown{0};
+std::atomic<u32> s_pictures_out{0};  // the same, since the start
 void CountPicture()
 {
   s_pictures_shown.fetch_add(1, std::memory_order_relaxed);
+  if (s_pictures_out.fetch_add(1, std::memory_order_relaxed) == 0)
+    CrashTestAt("picture");
 }
+// So many pictures handed over, and the renderer has started (main.cpp's safeguard). More than can wait in line: a
+// driver that hangs still takes the first two or three
+constexpr u32 PICTURES_PROVE = 10;
 // SKIES_INTERP_TRACE=1: each frame end and retrace present in the log (read at first use, as above)
 bool InterpTrace()
 {
@@ -1480,6 +1486,9 @@ bool VideoInit(bool headless)
                                              " on this device. Updating the graphics driver usually fixes this.");
     return false;
   }
+#if !defined(__ANDROID__)
+  CrashTestAt("graphics");
+#endif
   aurora_backend_set_guest_address_resolver(ResolveGuestAddress, nullptr);
   // config.ini's Screen (the launcher's Fullscreen)
   if (g_window.fullscreen)
@@ -1819,6 +1828,7 @@ void VideoPrepareShaders()
   auto last_change = start;
   bool held = true;  // input already down at the start (the launcher's button) doesn't skip
   bool touch = false, shown = false, skipped = false;
+  u32 bars = 0;  // pictures with the progress bar
 #if defined(__ANDROID__)
   touch = true;  // the hint says tap: Android's touch reaches the host through its own view
 #endif
@@ -1858,8 +1868,13 @@ void VideoPrepareShaders()
       }
     }
     Present(-1);
+    // Who ends the program while the bar is there didn't wait for the graphics driver
+    if (shown && ++bars == PICTURES_PROVE)
+      GpuStartApi(VideoRendererName());
     std::this_thread::sleep_for(std::chrono::milliseconds(16));
   }
+  if (bars >= PICTURES_PROVE)
+    GpuStartApi(VideoRendererName(), false);  // the game's own pictures have to come too
   const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
   Log("[video] shaders prepared: %u pipelines in %.1f s%s\n", stats->createdPipelines - created_before, seconds,
       skipped ? " (skipped by the player)" : stats->queuedPipelines ? " (stopped waiting)" : "");
@@ -2871,9 +2886,16 @@ void VideoFrameEnd()
   ++s_frames;
   // The renderer's crash safeguard (main.cpp) counts this process's frames: s_frames jumps to a state's own count
   static u64 s_frames_here = 0;
-  if (++s_frames_here == 1)
-    GpuStartApi(VideoRendererName());
-  else if (s_frames_here == 300)
+#ifdef SKIES_STANDALONE_AURORA
+  static bool s_proven = false;
+  if (!s_proven && s_pictures_out.load(std::memory_order_relaxed) >= PICTURES_PROVE)
+  {
+    s_proven = true;
+    if (s_frames_here < 300)
+      GpuStartApi(VideoRendererName());
+  }
+#endif
+  if (++s_frames_here == 300)
     GpuStartSurvived();
   ApplyPokes();
   CheatsApply();

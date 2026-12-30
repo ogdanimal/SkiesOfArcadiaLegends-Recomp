@@ -5599,6 +5599,10 @@ Before, the game said "Saving completed." although the file never reached the di
 - Now only the crash handler writes "crash" into that marker (`CrashMarkInto`, `crash.cpp`), and only a marker with that word switches (`main.cpp`).
   In the background and while the app closes nothing is written: a crash there says nothing about the driver's start.
 - **[run]** on a Pocket 5: closed early, Vulkan stays; a real crash, OpenGL ES. Log: `[host] renderer: the last start ...`.
+- **Windows and Linux (2026-12-30, [not run]):** a start counted against its renderer until its 300th picture, however it ended. Three ended early (Linux two), and the
+  game refused every start until the Renderer setting was changed. Now it counts when the crash handler left its mark (`Cache/renderer-start-crashed`), or when it
+  ended without a word while no picture came: a driver that hangs with a black window, or takes the program along. Ten pictures handed over prove a renderer, the
+  shaders' progress bar for its own time, then the game's. `SKIES_HANG_AT=graphics` or `picture` stands still there (tests). Records of earlier versions don't count.
 - Players whose setting was changed by the old fault keep OpenGL ES until they set it back.
 - Test: `SKIES_CRASH_AT=vulkan`, `shaders` or `background` crashes there.
 

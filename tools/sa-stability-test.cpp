@@ -41,7 +41,7 @@ static void CheckRecovery(const std::filesystem::path& root)
       if (pref && !(mask & Guard::Bit(pref)))
         continue;
       for (const char* record : {static_cast<const char*>(nullptr), "", "invalid", "Direct3D 12", "Vulkan", "Direct3D 11", "OpenGL ES",
-                                 "v2 2 4 2", "v2 2 4 2 done corrupt", "v2 0 255 1 done"})
+                                 "v2 2 4 2 done", "v3 2 4 2 1", "v3 2 4 2 1 done corrupt", "v3 0 255 1 1 done"})
       {
         std::filesystem::remove(marker);
         if (record)
@@ -64,12 +64,37 @@ static void CheckRecovery(const std::filesystem::path& root)
         assert(next.Begin(root, pref == 2 ? 0 : 2, mask));
         assert(next.Try("Vulkan"));
         next.Confirm("Vulkan");
+        // Ended from outside with pictures on the screen: Vulkan stays, and ten times more
+        for (int i = 0; i < 10; ++i)
+        {
+          Guard again;
+          assert(again.Begin(root, pref == 2 ? 0 : 2, mask));
+          assert(again.Try("Vulkan"));
+          again.Confirm("Vulkan");
+        }
+        {  // the shaders' bar was there, but the game's own pictures never came
+          Guard black;
+          assert(black.Begin(root, pref == 2 ? 0 : 2, mask));
+          assert(black.Try("Vulkan"));
+          black.Confirm("Vulkan");
+          black.Confirm("Vulkan", false);
+          Guard after;
+          assert(after.Begin(root, pref == 2 ? 0 : 2, mask));
+          assert(!after.Try("Vulkan"));
+          after.Clear();
+          assert(next.Begin(root, pref == 2 ? 0 : 2, mask));
+          assert(next.Try("Vulkan"));
+          next.Confirm("Vulkan");
+        }
+        std::ofstream(root / "Cache" / "renderer-start-crashed").flush();  // and now a crash
         Guard retry;
         assert(retry.Begin(root, pref == 2 ? 0 : 2, mask));
         assert(!retry.Try("Vulkan"));
         assert(retry.Try(mask == Guard::Linux ? "OpenGL ES" : "Direct3D 12"));
+        assert(!std::filesystem::exists(root / "Cache" / "renderer-start-crashed"));
         retry.Clear();
         assert(!std::filesystem::exists(marker));
+        assert(retry.Mark().empty());
         ++cases;
       }
     }
