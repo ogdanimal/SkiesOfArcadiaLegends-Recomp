@@ -1,0 +1,140 @@
+diff --git a/Source/Android/app/src/main/java/org/dolphinemu/dolphinemu/utils/DirectoryInitialization.kt b/Source/Android/app/src/main/java/org/dolphinemu/dolphinemu/utils/DirectoryInitialization.kt
+index 6ebcfb4..967f4b2 100644
+--- a/Source/Android/app/src/main/java/org/dolphinemu/dolphinemu/utils/DirectoryInitialization.kt
++++ b/Source/Android/app/src/main/java/org/dolphinemu/dolphinemu/utils/DirectoryInitialization.kt
+@@ -45,6 +45,12 @@ object DirectoryInitialization {
+     private lateinit var driverPath: String
+     private var usingLegacyUserDirectory = false
+ 
++    // The version of the app whose Sys files are all there, and the one that began to write them
++    private const val SYS_VERSION = "sysDirectoryVersion"
++    private const val SYS_BEGUN = "sysDirectoryBegun"
++    // They take 15 MB
++    private const val SYS_ROOM = 24L * 1024 * 1024
++
+     enum class DirectoryInitializationState {
+         NOT_YET_INITIALIZED, INITIALIZING, DOLPHIN_DIRECTORIES_INITIALIZED
+     }
+@@ -145,14 +151,38 @@ object DirectoryInitialization {
+         @Suppress("DEPRECATION")
+         val installed = context.packageManager.getPackageInfo(context.packageName, 0).lastUpdateTime
+         val revision = NativeLibrary.GetGitRevision() + ":" + installed
+-        if (preferences.getString("sysDirectoryVersion", "") != revision) {
++        val finished = preferences.getString(SYS_VERSION, "") ?: ""
++        if (finished != revision) {
+             // There is no extracted Sys directory, or there is a Sys directory from another
+             // version of Dolphin that might contain outdated files. Let's (re-)extract Sys.
+-            deleteDirectoryRecursively(sysDirectory)
+-            copyAssetFolder("Sys", sysDirectory, context)
+-
+-            preferences.edit {
+-                putString("sysDirectoryVersion", revision)
++            // Noted as this version's only when every file was written (full storage, or killed on the
++            // way): else the next start writes what is missing. As long as there's too little room it
++            // doesn't try, and the last version's files, nearly the same, stay as they are.
++            val begun = preferences.getString(SYS_BEGUN, "") == revision
++            val room = context.filesDir.usableSpace >= SYS_ROOM
++            if (room || (finished.isEmpty() && !begun)) {
++                val start = System.nanoTime()
++                if (!begun) {
++                    // Before the first file goes: killed from here on, it starts over
++                    preferences.edit(commit = true) {
++                        remove(SYS_VERSION)
++                        remove(SYS_BEGUN)
++                    }
++                    deleteDirectoryRecursively(sysDirectory)
++                    preferences.edit(commit = true) { putString(SYS_BEGUN, revision) }
++                }
++                val whole = copyAssetFolder("Sys", sysDirectory, context)
++                if (whole) {
++                    preferences.edit(commit = true) {
++                        putString(SYS_VERSION, revision)
++                        remove(SYS_BEGUN)
++                    }
++                }
++                Log.info("[DirectoryInitialization] Sys " + (if (whole) "written" else "NOT complete") +
++                    (if (begun) " (what was missing)" else "") +
++                    " in ${(System.nanoTime() - start) / 1_000_000} ms")
++            } else {
++                Log.warning("[DirectoryInitialization] Sys waits for room")
+             }
+         }
+ 
+@@ -229,47 +259,53 @@ object DirectoryInitialization {
+         return File(NativeLibrary.GetCacheDirectory(), "gamelist.cache")
+     }
+ 
+-    private fun copyAsset(asset: String, output: File, context: Context) {
++    /** Writes [asset] to [output], unless it is there. True when it is there in full. */
++    private fun copyAsset(asset: String, output: File, context: Context): Boolean {
++        if (output.isFile) return true
+         Log.verbose("[DirectoryInitialization] Copying File $asset to $output")
+ 
++        // Under another name until it is complete, so that a file with its own name is a whole one
++        val part = File(output.path + ".part")
+         try {
+             context.assets.open(asset).use { input ->
+-                FileOutputStream(output).use { outputStream ->
++                FileOutputStream(part).use { outputStream ->
+                     copyFile(input, outputStream)
+                 }
+             }
++            if (part.renameTo(output)) return true
++            Log.error("[DirectoryInitialization] Failed to rename $part")
+         } catch (e: IOException) {
+             Log.error("[DirectoryInitialization] Failed to copy asset file: $asset${e.message}")
+         }
++        part.delete()
++        return false
+     }
+ 
+-    private fun copyAssetFolder(assetFolder: String, outputFolder: File, context: Context) {
+-        Log.verbose("[DirectoryInitialization] Copying Folder $assetFolder to $outputFolder")
+-
+-        try {
+-            val assetList = context.assets.list(assetFolder) ?: return
+-
+-            var createdFolder = false
+-            for (file in assetList) {
+-                if (!createdFolder) {
+-                    if (!outputFolder.mkdir()) {
+-                        Log.error(
+-                            "[DirectoryInitialization] Failed to create folder " + outputFolder.absolutePath
+-                        )
+-                    }
+-                    createdFolder = true
+-                }
+-
+-                val childAsset = assetFolder + File.separator + file
+-                val childOutput = File(outputFolder, file)
+-                copyAssetFolder(childAsset, childOutput, context)
+-                copyAsset(childAsset, childOutput, context)
+-            }
++    /** [assetFolder], a folder with all in it or a file, to [output]. True when all of it is there. */
++    private fun copyAssetFolder(assetFolder: String, output: File, context: Context): Boolean {
++        val assetList = try {
++            context.assets.list(assetFolder)
+         } catch (e: IOException) {
+             Log.error(
+                 "[DirectoryInitialization] Failed to copy asset folder: $assetFolder${e.message}"
+             )
++            null
++        } ?: return false
++        // A file has no list, and the APK holds no empty folder
++        if (assetList.isEmpty()) return copyAsset(assetFolder, output, context)
++
++        Log.verbose("[DirectoryInitialization] Copying Folder $assetFolder to $output")
++        if (!output.isDirectory && !output.mkdirs()) {
++            Log.error("[DirectoryInitialization] Failed to create folder " + output.absolutePath)
++            return false
++        }
++        var whole = true
++        for (file in assetList) {
++            if (!copyAssetFolder(assetFolder + File.separator + file, File(output, file), context)) {
++                whole = false
++            }
+         }
++        return whole
+     }
+ 
+     @Throws(IOException::class)

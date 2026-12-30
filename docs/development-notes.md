@@ -6517,3 +6517,8 @@ imitated there: `MODERNGEKKO_NO_FMA3=1`, and FMA and AVX2 off in glibc. Medians.
 - With full storage it says so, as the desktop does; the disc doesn't help there.
 - Every import since v0.9.0 keeps the original, so hardly any player was asked.
 - **[calculated]** with the real files and the same steps: from every release since v0.93.0 to ws67, three discs. v0.92.0 needs the disc. **[not compiled, not run]** on a device: found there as a European test folder without `main.dol.orig` was asked for the disc.
+
+## Android: the helper files count only when all are there (2026-12-29)
+- At each update the app deletes its helper files (`Sys`, 2,631 files, 14 MB) and unpacks the new ones. With full storage some were missing, and the version was noted all the same: they stayed away until the next update (a simpler sound filter, no Uncensored list).
+- Now the version is noted when every file is there. With under 24 MB free the last version's stay in use, and each start looks once whether there is room. A file is written under another name first, so a kill in the middle leaves no half one.
+- Log: `Sys written in N ms`, `NOT complete`, `(what was missing)`, `Sys waits for room`. **[not compiled, not run]**
