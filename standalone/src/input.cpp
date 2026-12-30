@@ -567,10 +567,37 @@ void ApplyPadFileController()
   Log("[input] controller bindings from GCPadNew.ini\n");
 }
 
+// The keyboard as the file names it. Android's has no fixed name; there every control with a device in front of it
+// is a keyboard's (SkiesBindings TermSlot), and without one it would pass for the controller's and be gone at the
+// next start
+std::string KeyboardDevice()
+{
+  const std::string device = SkiesBindings::DefaultKeyboardDevice();
+  return device.empty() ? "Android/0/Keyboard" : device;
+}
+
+void WritePadFile(int row, InputSlot slot);
+
 void ApplyPadFileKeyboard()
 {
   if (!PadFilePresent())
     return;
+#if defined(__ANDROID__)
+  // The app's profile (jni/SkiesImport.cpp ensurePadProfile) names no key at all, so a keyboard did nothing. It gets
+  // the layout once, as the desktop launcher does it (launcher_controls.cpp Upgrade)
+  bool any = SettingGet(SettingFile::Pad, SkiesBindings::HOTKEY_SECTION, "Version", 0) >= SkiesBindings::DEFAULTS_VERSION;
+  for (int row = 0; row < static_cast<int>(MAP_ROWS.size()) && !any; ++row)
+    any = !PadFileControl(row, InputSlot::Keyboard).empty();
+  if (!any)
+  {
+    aurora_backend_pad_default_keys(PAD_CHAN0);
+    for (int row = 0; row < static_cast<int>(MAP_ROWS.size()); ++row)
+      WritePadFile(row, InputSlot::Keyboard);
+    SettingSet(SettingFile::Pad, SkiesBindings::HOTKEY_SECTION, "Version", SkiesBindings::DEFAULTS_VERSION);
+    SettingsSave();
+    Log("[input] keyboard layout added to GCPadNew.ini\n");
+  }
+#endif
   std::string keys;
   for (int row = 0; row < static_cast<int>(MAP_ROWS.size()); ++row)
   {
@@ -595,7 +622,7 @@ void WritePadFile(int row, InputSlot slot)
     std::string device;
     SkiesBindings::SlotControl(PadExpression(input.key), SkiesBindings::Slot::Keyboard, &device);
     if (device.empty())
-      device = SkiesBindings::DefaultKeyboardDevice();
+      device = KeyboardDevice();
     const s32 scancode = KeyFor(r);
     const SkiesBindings::KeyName* key =
         scancode == PAD_KEY_INVALID ? nullptr :
@@ -733,7 +760,7 @@ void WriteHotkey(int h, SkiesBindings::Slot slot, const std::string& control, bo
   {
     SkiesBindings::SlotControl(HotkeyExpression(h), slot, &device);
     if (device.empty())
-      device = SkiesBindings::DefaultKeyboardDevice();
+      device = KeyboardDevice();
   }
   if (h == 1 && slot == SkiesBindings::Slot::Controller)
     SettingSet(SettingFile::Pad, SkiesBindings::HOTKEY_SECTION, "InvinciblePadDisabled", disable_pad);
