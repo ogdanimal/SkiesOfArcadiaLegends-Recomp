@@ -232,6 +232,7 @@ void MmioWrite(u32 address, u64 value, u8 size);
 // The game patch's questions about a cutscene shot (shots.cpp), at 0xCC007000
 u32 ShotRead(u32 offset);
 void ShotWrite(u32 offset, u32 value);
+void ShotForget();
 // A piece of the set drawn once more in a shot (twins.cpp)
 void TwinShot(u32 map, u32 key);
 void TwinObject(u32 object);

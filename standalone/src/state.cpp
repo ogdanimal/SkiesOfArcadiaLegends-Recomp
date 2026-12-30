@@ -459,6 +459,7 @@ void Loaded(const std::string& path, double guest_seconds, std::chrono::steady_c
   DreamcastStateLoaded();
 #endif
   TwinForget();
+  ShotForget();
   DffReloadAurora();
   ThrottleRestart();
   if (recover)

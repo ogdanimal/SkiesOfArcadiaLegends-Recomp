@@ -184,4 +184,12 @@ void ShotWrite(u32 offset, u32 value)
   else if (offset == 0x14)
     TwinObject(value);
 }
+
+// A state is loaded: nobody is left out until the game asks for its shot's width
+void ShotForget()
+{
+  s_shown_map = 0;
+  s_shown_key = 0;
+  s_seen.clear();
+}
 }  // namespace host
