@@ -855,6 +855,9 @@ One implementation, `lib/ModernGekko/tools/user_directory.{hpp,cpp}` (`moderngek
 standard library only, unit test `tests/user_directory_test.cpp`), used by the launcher, the runner and,
 through `jni/SkiesImport.cpp` (`recompcore-data-folder.patch`), the Android app:
 
+- **Portable, the shader caches (2026-12-30, [not run]):** `pipeline_cache.db` and `dawn_cache.db` are in `<exe dir>/User/Cache/Aurora` too (`FrontendPortable`). Before,
+  a portable game wrote them to the per-user folder. Those stay as they are, neither moved nor deleted, so the first start prepares all shaders once more. A moved
+  data folder keeps them in the per-user folder.
 - **Which folder:** `portable.txt` beside the programs → `<exe dir>/User`; else `data-folder.txt` in
   the default folder (one UTF-8 line, an absolute path) → that folder; else the default
   (`%LOCALAPPDATA%` through `_wgetenv`, `$XDG_DATA_HOME` if absolute, `~/.local/share`). A pointer whose

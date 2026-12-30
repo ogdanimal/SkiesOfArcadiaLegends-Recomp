@@ -542,6 +542,7 @@ extern WindowOptions g_window;
 // go on, else the exit code, with a message box first where a player must act
 int FrontendPrepare(const char* argv0, LaunchOptions& options);
 void FrontendError(const char* title, const std::string& message);
+bool FrontendPortable();  // the data folder is the one that portable.txt beside the program names
 // The in-game menu's Resolution, back into config.ini (which sets it at the next start)
 void FrontendResolutionChanged(int scale);
 void FrontendFullscreenChanged(bool fullscreen);  // its Screen, or Alt+Enter / F11, likewise

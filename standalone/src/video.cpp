@@ -1425,6 +1425,15 @@ bool VideoInit(bool headless)
     std::error_code ec;
     std::filesystem::create_directories(s_aurora_cache, ec);
   }
+  // A portable game: in its own folder too. What an earlier version left in the per-user folder stays there, unread
+  else if (FrontendPortable() && !SettingsUserDir().empty())
+  {
+    s_aurora_cache = (std::filesystem::path(SettingsUserDir()) / "Cache" / "Aurora").string();
+    std::error_code ec;
+    std::filesystem::create_directories(s_aurora_cache, ec);
+    if (!std::filesystem::is_directory(s_aurora_cache, ec))
+      s_aurora_cache.clear();  // as before
+  }
   const char* w = std::getenv("SKIES_WIDTH");
   const char* h = std::getenv("SKIES_HEIGHT");
   // The DOL is in memory by now, so the window can open at the picture's shape (960 lines high).

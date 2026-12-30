@@ -149,6 +149,7 @@ void SetEnv(const char* name, const char* value, bool overwrite)
 }
 
 std::string s_config_user_dir;  // where config.ini is ("" before FrontendPrepare)
+bool s_portable = false;
 }  // namespace
 
 void FrontendError(const char* title, const std::string& message)
@@ -157,6 +158,11 @@ void FrontendError(const char* title, const std::string& message)
 #ifdef SKIES_STANDALONE_AURORA
   SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, title, message.c_str(), nullptr);
 #endif
+}
+
+bool FrontendPortable()
+{
+  return s_portable;
 }
 
 int FrontendPrepare(const char* argv0, LaunchOptions& o)
@@ -186,6 +192,15 @@ int FrontendPrepare(const char* argv0, LaunchOptions& o)
     o.user = frontend::PathUtf8(choice.path);
   }
   const fs::path user = frontend::Utf8Path(o.user);
+#if !defined(__APPLE__)
+  // (the launcher hands its folder over, so this is asked again; a test's own folder isn't it)
+  {
+    const frontend::UserDirectoryChoice choice = frontend::FindUserDirectory(
+        data_directory, frontend::DefaultUserDirectory(SKIES_USER_DIRECTORY_NAME, false));
+    std::error_code ec;
+    s_portable = choice.kind == frontend::UserDirectoryKind::Portable && fs::equivalent(choice.path, user, ec) && !ec;
+  }
+#endif
   if (o.game.empty())
   {
     std::ifstream file(user / "default-game.txt");
