@@ -173,6 +173,11 @@ else()
       target_link_options(skies-standalone PRIVATE -Wl,/ENTRY:mainCRTStartup)
     endif()
   endif()
+  if(WIN32)
+    # UTF-8 as the process code page, as the launcher has it: it hands over --game and --user-dir, and a folder or
+    # an account named with an accent stopped the game before its window (Utf8Path threw)
+    target_sources(skies-standalone PRIVATE "${MODERNGEKKO_DIR}/tools/utf8.manifest")
+  endif()
 endif()
 # build_id.h: the commit this is built from, looked at in every build (src/run_id.cpp writes it into the log)
 add_custom_target(skies-build-id
