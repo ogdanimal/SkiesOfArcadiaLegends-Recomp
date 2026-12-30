@@ -4725,6 +4725,13 @@ first half, the current one's in the second. At 60 fps the group was a whole fra
   The sharper fit counts only if it stays within the first one's tolerance at every point. Without that, objects of about
   100 points settled on a motion turned by 180 degrees (a white streak on the ship's bridge, `me035a`; the water of `me019a`).
 - `SKIES_INTERP_NEW_PIECES=0` turns it off; `new pieces` in `SKIES_INTERP_STATS=1` counts them.
+- **A part that was there before isn't new (issue #60, 2026-12-30, [not run]).** In the burning forest (`me241a`) the arm of De Loco's ship turns while the ship moves.
+  Its strips don't follow the ship, so they were taken for new pieces and moved with it: loose pieces beside the arm.
+  - The game patch's numbers don't exist there. The game draws everything a script moves, the player and people without asking whether a model is in the picture, and the patch counts at that question.
+  - But before a model's strips the game notes where its corners are, on every disc (`Models` in `interp60.cpp`). Of the ship's 138 models no two share a place.
+  - The same strip of the same model keeps its partner, if the object drew that model once in both pictures. All else goes by the rule above; nothing is paired by it.
+  - It also keeps its own old place. Before, a strip that doesn't follow the object could take that of an alike one near by: a plate's dark back got its light front's. Seen only with `SKIES_INTERP_T=0`: at any later position the front lies nearer. [calculated, not run]
+  - `SKIES_INTERP_SAME_PIECE=0` turns it off. `SKIES_INTERP_PIECE_LOG=1` logs the game's words and the names (`[piece]`).
 - **To reproduce:** Tenkou Island (`me020a`), camera turned left three times, then Y; the in-between at the default blend
   position. The strict tests (`SKIES_INTERP_T=0` and `=1`) don't show it: both ends are right, only the middle is wrong.
 

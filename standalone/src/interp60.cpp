@@ -37,6 +37,7 @@
 // SKIES_INTERP_LOCAL_SNAP (a jump snaps its object, or nearby object-less draws, not every draw with its texture),
 // SKIES_INTERP_CAMERA_PAIR (an object's alike pieces paired again by its motion or the camera's),
 // SKIES_INTERP_NEW_PIECES (pieces of the map that just came into the picture move with it),
+// SKIES_INTERP_SAME_PIECE (but not one that was there before: the same strip of the same model),
 // SKIES_INTERP_NEWCOMERS (=0 off: pieces that follow no object take the camera's motion, MoveNewcomers),
 // SKIES_INTERP_COPIES (a trail's newest copy comes out of the one before it),
 // SKIES_INTERP_LETTERS (=0: the text's letters paired like other draws, not by the line),
@@ -144,6 +145,8 @@ struct Prim
   // [Skies] The same for a draw of a recorded block (a see-through strip, drawn late): the model tested last before it
   // was recorded. Apart from part: a model's number in the recorded walk isn't its number in the direct one
   u32 late_part = 0, late_model = 0;
+  // [Skies] For a model without a number: its place in Frame::shapes plus 1 (0: not known), and which of its strips it is
+  u32 shape = 0, shape_strip = 0;
   // [Skies] The colours the draw sends direct (CP colour 0 and 1: offset within a vertex, 0xFF if not direct, and
   // their ComponentFormat), blended with the positions (ApplyPlan)
   u8 col_off[2] = {0xFF, 0xFF};
@@ -209,6 +212,15 @@ struct Frame
     u32 guest_base;
   };
   std::vector<RamArray> ram_arrays;
+  // [Skies] The models without a number that were drawn, told apart by where their corners are (NoteShape), in the order
+  // they came; repeated: the object drew the same one more than once
+  struct Shape
+  {
+    u32 task, corners, sent;
+    u32 strips = 0;
+    bool repeated = false;
+  };
+  std::vector<Shape> shapes;
   // [Skies] The EFB copies to textures made in the frame: the destination (BP 0x4B, as a draw's texture address reads
   // it) and the number of draws recorded before it
   std::vector<std::pair<u32, u32>> copies;
@@ -244,6 +256,7 @@ struct Frame
     array_data.clear();
     array_copies.clear();
     ram_arrays.clear();
+    shapes.clear();
     copies.clear();
     load_order.clear();
     prim_order.clear();
@@ -302,6 +315,8 @@ u64 s_stat_loads_apart = 0;  // matrix pairings refused as two objects' (issue #
 u64 s_stat_loads_by_object = 0;  // [Skies] groups of loads paired by object alone, their kinds unmatched (issue #24)
 u64 s_stat_colours_held = 0;    // [Skies] blended draws whose colours stayed: another draw of their object's couldn't blend
 u64 s_stat_new_pieces = 0;  // [Skies] new pieces of an object, paired with an alike one, moved with it instead (issue #24)
+u64 s_stat_same_piece = 0;  // [Skies] would have been taken for new ones, but are the same strip of the same model (issue #60)
+u64 s_stat_own_place = 0;   // [Skies] such a strip kept its own old place, where the object's motion found another piece's
 u64 s_stat_jumps_explained = 0;  // [Skies] paired draws past the jump test that their object's motion explains (issue #24)
 u64 s_stat_collapsed = 0, s_stat_matrix_snaps = 0;  // draws and matrices snapped as turning round (issue #35)
 u64 s_stat_camera_paired = 0;  // [Skies] draws re-paired by the camera's motion (issue #24)
@@ -343,6 +358,10 @@ const RecordedBlock* s_dl_replayed = nullptr;
 const u8* s_dl_start = nullptr;
 u32 s_dl_part_at = 0;                     // in s_dl_parts: the first one after the draws so far
 std::unordered_map<u32, u32> s_task_blocks, s_task_draws;  // task -> blocks recorded, direct draws made, this frame
+u64 s_serial = 0;  // the game's thread: each finished recording's (BlendPlan's key)
+std::unordered_map<u64, u32> s_shapes;    // [Skies] task and corners -> its place in the frame's shapes
+u64 s_shape_name = 0;                     // [Skies] the last draw's of those (a model's strips come one after another), 0: none
+u32 s_shape_at = 0;
 bool s_in_dl = false;
 InterpObject s_top_task;                  // the top-level command being applied
 // [Skies] The game patch's words for the 60 fps mode (ws52, patches/game/widescreen.c; free ones in earlier patches):
@@ -375,6 +394,110 @@ const TaskAddresses& Tasks()
   static constexpr TaskAddresses JAP{0x803114FC, 0x802261A4, 0x802266FC, 0x8004B4A8, 0x800A490C};
   const u8 code = DiscHeader()[3];  // the game id's region letter
   return code == 'P' ? EUR : code == 'J' ? JAP : USA;
+}
+
+// [Skies] What the game itself knows of the model it is drawing (read in its code, the same on every disc). The game patch
+// numbers a model when the game asks whether it is in the picture. For all that a scene's script moves, for the player and
+// for people the game doesn't ask, so they have no numbers. But before a model's strips the game notes where the model's
+// corners are, and that is another place for each model.
+struct ModelWords
+{
+  u32 kind;        // not 0 only while an object's models are being drawn; its one bit says by which of the routines
+  u32 corners[4];  // by that bit's place within its group of four: where the corners of the model being drawn are
+  u32 sent;        // the corners sent so far in this picture: grows with each model that has any
+  u32 lock, ask;   // (for the log only) not 0: objects are drawn without asking; bit 0x100: the game asks
+};
+const ModelWords& Models()
+{
+  static constexpr ModelWords USA{0x80347228, {0x8030078C, 0x8034664C, 0x803007C0, 0x80346684}, 0x80347EF4, 0x80347530, 0x80347EEC};
+  static constexpr ModelWords EUR{0x8034A940, {0x80303DEC, 0x80349C3C, 0x80303E20, 0x80349C74}, 0x8034B5D4, 0x8034AC48, 0x8034B5CC};
+  static constexpr ModelWords JAP{0x80346CA8, {0x8030020C, 0x803460CC, 0x80300240, 0x80346104}, 0x80347974, 0x80346FB0, 0x8034796C};
+  const u8 code = DiscHeader()[3];  // the game id's region letter
+  return code == 'P' ? EUR : code == 'J' ? JAP : USA;
+}
+
+// SKIES_INTERP_PIECE_LOG=1 (a test): for each object with 32 draws or more of models without a number, what the words above
+// said while it was drawn and what its draws were named by. A line when that differs from the object's last one, and one
+// every 60 pictures.
+bool PieceLogOn()
+{
+  static const bool on = [] {
+    const char* env = std::getenv("SKIES_INTERP_PIECE_LOG");
+    return env && env[0] == '1';
+  }();
+  return on;
+}
+struct PieceBursts
+{
+  u32 outside = 0, inside = 0, locked = 0, asking = 0, kinds = 0;
+};
+std::unordered_map<u32, PieceBursts> s_piece_bursts;  // by object, this frame
+
+// Which model an object without numbers is drawing, at a burst
+void NoteShape(InterpObject& object)
+{
+  const ModelWords& at = Models();
+  const u32 kind = Read32(at.kind);
+  if (PieceLogOn())
+  {
+    PieceBursts& seen = s_piece_bursts[object.task];
+    ++(kind ? seen.inside : seen.outside);
+    seen.locked += kind && Read32(at.lock) != 0 ? 1 : 0;
+    seen.asking += kind && (Read32(at.ask) & 0x100) != 0 ? 1 : 0;
+    seen.kinds |= kind;
+  }
+  if (kind == 0)
+    return;
+  const u32 corners = Read32(at.corners[std::countr_zero(kind) & 3]);
+  if (corners < 0x80000000u || corners >= 0x81800000u)
+    return;
+  object.corners = corners;
+  object.corners_sent = Read32(at.sent);
+}
+
+// The frame's end on the game's thread
+void PieceLog(const Frame& frame)
+{
+  if (!PieceLogOn())
+    return;
+  struct Sum
+  {
+    u32 func = 0, draws = 0, named = 0, pieces = 0, repeated = 0, order = 2166136261u;
+    bool operator==(const Sum&) const = default;
+  };
+  static std::map<u32, Sum> last;
+  std::map<u32, Sum> now;
+  for (const Prim& prim : frame.prims)
+  {
+    if (prim.task == 0 || prim.part != 0 || (prim.ordinal >> 31) != 0)  // (numbered, or out of a recorded block)
+      continue;
+    Sum& sum = now[prim.task];
+    sum.func = prim.func;
+    ++sum.draws;
+    sum.named += prim.shape != 0 ? 1 : 0;
+  }
+  for (const Frame::Shape& shape : frame.shapes)
+  {
+    Sum& sum = now[shape.task];
+    ++sum.pieces;
+    sum.repeated += shape.repeated ? 1 : 0;
+    for (const u32 word : {shape.corners, shape.strips})
+      sum.order = (sum.order ^ word) * 16777619u;
+  }
+  for (const auto& [task, sum] : now)
+  {
+    const auto before = last.find(task);
+    const bool same = before != last.end() && before->second == sum;
+    if (sum.draws < 32 || (same && s_serial % 60 != 0))
+      continue;
+    const PieceBursts seen = s_piece_bursts[task];
+    Log("[piece] %llu object %08x of %08x: %u draws, %u named, %u pieces (%u drawn again), order %08x, %s; bursts %u in a model "
+        "(locked %u, asking %u, kinds %08x), %u outside\n",
+        static_cast<unsigned long long>(s_serial), task, sum.func, sum.draws, sum.named, sum.pieces, sum.repeated, sum.order,
+        same ? "as before" : before != last.end() ? "CHANGED" : "first", seen.inside, seen.locked, seen.asking, seen.kinds, seen.outside);
+  }
+  last = std::move(now);
+  s_piece_bursts.clear();
 }
 
 // Whether the page of results after a fight is open: the word its routine keeps its step in is 1 from when its pieces are
@@ -3643,6 +3766,23 @@ void BuildPlan(const Frame& cur_frame, const Frame& prev_frame, BlendPlan* plan)
     const char* env = std::getenv("SKIES_INTERP_NEW_PIECES");
     return !env || env[0] != '0';
   }();
+  // [Skies] A part that moves on its own on an object that moves too (the arm of De Loco's ship, issue #60) looks like new
+  // pieces: it doesn't follow the object, and its old place is another piece's by the motion or far off. Where the game
+  // says which model a draw is of (NoteShape), the same strip of the same model isn't new, and its pair stands. Only for a
+  // model that the object drew once in both pictures, with as many strips: alike pieces that share one model (a new plank
+  // paired with another plank) go by the rules here. SKIES_INTERP_SAME_PIECE=0 turns it off.
+  static const bool same_piece_on = [] {
+    const char* env = std::getenv("SKIES_INTERP_SAME_PIECE");
+    return !env || env[0] != '0';
+  }();
+  const auto same_piece = [&](const Prim& prim, const Prim& old) {
+    if (!same_piece_on || prim.shape == 0 || old.shape == 0 || prim.task != old.task || prim.func != old.func ||
+        prim.shape_strip != old.shape_strip)
+      return false;
+    const Frame::Shape& now = cur_frame.shapes[prim.shape - 1];
+    const Frame::Shape& before = prev_frame.shapes[old.shape - 1];
+    return now.corners == before.corners && now.strips == before.strips && !now.repeated && !before.repeated;
+  };
   static std::vector<const Prim*> better;  // by cur_frame.prims index
   static std::vector<u8> strays;  // by cur_frame.prims index: doesn't follow its object's motion and no better partner
   static std::vector<u8> followed;  // by prev_frame.prims index: the partner of a piece that follows its object's motion
@@ -3688,6 +3828,10 @@ void BuildPlan(const Frame& cur_frame, const Frame& prev_frame, BlendPlan* plan)
         if (m <= best)
           best = m, better[index] = &candidate;
       }
+      // (Nor does such a part take another piece's place: a plate on the arm is 1.5 thick, the arm moved about that much in a
+      // picture, and the object's motion brought its dark back onto where its light front had been.)
+      if (better[index] && same_piece(prim, *partner[index]))
+        better[index] = nullptr, ++s_stat_own_place;
       s_stat_rigid_repaired += better[index] ? 1 : 0;
       if (!better[index])
       {
@@ -3733,10 +3877,14 @@ void BuildPlan(const Frame& cur_frame, const Frame& prev_frame, BlendPlan* plan)
     // (A character coming into the picture in a fast swing of a battle's camera, 34 degrees: strips of its arms and legs,
     // in the picture before still left out by the game, were paired with others, seemed to turn round, and took all with
     // their texture along: arms and legs beside the body. A stray that would collapse follows the body too.)
-    if (new_pieces_on && rigid_moves && prim.task != 0 && prim.pos_format == FORMAT_FLOAT && prim.pos_count == 3 &&
-        repair_object(prim.task) && (rigid_object() || strays[index]) &&
-        ((strays[index] && rigid_object() &&
-          (followed[static_cast<size_t>(partner[index] - prev_frame.prims.data())] || moving_past(prim, *partner[index]))) ||
+    const bool may_be_new = new_pieces_on && rigid_moves && prim.task != 0 && prim.pos_format == FORMAT_FLOAT &&
+                            prim.pos_count == 3 && repair_object(prim.task) && (rigid_object() || strays[index]);
+    bool is_new = may_be_new && strays[index] && rigid_object() &&
+                  (followed[static_cast<size_t>(partner[index] - prev_frame.prims.data())] || moving_past(prim, *partner[index]));
+    if (is_new && same_piece(prim, *partner[index]))
+      is_new = false, ++s_stat_same_piece;
+    if (may_be_new &&
+        (is_new ||
          Collapses(cur_frame.stream.data() + prim.data_offset,
                    prev_frame.stream.data() + (better[index] ? better[index] : partner[index])->data_offset, prim, 0.5f)) &&
         move_with_object(index))
@@ -5358,8 +5506,6 @@ void NoteCamera(Frame* frame)
   frame->view_known = good && std::isfinite(frame->view[3] + frame->view[7] + frame->view[11]);
 }
 
-u64 s_serial = 0;  // the game's thread: each finished recording's (BlendPlan's key)
-
 double s_plan_ms = 0.0;  // the last blend's BuildPlan (SKIES_LATE_TRACE)
 
 bool BuildBlendedStream(const Frame& cur_frame, const Frame& prev_frame, std::vector<u8>* out, float t)
@@ -5581,6 +5727,23 @@ void NoteDraw(const u8* p, u32 len)
     frame.prims.back().draw = static_cast<u32>(frame.draws.size() - 1);
     frame.prims.back().part = object.part;
     frame.prims.back().model = object.model;
+    if (!s_in_dl && task != 0 && object.corners != 0)
+    {
+      if (frame.shapes.empty())
+        s_shapes.clear(), s_shape_name = 0;
+      if (const u64 name = (u64{task} << 32) | object.corners; name != s_shape_name)
+      {
+        const auto [at, first] = s_shapes.try_emplace(name, static_cast<u32>(frame.shapes.size()));
+        if (first)
+          frame.shapes.push_back({task, object.corners, object.corners_sent});
+        s_shape_name = name;
+        s_shape_at = at->second;
+      }
+      Frame::Shape& shape = frame.shapes[s_shape_at];
+      shape.repeated |= shape.sent != object.corners_sent;
+      frame.prims.back().shape = s_shape_at + 1;
+      frame.prims.back().shape_strip = shape.strips++;
+    }
     frame.prims.back().on_screen = DffXfRegs()[0x26] != 0;
     if (NewcomersMode() != 0 && !(vcd_lo & 1) && DffXfRegs()[0x26] == 0)
     {
@@ -5933,12 +6096,18 @@ bool Replay(const Frame& frame, const std::vector<u8>& stream, int slot)
 #endif
 }  // namespace
 
-// [Skies] The object with the model it is drawing: the last one it tested (ws_part)
+// [Skies] The object with the model it is drawing: the last one it tested (ws_part), or where its corners are (NoteShape)
 static InterpObject WithPart(u32 task)
 {
-  if (!task || Read32(WS_PART) == 0 || Read32(WS_PART) != RunningTask())
-    return {task, 0, 0, SparkOf(task)};
-  return {task, Read32(WS_PART + 8), Read32(WS_PART + 12), SparkOf(task)};
+  InterpObject object{task, 0, 0, SparkOf(task)};
+  if (task && Read32(WS_PART) != 0 && Read32(WS_PART) == RunningTask())
+  {
+    object.part = Read32(WS_PART + 8);
+    object.model = Read32(WS_PART + 12);
+  }
+  if (task && object.part == 0)
+    NoteShape(object);
+  return object;
 }
 
 void InterpDisplayListRecorded(u32 base)
@@ -6308,6 +6477,7 @@ InterpHandoff InterpFrameEndGame()
   s_current->serial = ++s_serial;
   NoteCamera(s_current);
   s_current->results = ResultsOpen();
+  PieceLog(*s_current);
   WidenEdges(limited ? nullptr : s_current);
   handoff.frame = s_current;
   // The next frame starts with the registers as they are now (this XFB copy done)
@@ -6388,6 +6558,11 @@ void LogStats()
     std::fill(std::begin(s_newcomers), std::end(s_newcomers), 0);
     s_newcomers_first = s_newcomers_drawn = s_newcomers_held = 0;
   }
+  if (s_stats && s_stat_same_piece != 0)
+    Log("[interp] %llu draws not taken for new ones: the same strip of the same model\n", static_cast<unsigned long long>(s_stat_same_piece));
+  if (s_stats && s_stat_own_place != 0)
+    Log("[interp] %llu draws kept their own old place: another piece's lay nearer by the object's motion\n", static_cast<unsigned long long>(s_stat_own_place));
+  s_stat_same_piece = s_stat_own_place = 0;
   if (s_stats)
   {
     Log("[interp] per blend %.1f draws, %.1f matrix loads (%.1f blended, %.1f changed), %.1f with "

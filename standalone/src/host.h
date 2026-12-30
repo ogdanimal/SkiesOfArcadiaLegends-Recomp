@@ -312,6 +312,9 @@ struct InterpObject
   u32 task = 0;
   u32 part = 0, model = 0;  // which of the object's models (the game patch's ws_part), 0 if not known
   u32 piece = 0;            // which of the sparks one object draws (its size's bits), 0 if it has none
+  // For a model without a number: where its corners are in the game's memory, and how many corners the game had sent in
+  // this picture (the same model drawn once more has another count). 0 if not known
+  u32 corners = 0, corners_sent = 0;
   bool operator==(const InterpObject&) const = default;
 };
 InterpObject InterpDrawTask();
