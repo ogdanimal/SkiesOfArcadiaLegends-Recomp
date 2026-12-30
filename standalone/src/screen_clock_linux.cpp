@@ -189,7 +189,7 @@ void Loop(Shared& shared)
   const auto say = [&](const char* what, const std::string& why) {
     const std::string line = std::string(what) + why;
     if (line != logged)
-      Log("[video] %s\n", line.c_str());
+      host::Log("[video] %s\n", line.c_str());
     logged = line;
   };
   const auto stop = [&] {
