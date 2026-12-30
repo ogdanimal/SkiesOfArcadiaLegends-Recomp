@@ -9,6 +9,7 @@ A new choice of letters, more item drops if you want them, and cleaner pictures 
   - It works in ship battles too.
   - Thanks to GLEclipseGaming for the idea ([#5](https://github.com/ogdanimal/SkiesOfArcadiaLegends-Recomp/issues/5)).
 - **Draw distance:** on the world map, **Far** shows islands and ships from almost twice as far away. It needs more power, so it starts on **Original**.
+- **Anti-aliasing:** you can change it while you play, and nothing goes missing. The new setting is made ready first. That takes a few seconds, or longer on a slow device.
 
 ## 60 fps and Display refresh
 
@@ -23,6 +24,7 @@ A new choice of letters, more item drops if you want them, and cleaner pictures 
 
 ## Windows
 
+- **Window:** the game and its sound go on while you move the window or change its size.
 - **Sound:** if your PC runs out of sound again and again, the game now keeps more of it ready. In our test the gaps were gone after the first minute.
 
 ## Fights
