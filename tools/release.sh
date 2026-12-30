@@ -14,6 +14,8 @@
 #   tools/release.sh check VERSION SHA [RUN]  only look: is there a run whose packages can be released?
 #   tools/release.sh fetch VERSION SHA RUN DIR   (release.yml) download that run's packages into DIR and compare them;
 #                                             RUN may be '' (find it). Nothing is left in DIR when anything differs
+# check and a release stop when the notes are still the last release's. SAME_NOTES=1 lets them pass (the same text once
+# more, or the new one goes onto the draft by hand: gh release edit vVERSION --notes-file FILE)
 # Stopped after the tag? Start the same command again: it goes on where it was.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -112,6 +114,22 @@ read_list() {
   [ "$n" = "$(cat "$1/names")" ] || die "Run $RUN's list doesn't name the five packages of $VERSION: ${n//$'\n'/ }"
 }
 
+# The notes at SHA: there, and not the text of the last release before it. check says this first, so it can be asked
+# before the build
+check_notes() {
+  local notes=release/release-notes.md last
+  [ -n "$(git show "$SHA:$notes" 2>/dev/null)" ] || die "$notes is missing or empty at $SHA"
+  last=$(git describe --tags --abbrev=0 --match 'v[0-9]*' "$SHA^" 2>/dev/null) ||
+    die "No earlier v tag here to compare $notes with; first: git fetch --tags"
+  if [ "$(git rev-parse "$SHA:$notes")" != "$(git rev-parse -q --verify "$last:$notes")" ]; then
+    echo "The notes are not those of $last."
+  elif [ -n "${SAME_NOTES:-}" ]; then
+    echo "The notes are those of $last, as asked."
+  else
+    die "$notes at $SHA is still the text of $last. Write the new one before the build. Built already? SAME_NOTES=1, and the new text goes onto the draft."
+  fi
+}
+
 usage() { sed -n '/^#   tools/,/^# Stopped/p' tools/release.sh | sed 's/^# \{0,1\}//'; exit 1; }
 MODE=release
 case "${1:-}" in check | fetch) MODE=$1; shift ;; esac
@@ -126,6 +144,7 @@ WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
 
 if [ "$MODE" != release ]; then
+  [ "$MODE" = fetch ] || check_notes
   RUN=${3:-}
   [ -n "$RUN" ] || find_run
   check_run
@@ -156,7 +175,7 @@ if [ "$MODE" != release ]; then
 fi
 
 case "${3:-}" in '') ;; --build) BUILD=1 ;; *) usage ;; esac
-[ -n "$(git show "$SHA:release/release-notes.md" 2>/dev/null)" ] || die "release/release-notes.md is missing or empty at $SHA"
+check_notes
 
 git fetch -q origin dev main
 git merge-base --is-ancestor "$SHA" origin/dev || die "$SHA is not on origin/dev -- stopping."

@@ -1,11 +1,12 @@
 # Handoff: releases (Windows, Linux, macOS, Android)
 
-## How a release goes since v0.95.2 (2026-12-27) [not run yet: v0.95.2 is the first]
+## How a release goes since v0.95.2 (2026-12-27) [run: v0.95.2, v0.95.4 and v0.95.5]
 
 The files players get are the files that were tested. The steps are in `BUILDING.md`, *Cutting a release*. In short:
 
-1. The owner says yes to a build. Then the release-mode run on `dev`: `gh workflow run validate.yml --ref dev -f release=true -f vname=VERSION`.
-2. Test its packages (30 days). Write the run's number down here.
+1. The new notes are in the commit: `tools/release.sh check VERSION SHA` stops when they are still the last release's. (Before the build it then ends with "No green release-mode validate run": right so.)
+   The owner says yes to a build. Then the release-mode run on `dev`: `gh workflow run validate.yml --ref dev -f release=true -f vname=VERSION`.
+2. Test its packages (30 days). Write the run's number down here: v0.95.2 52193798754, v0.95.4 52333686513, v0.95.5 52374594924.
 3. `tools/release.sh check VERSION SHA`, then, with the owner's word for push and tag, `tools/release.sh VERSION SHA`.
 4. The run waits at `android-sign`. The owner approves it, or says so for this one release.
 5. Check the draft (*Release checks* below), then the owner's word to publish.

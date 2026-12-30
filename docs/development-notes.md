@@ -6498,7 +6498,7 @@ imitated there: `MODERNGEKKO_NO_FMA3=1`, and FMA and AVX2 off in glibc. Medians.
 - Found by reading our older game patches against SoALDecomp. We had written that the European game does nothing about its 50 Hz in code. It does, in two places.
 - **Walking:** each of the five playable people has three numbers: the way in a picture with the stick fully pushed, and from which way on they run and jog. All fifteen are 1.2 times the American ones on the European disc; the Japanese are the American ones. So at 50 Hz everybody goes as far in a second as in America. We play that disc at 60 Hz: **20 % too fast** in every town and dungeon. Fifteen words of the DOL, `"game": "GEAP8P"` in `widescreen.json`.
 - **A quick save** brings the old words back: `RestoreWalk` (`cpu.cpp`) puts them right after a load, and the player's four copies too. The game copies them at each door, after a fight and when a script changes the person played.
-- Followers and scripted walks have numbers of their own and stay as they are. Random fights go by pictures moved: on the same way there are now about as many as in America, a sixth more than before.
+- Followers and scripted walks have numbers of their own and stay as they are. Random fights go by pictures moved: on the same way there are now about as many as in America, a fifth more than before.
 - **Credits:** they roll 1.25 a picture there, and each picture stays for 153 pictures, not 197. 215 seconds with us, 258 on a European console, 269 in America. Four words.
 - **Two attacks at battle speed:** Blue Rogues and Prophecy have actions of their own, which `qol_special_action` didn't know. Their picture ran at 2x to 4x under a sound at normal speed (Prophecy's is 29 s long). They play at normal speed now, as every special attack.
 - Tests: the same way with the stick held for 5 s, Europe against America; Prophecy (and Blue Rogues) at 4x, the order held in Vyse's record by `SKIES_POKE`, with `80002BDC` = 1 all the time. **[run]**, Thor: half a second of walking 30.4 before, 25.3 now, in America 25.3, also with an old quick save; the word is 1 through both attacks and in the ordinary special attacks, 0 else. **[not run]:** the credits.
@@ -6526,9 +6526,11 @@ imitated there: `MODERNGEKKO_NO_FMA3=1`, and FMA and AVX2 off in glibc. Medians.
 - Every import since v0.9.0 keeps the original, so hardly any player was asked.
 - **[calculated]** with the real files and the same steps: from every release since v0.93.0 to ws67, three discs. v0.92.0 needs the disc.
 - **[run]**, Pocket 5, Europe, v0.95.5 to ws67 with the kept original there, before this change: no question for the disc, the card save and four old quick saves load, and v0.95.5 loads the new ones.
-- This change itself: **[not compiled, not run]**. Found as a European test folder without `main.dol.orig` was asked for the disc.
+- **[run]**, this change, Pocket 5, Europe: without `main.dol.orig`, with a damaged one and with a good one it starts without a question. With a damaged `main.dol` it says so and leaves the file alone. Found as a European test folder without `main.dol.orig` was asked for the disc.
+- **[not run]:** full storage at this step, USA, Japan.
 
 ## Android: the helper files count only when all are there (2026-12-29)
 - At each update the app deletes its helper files (`Sys`, 2,631 files, 14 MB) and unpacks the new ones. With full storage some were missing, and the version was noted all the same: they stayed away until the next update (a simpler sound filter, no Uncensored list).
 - Now the version is noted when every file is there. With under 24 MB free the last version's stay in use, and each start looks once whether there is room. A file is written under another name first, so a kill in the middle leaves no half one.
-- Log: `Sys written in N ms`, `NOT complete`, `(what was missing)`, `Sys waits for room`. **[not compiled, not run]**
+- Log: `Sys written in N ms`, `NOT complete`, `(what was missing)`, `Sys waits for room`.
+- **[run]**, Pocket 5: written in 1.3 s; killed after 0.9 s, the next start added what was missing in 0.8 s, and the one after it wrote nothing. **[not run]:** full storage.
