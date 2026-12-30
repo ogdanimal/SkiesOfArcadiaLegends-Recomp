@@ -3574,51 +3574,59 @@ bool VideoPadHasLED()
 #ifdef SKIES_STANDALONE_AURORA
   if (!s_active)
     return false;
+  static bool s_has_led = false;
   const auto input = VideoInputLock();
   auto pads = PadsUnlessBusy();
   if (!pads.owns_lock())
-    return false;
+    return s_has_led;
+  bool has = false;
   for (u32 port = 0; port < 4; ++port)
   {
     if (PADHasLED(port))
-      return true;
+    {
+      has = true;
+      break;
+    }
   }
-#endif
+  s_has_led = has;
+  return has;
+#else
   return false;
+#endif
 }
 
 bool VideoPadColor(u8 red, u8 green, u8 blue, bool wait)
 {
 #ifdef SKIES_STANDALONE_AURORA
-  if (s_active)
+  if (!s_active)
+    return false;
+  const auto input = VideoInputLock();
+  auto pads = PadsUnlessBusy();
+  if (!pads.owns_lock())
   {
-    const auto input = VideoInputLock();
-    auto pads = PadsUnlessBusy();
-    if (!pads.owns_lock())
-    {
-      if (!wait)
-        return false;
-      pads.lock();
-    }
-    int lit = 0;
-    for (u32 port = 0; port < 4; ++port)
-    {
-      if (PADHasLED(port) && PADSetColor(port, red, green, blue))
-        ++lit;
-    }
-    if (lit > 0)
-      s_led_set = true;
-    static int s_lit = -1;
-    if (lit != s_lit)
-    {
-      s_lit = lit;
-      Log("[input] controller light: %d controller%s with a colour light\n", lit, lit == 1 ? "" : "s");
-    }
+    if (!wait)
+      return false;
+    pads.lock();
   }
+  int lit = 0;
+  for (u32 port = 0; port < 4; ++port)
+  {
+    if (PADHasLED(port) && PADSetColor(port, red, green, blue))
+      ++lit;
+  }
+  if (lit > 0)
+    s_led_set = true;
+  static int s_lit = -1;
+  if (lit != s_lit)
+  {
+    s_lit = lit;
+    Log("[input] controller light: %d controller%s with a colour light\n", lit, lit == 1 ? "" : "s");
+  }
+  return lit > 0;
 #else
   (void)red, (void)green, (void)blue, (void)wait;
+  return false;
 #endif
-  return true;
 }
 
 bool VideoPadMotor(u32 channel, u32 command, bool wait)
