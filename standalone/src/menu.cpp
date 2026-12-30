@@ -3017,8 +3017,10 @@ Hotkeys ReadHotkeys()
   InputHotkeysRefresh();
   static bool s_watching = false;
   if (!s_watching)
+  {
     s_watching = SDL_AddEventWatch(MenuKeyWatch, nullptr);
     s_window_focused.store(SDL_GetKeyboardFocus() != nullptr, std::memory_order_relaxed);
+  }
   // Esc and Android's Back key (SDL's AC_BACK) count through MenuKeyWatch's latch only, once per press; a
   // gesture Back comes through MenuRequestBack
   int count = 0;
@@ -3384,6 +3386,7 @@ void MenuFilterPad(PadStatus& pad)
         {
           s_f2_confirm_slot = s_save_slot;
           s_f2_confirm_until = now + std::chrono::seconds(3);
+          ReadSlotTimes();
           const std::string stamp = SlotTime(s_save_slot);
           MenuMessage("Press F2 again to load slot " + std::to_string(s_save_slot) +
                           (stamp.empty() ? "" : " (" + stamp + ")"),
