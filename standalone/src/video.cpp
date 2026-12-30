@@ -1344,10 +1344,25 @@ static void GamescopeWindowSize(unsigned& width, unsigned& height)
 #endif
 
 // Every pad still, whatever the game wants
+static bool s_led_set = false;
 static void PadsStill()
 {
   for (u32 channel = 0; channel < 4; ++channel)
     VideoPadMotor(channel, 2);
+  if (s_led_set)
+  {
+    VideoPadColor(0, 0, 0);
+#ifdef SKIES_STANDALONE_AURORA
+    // Aurora's PADSetColor only marks the LED dirty until the next PADRead flushes it to SDL.
+    if (s_active)
+    {
+      const auto input = VideoInputLock();
+      PADStatus status[4]{};
+      PADRead(status);
+    }
+#endif
+    s_led_set = false;
+  }
 }
 
 #if defined(SKIES_STANDALONE_AURORA) && defined(_WIN32)
@@ -3566,6 +3581,8 @@ void VideoPadColor(u8 red, u8 green, u8 blue)
       if (PADHasLED(port) && PADSetColor(port, red, green, blue))
         ++lit;
     }
+    if (lit > 0)
+      s_led_set = true;
     static int s_lit = -1;
     if (lit != s_lit)
     {
