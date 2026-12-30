@@ -36,6 +36,9 @@ bool s_keyboard_applied = false;  // GCPadNew.ini's keyboard bindings are in Aur
 // When the keyboard and controller 1 were last used (the menu's hints name what's in use)
 Clock::time_point s_keyboard_used{};
 Clock::time_point s_controller_used{};
+#if defined(__ANDROID__) && defined(SKIES_STANDALONE_AURORA)
+bool s_keyboard_seen = false;  // a key of a real keyboard was held once
+#endif
 
 #ifdef SKIES_STANDALONE_AURORA
 // The mapping page's rows, in the Dolphin build's order (SkiesBindings::Inputs, without the
@@ -80,6 +83,11 @@ bool s_profile_device_applied = false;
 
 // A capture gives up after this long without a press (the Dolphin build's CAPTURE_TIMEOUT)
 constexpr std::chrono::milliseconds CAPTURE_TIMEOUT{6000};
+#if defined(__ANDROID__)
+constexpr const char* NO_KEYBOARD = "No keyboard found. Press any key on it first";
+#else
+constexpr const char* NO_KEYBOARD = "No keyboard connected";
+#endif
 // A stick or trigger counts as pulled past half way, and as let go under a quarter
 constexpr int PULLED = 16384, LET_GO = 8000;
 
@@ -986,6 +994,10 @@ void InputPoll()
     {
       if (keys[k])
       {
+#if defined(__ANDROID__)
+        // Not Back, volume and the media keys, which a phone has without a keyboard
+        s_keyboard_seen |= k < SDL_SCANCODE_POWER || (k >= SDL_SCANCODE_LCTRL && k <= SDL_SCANCODE_RGUI);
+#endif
         s_keyboard_used = now;
         break;
       }
@@ -1219,7 +1231,7 @@ bool InputStartCapture(int row, InputSlot slot)
     return false;
   if (slot == InputSlot::Keyboard ? !InputHasKeyboard() : Port1Gamepad() == nullptr)
   {
-    MenuMessage(slot == InputSlot::Keyboard ? "No keyboard connected" : "No controller connected", 2500);
+    MenuMessage(slot == InputSlot::Keyboard ? NO_KEYBOARD : "No controller connected", 2500);
     return false;
   }
   s_capture = {};
@@ -1306,7 +1318,7 @@ bool InputResetDefaults(InputSlot slot)
     // Nothing changes without a keyboard (review D23)
     if (!InputHasKeyboard())
     {
-      MenuMessage("No keyboard connected", 2500);
+      MenuMessage(NO_KEYBOARD, 2500);
       return false;
     }
     aurora_backend_pad_default_keys(PAD_CHAN0);
@@ -1341,7 +1353,12 @@ bool InputKeyboardInUse()
 bool InputHasKeyboard()
 {
 #ifdef SKIES_STANDALONE_AURORA
+#if defined(__ANDROID__)
+  // SDL's Android part never adds a keyboard to its list, it only passes the keys on
+  return SDL_HasKeyboard() || s_keyboard_seen;
+#else
   return SDL_HasKeyboard();
+#endif
 #else
   return false;
 #endif
