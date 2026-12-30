@@ -247,7 +247,19 @@ constexpr Key SHIP_HUD{SettingFile::Main, "Skies", "ShipHud", 0};
 constexpr Key CUTSCENE_BARS_KEY{SettingFile::Main, "Skies", "CutsceneBars", 0};
 // -1 (unset) and 0: 30 fps, 1: 60 fps (interp60.cpp)
 constexpr Key FRAME_MODE{SettingFile::Main, "Skies", "FrameMode", -1};
+// 1 with 30 fps: Smooth 30 (video.cpp FollowScreenCheck). A key of its own: an older version reads FrameMode 3 as 2
+constexpr Key SMOOTH_30{SettingFile::Main, "Skies", "Smooth30", 0};
 constexpr Key CAMERA_CONTROL{SettingFile::Main, "Skies", "CameraControl", 1};
+// Frame rate in menu order: FrameMode's numbers, and Smooth 30 (FrameMode 0 and Smooth30 1) where the screen has a clock
+// of its own for us (screen_clock.h). Android always keeps the screen's time; macOS has no clock yet
+constexpr int SMOOTH_30_CHOICE = 3;
+#if defined(SKIES_STANDALONE_AURORA) && (defined(_WIN32) || (defined(__linux__) && !defined(__ANDROID__)))
+constexpr bool SMOOTH_30_OFFERED = true;
+constexpr std::array FRAME_MODES{0, SMOOTH_30_CHOICE, 1, 2};
+#else
+constexpr bool SMOOTH_30_OFFERED = false;
+constexpr std::array FRAME_MODES{0, 1, 2};
+#endif
 constexpr Key MOUSE_CAMERA{SettingFile::Main, "Skies", "MouseCamera", 0};  // desktop: the mouse turns the camera
 constexpr Key SPEED_SHORTCUTS{SettingFile::Main, "Skies", "SpeedShortcuts", 1};
 constexpr Key DECK_TUNING{SettingFile::Main, "Skies", "DeckTuning", 1};  // deck_profile.cpp, at the next start
@@ -361,7 +373,7 @@ struct Values
   int ship_hud = 0;  // 1 = the ship battle HUD centred, 2 = its Spirit bar and grid only (issue #25)
   bool fullscreen = false;  // the window's own state (Alt+Enter changes it too), kept in config.ini
   int cutscene_bars = 0;  // 1 = the letterbox bars hidden (issue #34's request)
-  int frame_mode = 0;
+  int frame_mode = 0;  // FRAME_MODES
   int efb_scale = 0;
   int msaa = 1;
   int texture_filter = 0;  // 0 the game's, 1 nearest (Sharp), 2 linear (Smooth)
@@ -689,6 +701,8 @@ Values ReadValues()
   values.ship_hud = std::clamp(Get(SHIP_HUD), 0, 2);
   values.cutscene_bars = std::clamp(Get(CUTSCENE_BARS_KEY), 0, 1);
   values.frame_mode = std::clamp(Get(FRAME_MODE), 0, 2);
+  if (SMOOTH_30_OFFERED && values.frame_mode == 0 && Get(SMOOTH_30) != 0)
+    values.frame_mode = SMOOTH_30_CHOICE;
   values.efb_scale = Get(EFB_SCALE);
   values.msaa = MsaaRunning(Get(MSAA));
   values.texture_filter = std::clamp(Get(TEXTURE_FILTER), 0, 2);
@@ -766,7 +780,10 @@ void Apply(const Values& values, const Values& before)
   set(HUD, values.hud, before.hud);
   set(SHIP_HUD, values.ship_hud, before.ship_hud);
   set(CUTSCENE_BARS_KEY, values.cutscene_bars, before.cutscene_bars);
-  set(FRAME_MODE, values.frame_mode, before.frame_mode);
+  const auto smooth = [](const Values& v) { return v.frame_mode == SMOOTH_30_CHOICE ? 1 : 0; };
+  set(FRAME_MODE, smooth(values) ? 0 : values.frame_mode, smooth(before) ? 0 : before.frame_mode);
+  if (SMOOTH_30_OFFERED && values.frame_mode != before.frame_mode)
+    set(SMOOTH_30, smooth(values), Get(SMOOTH_30));  // (it may still stand from a 60 the launcher or an older version chose)
   set(EFB_SCALE, values.efb_scale, before.efb_scale);
   if (values.efb_scale != before.efb_scale)
     FrontendResolutionChanged(values.efb_scale);
@@ -854,12 +871,13 @@ int Step(std::span<const int> list, int value, int direction, bool wrap)
   return list[std::clamp(index, 0, count - 1)];
 }
 
-constexpr int FRAME_MODES[] = {0, 1, 2};
 
 std::string FrameRateText(int mode)
 {
   if (mode == 0)
     return "30 fps (original)";
+  if (mode == SMOOTH_30_CHOICE)
+    return "30 fps, smooth";
   if (mode == 1)
     return "60 fps (interpolated)";
   const double hz = VideoDisplayHz();
@@ -868,6 +886,30 @@ std::string FrameRateText(int mode)
   char text[64];
   std::snprintf(text, sizeof(text), "Display refresh (%.0f fps)", hz);
   return text;
+}
+
+// What the Frame rate row says while Smooth 30 is chosen: also why it can't work now (the rules of video.cpp's
+// FollowScreenCheck and main.cpp's FollowDisplay). Then the game plays as at 30 fps.
+std::string Smooth30Text(bool vsync)
+{
+#if defined(_WIN32)
+  constexpr const char* API = "Direct3D";
+#else
+  constexpr const char* API = "Vulkan";
+#endif
+  if (vsync)
+    return "Turn V-Sync off to use this. Until then it is the same as 30 fps.";
+  const std::string now = VideoRendererName();
+  if (!now.empty() && now.compare(0, std::strlen(API), API) != 0)
+    return std::string("This needs ") + API + ". Pick it in the Renderer row, then start the game again.";
+  const double hz = VideoDisplayHz();
+  if (hz >= 1.0 && (hz < 59.0 || hz > 61.0))
+  {
+    char text[96];
+    std::snprintf(text, sizeof(text), "This is made for 60 Hz screens. Yours is at %.0f Hz, so nothing changes.", hz);
+    return text;
+  }
+  return "Shows each picture for the same time, so walking and flying look more even. For 60 Hz screens.";
 }
 
 std::string ResolutionText(int scale)
@@ -3394,6 +3436,7 @@ void MenuApplyGame()
       VideoSetVsync(vsync != 0);
     s_applied_vsync = vsync;
   }
+  VideoSetSmooth30(SMOOTH_30_OFFERED && Get(SMOOTH_30) != 0);
 #endif
 }
 
@@ -3791,6 +3834,12 @@ void Draw(float scale)
       return {"Cutscene bars", v.cutscene_bars == 1 ? "Hidden" : "Shown",
               "Hidden takes away the black bars in some cutscenes. Works only with a wide picture."};
     case Option::FrameRate:
+      if (v.frame_mode == SMOOTH_30_CHOICE)
+      {
+        static std::string s_text;  // Row keeps a pointer
+        s_text = Smooth30Text(v.vsync);
+        return {"Frame rate", FrameRateText(v.frame_mode), s_text.c_str()};
+      }
       return {"Frame rate", FrameRateText(v.frame_mode),
               "30 is the original, 60 is smoother. Display refresh is for fast screens, a frame later."};
     case Option::Resolution:

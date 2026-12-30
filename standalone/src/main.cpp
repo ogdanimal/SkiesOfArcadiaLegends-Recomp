@@ -382,7 +382,7 @@ void PinVideoThread()
 // drift by a refresh about every 17 s, and each time a frame stays up a refresh longer (a 50 ms frame at
 // 30 fps, a repeated one at 60). A 50 Hz game on a 60 Hz screen stays at its own rate. Checked every two
 // seconds; SKIES_DISPLAY_RATE=0 turns it off.
-// On a PC only with SKIES_FOLLOW_SCREEN (video.cpp) and at most 0.25% faster or 0.15% slower: the sound's queue takes
+// On a PC only with Smooth 30 (video.cpp) and at most 0.25% faster or 0.15% slower: the sound's queue takes
 // up the difference by its length, 8 ms for each 0.1%. It drops a block at 30 ms over, and slower than that less than
 // 28 of its 40 ms were left against a hitch. A 75 or 144 Hz screen fits nothing there.
 void FollowDisplay()

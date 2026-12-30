@@ -453,6 +453,7 @@ void VideoRetrace();                          // a VI field
 s64 VideoRefreshPeriodNs();
 // PC: the game keeps the screen's time now (main.cpp FollowDisplay), so the pictures may too
 void VideoScreenFits(bool fits);
+void VideoSetSmooth30(bool on);  // PC: [Skies] Smooth30, any time (video.cpp FollowScreenCheck)
 void VideoSetVsync(bool on);  // the player changed it; the window opens with the setting
 // V-Sync by the screen's rate (SKIES_VSYNC_AUTO=1, a trial; menu.cpp asks once a second). The video thread
 void VideoVsyncAuto(double field_hz, bool display_mode);

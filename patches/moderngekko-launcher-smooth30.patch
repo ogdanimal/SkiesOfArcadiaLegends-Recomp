@@ -1,0 +1,74 @@
+diff --git a/tools/moderngekko_launcher.cpp b/tools/moderngekko_launcher.cpp
+index 7e33df8..0378765 100644
+--- a/tools/moderngekko_launcher.cpp
++++ b/tools/moderngekko_launcher.cpp
+@@ -1640,6 +1640,14 @@ int RunLauncher(int argc, char** argv, LauncherRestart* restart)
+   int skies_ship_hud = ReadDolphinOption(user_directory, SKIES_SHIP_HUD);
+   int skies_cutscene_bars = ReadDolphinOption(user_directory, SKIES_CUTSCENE_BARS);
+   int skies_frame_mode = ReadDolphinOption(user_directory, SKIES_FRAME_MODE);
++#if defined(MODERNGEKKO_STANDALONE_RUNNER) && !defined(__APPLE__)
++  // Smooth 30: FrameMode 0 and a key of its own, as in the game's menu. Here it is FrameMode 3 in the row only
++  constexpr int SMOOTH_30_CHOICE = 3;
++  constexpr DolphinOption SKIES_SMOOTH_30{"Dolphin.ini", "Skies", "Smooth30"};
++  if ((skies_frame_mode == 0 || (skies_frame_mode < 0 && !config.frame_interpolation)) &&
++      ReadDolphinOption(user_directory, SKIES_SMOOTH_30) > 0)
++    skies_frame_mode = SMOOTH_30_CHOICE;
++#endif
+   int msaa = ReadDolphinOption(user_directory, GFX_MSAA);
+   int texture_filtering = ReadDolphinOption(user_directory, GFX_TEXTURE_FILTERING);
+   int anisotropy = ReadDolphinOption(user_directory, GFX_ANISOTROPY);
+@@ -2543,8 +2551,15 @@ int RunLauncher(int argc, char** argv, LauncherRestart* restart)
+         static constexpr std::array<Choice, 3> ship_huds{
+             {{0, "Spread out"}, {2, "Bar + grid centred"}, {1, "Centred"}}};
+         static constexpr std::array<Choice, 2> cutscene_bars{{{0, "Shown"}, {1, "Hidden"}}};
++#if defined(MODERNGEKKO_STANDALONE_RUNNER) && !defined(__APPLE__)
++        static constexpr std::array<Choice, 4> frame_rates{{{0, "30 fps (original)"},
++                                                            {SMOOTH_30_CHOICE, "30 fps, smooth"},
++                                                            {1, "60 fps (interpolated)"},
++                                                            {2, "Display refresh"}}};
++#else
+         static constexpr std::array<Choice, 3> frame_rates{
+             {{0, "30 fps (original)"}, {1, "60 fps (interpolated)"}, {2, "Display refresh"}}};
++#endif
+         static constexpr std::array<Choice, 4> msaa_modes{
+             {{1, "Off"}, {2, "2x MSAA"}, {4, "4x MSAA"}, {8, "8x MSAA"}}};
+         // Dolphin's TextureFilteringMode, AnisotropicFilteringMode (-1 = the game's own) and
+@@ -2575,7 +2590,17 @@ int RunLauncher(int argc, char** argv, LauncherRestart* restart)
+               if (ImGui::Selectable(choice.text, selected))
+               {
+                 std::string error;
+-                if (WriteDolphinOption(user_directory, key, choice.value, &error))
++                int written = choice.value;
++                bool ok = true;
++#if defined(MODERNGEKKO_STANDALONE_RUNNER) && !defined(__APPLE__)
++                if (value == &skies_frame_mode)
++                {
++                  const bool smooth = choice.value == SMOOTH_30_CHOICE;
++                  written = smooth ? 0 : choice.value;
++                  ok = WriteDolphinOption(user_directory, SKIES_SMOOTH_30, smooth ? 1 : 0, &error);
++                }
++#endif
++                if (ok && WriteDolphinOption(user_directory, key, written, &error))
+                   *value = choice.value;
+                 std::lock_guard lock(dialog.mutex);
+                 dialog.error = std::move(error);  // empty when it worked: an old message goes
+@@ -2607,11 +2632,19 @@ int RunLauncher(int argc, char** argv, LauncherRestart* restart)
+                  "The black bars above and below some cutscenes, like the intro that plays at the "
+                  "title screen. Hidden lets the picture and its effects fill the screen. Widescreen only.");
+         if (first <= 2 && last >= 2)
++#if defined(MODERNGEKKO_STANDALONE_RUNNER) && !defined(__APPLE__)
++          option("Frame rate", "##skies_frame_rate", SKIES_FRAME_MODE, &skies_frame_mode,
++                 config.frame_interpolation ? 1 : 0, frame_rates,
++                 "30 fps is the original. Smooth shows each picture for the same time, so walking and flying "
++                 "look more even: for 60 Hz screens, with V-Sync off. 60 fps adds in-between pictures. Display "
++                 "refresh is for fast screens, a frame later.");
++#else
+           option("Frame rate", "##skies_frame_rate", SKIES_FRAME_MODE, &skies_frame_mode,
+                  config.frame_interpolation ? 1 : 0, frame_rates,
+                  "60 fps adds in-between frames for smoother motion. Display refresh adds one for every "
+                  "refresh of the screen (120 Hz, 144 Hz and up), a frame later than 60 fps. 30 fps is "
+                  "the original.");
++#endif
+         if (first <= 3 && last >= 3)
+           option("Anti-aliasing", "##msaa", GFX_MSAA, &msaa, 1, msaa_modes,
+                  "Smooths jagged edges. Higher settings need a faster graphics card.");

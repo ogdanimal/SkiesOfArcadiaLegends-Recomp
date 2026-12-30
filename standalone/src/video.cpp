@@ -785,18 +785,20 @@ void VsyncGridStart()
 }
 constexpr bool OWN_CLOCK = false;
 #else
-// The screen's own clock on a PC (screen_clock.h). SKIES_FOLLOW_SCREEN: 0 (or unset) as before, 1 the pictures at
-// 30 fps without V-Sync, 2 also with V-Sync (not on Linux), 60 fps and Display refresh (tests).
+// The screen's own clock on a PC (screen_clock.h): [Skies] Smooth30, the menu's "30 fps, smooth". SKIES_FOLLOW_SCREEN goes
+// before it: 0 as before, 1 the pictures at 30 fps without V-Sync, 2 also with V-Sync (not on Linux), 60 fps and Display refresh (tests).
 RefreshGrid& s_grid = g_screen_grid;
 constexpr bool OWN_CLOCK = true;
 
+std::atomic<bool> s_smooth_30{false};
+
 int FollowScreenMode()
 {
-  static const int mode = [] {
+  static const int env = [] {
     const char* v = std::getenv("SKIES_FOLLOW_SCREEN");
-    return v ? std::atoi(v) : 0;
+    return v ? std::max(std::atoi(v), 0) : -1;
   }();
-  return mode;
+  return env >= 0 ? env : s_smooth_30.load(std::memory_order_relaxed) ? 1 : 0;
 }
 #endif
 #if defined(__linux__) && !defined(__ANDROID__)
@@ -1214,8 +1216,12 @@ static void FollowScreenCheck()
   static std::chrono::steady_clock::time_point s_next{};
   const auto now = std::chrono::steady_clock::now();
   const int follow = FollowScreenMode();
-  if ((follow == 0 && !PacingOn()) || now < s_next)
+  static bool s_followed = false;  // switched off in the menu: once more, so that the clock stops
+  if ((follow == 0 && !s_followed && !PacingOn()) || now < s_next)
     return;
+  if (follow != 0 && !s_followed)
+    s_screen_rest.store(0, std::memory_order_relaxed);  // switched on: a new try
+  s_followed = follow != 0;
   s_next = now + std::chrono::milliseconds(500);
   ScreenLooks looks;
   bool used = false;
@@ -1254,17 +1260,22 @@ static void FollowScreenCheck()
 {
   static std::chrono::steady_clock::time_point s_next{};
   const auto now = std::chrono::steady_clock::now();
-  if (FollowScreenMode() == 0 || now < s_next)
+  const int follow = FollowScreenMode();
+  static bool s_followed = false;  // switched off in the menu: once more, so that the clock stops
+  if ((follow == 0 && !s_followed) || now < s_next)
     return;
+  if (follow != 0 && !s_followed)
+    s_screen_rest.store(0, std::memory_order_relaxed);  // switched on: a new try
+  s_followed = follow != 0;
   s_next = now + std::chrono::milliseconds(500);
   void* handle = nullptr;
   double hz = 0.0;
 #if defined(_WIN32)
-  const bool all = FollowScreenMode() >= 2;
+  const bool all = follow >= 2;
   const bool vsync = s_vsync.load(std::memory_order_relaxed);
   const AuroraBackend api = aurora_get_backend();
   SDL_Window* const window = MainWindow();
-  if (window && Throttled() && (all || (!vsync && s_screen_plain.load(std::memory_order_relaxed))) &&
+  if (window && follow != 0 && Throttled() && (all || (!vsync && s_screen_plain.load(std::memory_order_relaxed))) &&
       (api == BACKEND_D3D12 || api == BACKEND_D3D11) &&
       !(SDL_GetWindowFlags(window) & (SDL_WINDOW_MINIMIZED | SDL_WINDOW_HIDDEN | SDL_WINDOW_OCCLUDED)))
   {
@@ -3314,6 +3325,15 @@ void RetraceVideo(std::chrono::steady_clock::time_point wall)
 }
 }  // namespace
 #endif
+
+void VideoSetSmooth30(bool on)
+{
+#if defined(SKIES_STANDALONE_AURORA) && !defined(__ANDROID__)
+  s_smooth_30.store(on, std::memory_order_relaxed);
+#else
+  (void)on;
+#endif
+}
 
 void VideoSetVsync(bool on)
 {

@@ -34,6 +34,7 @@ apply $MG moderngekko-update-without-disc.patch
 apply $MG moderngekko-launcher-item-drops.patch
 apply $MG moderngekko-launcher-world-view.patch
 apply $MG moderngekko-launcher-text-font.patch
+apply $MG moderngekko-launcher-smooth30.patch
 for p in $(grep -v '^#' "$P/recompcore.series"); do
   apply $RC recompcore-$p.patch
 done
