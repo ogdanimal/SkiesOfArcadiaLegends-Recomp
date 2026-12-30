@@ -5673,7 +5673,8 @@ Before, the game said "Saving completed." although the file never reached the di
 - **[run]**, a laptop held down to about that speed (80 % of the game's thread, me101b and the world map, 325 s, three rounds): from 60 s on 43 to 125 ms of holes a run before, none now. In the first
   minute, before it has filled, about as many as before (10 a run). Held down further it is no clear gain: there the game is too slow for seconds. At normal speed nothing changes.
 - `SKIES_INTERP_AUDIO=1` (only the Steam Deck has it by default): the in-betweens give way before the sound runs out. The same three rounds: no hole at all, but a quarter fewer in-betweens, and at normal speed it once took
-  some away for nothing. So a third value, `2`: only while the game's thread has under 25 % to spare (`SKIES_INTERP_AUDIO_SPARE=N`), and each such time counts for the cushion like a hole. Off for now. **[not run]**
+  some away for nothing. So a third value, `2`: only while the game's thread has under 25 % to spare (`SKIES_INTERP_AUDIO_SPARE=N`), and each such time counts for the cushion like a hole.
+- **[run]**, the same laptop, all three values three times: from 60 s on no hole in any of the nine, so the cushion alone does it. First minute: 6, 7 and 10 gaps with nothing set, 3, 6 and 5 with `2`. At normal speed `2` never acted. Not clearly better, so it stays off. On a Deck: **[not run]**.
 - Less than 2 ms left at a packet is a real hole nearly always: 37 of them in 20 Deck runs, in 31 the device had asked in vain **[run]**.
 - Where that player's computer is full: the first Valuan ship (`me101b`), 90 to 97% of the game's thread without any in-betweens, by the amount drawn. The missing
   FMA is 4 to 5% of it.
@@ -6203,7 +6204,7 @@ imitated there: `MODERNGEKKO_NO_FMA3=1`, and FMA and AVX2 off in glibc. Medians.
 - `DOLRECOMP_LOST_PROFILES=allow` lets it pass on purpose; the names still come. CI ignores the switch (its own cache would hand the slower code on). `NO_PGO=1`: no profile at all.
 - `generated.c` says what it got: `// speed profile: every function`, `N functions without` or `none`. `tools/ci-codegen.sh` stops when that line is missing, so an unpatched generator doesn't pass either.
 - In CI's public log only the number stands, no names.
-- **[run]:** `tools/sa-profile-guard-test.sh`. The whole generator with fitting profiles, three discs, Linux, macOS and Android: no function without its profile. **[not run]:** the whole generator with an old profile, CI.
+- **[run]:** `tools/sa-profile-guard-test.sh`. The whole generator with fitting profiles, three discs, Linux, macOS and Android: no function without its profile. The whole generator with an old profile (ws61c's for ws67, USA), Windows and macOS: both name the same 25 pieces. **[not run]:** CI.
 
 ## Mixed letters when a text changes (issue 59, 2026-12-29)
 - Report: above 30 fps, moving the cursor in a shop shows "Nasr eanLaim" for a moment instead of "Nasrean Mail", and wrong numbers and help texts.
@@ -6413,7 +6414,7 @@ imitated there: `MODERNGEKKO_NO_FMA3=1`, and FMA and AVX2 off in glibc. Medians.
 
 ## Two questions fewer in the generated code (2026-12-29, off)
 - FP's mark holds the MSR's value, not the comparison: with a second user of the comparison LLVM keeps `!=` before it reads the speed profile, and the check number no longer fits (76 of 136 objects lost it on a laptop; PIPE and the calls 0). In this form 0 of 5,461 lost it **[run]**.
-- `patches/dolrecomp-fewer-questions.patch`. **[run]**, a Windows laptop: town, map, fight and ship battle end with the same numbers, but the time is the same too (-0.5 to +0.7 %). So it goes out before the release.
+- `patches/dolrecomp-fewer-questions.patch`. **[run]**, a Windows laptop: town, map, fight and ship battle end with the same numbers, but the time is the same too (-0.5 to +0.7 %). So it stays off and will go out later.
 - `DOLRECOMP_LLVM_FP=kept`: once a block has asked whether floating point is allowed, an ordinary load or store doesn't make it ask again. `mtmsr`, `rfi`, calls and the interpreter still do.
   **Rule:** a host hook for reads and writes outside memory must never clear that MSR bit.
 - `DOLRECOMP_LLVM_PIPE=first`: a store at a register - 0x8000 (the game's habit for the pipe) asks for the pipe's page before main memory. Only where the speed profile saw more of those than of the others.
@@ -6443,7 +6444,8 @@ imitated there: `MODERNGEKKO_NO_FMA3=1`, and FMA and AVX2 off in glibc. Medians.
 - Now, from 3,584 on, the 512 unused for longest go, 8 in a picture, none that was drawn in the last 60 pictures. Emptying at 4,096 stays for the case that nothing is old enough.
 - The list of what was hashed in a picture (8,192) was emptied at once too; now only what no in-between can ask for goes.
 - `AURORA_TEXCACHE_TRIM=0`: as before. `AURORA_LOG_TEXCACHE=1`: `texture store: 3584 of 4096, 512 leave`, `texture store: emptied`. `AURORA_TEXCACHE_MAX=N` (64 to 4095): a smaller store, so that a
-  short run shows it. **[not run]**
+  short run shows it.
+- **[run]**, Thor, a store of 400, on and off twice each: the old way emptied it once in every run, the new one let 50 go twice and never emptied it; 440 of 440 pictures the same, the longest pictures too. **[not run]:** a store of 4,096 that gets full after hours.
 
 ## Dreamcast music: the songs are in memory before the game asks (2026-12-29)
 - The game writes a sound bank's name into its table, asks the disc for the bank's two files and starts the song when both have come. We follow the name: the song's Dreamcast file was read then, on
@@ -6460,7 +6462,9 @@ imitated there: `MODERNGEKKO_NO_FMA3=1`, and FMA and AVX2 off in glibc. Medians.
 - Over the limit the oldest go, but none that was drawn in the last 60 pictures. The store of the game's textures (above) held on to those dropped, so their memory never came back; it lets them go now.
 - The buffer a large texture is handed over in can be refused too, without an error: then the texture goes the direct way.
 - Log: `no graphics memory for ...; N MB of the pack are loaded, N MB from now on`, and `N refused` in the `[textures]` line. For tests: `AURORA_HD_REFUSE=N` (every Nth counts as refused),
-  `AURORA_HD_CACHE_MB=N` (a smaller limit). **[not run]** Still the end of the game: no memory for the game's own pictures, and a card that is lost.
+  `AURORA_HD_CACHE_MB=N` (a smaller limit).
+- **[run]**, Pocket 5, `AURORA_HD_REFUSE`: 28 textures refused, the game's own drawn there, played to the end at 1.00x. **[not run]:** a card that is really full, the smaller limit (never reached), Windows.
+- Still the end of the game: no memory for the game's own pictures, and a card that is lost.
 
 ## A log says which build ran, with which switches (2026-12-29)
 - Two tests of one day proved nothing. A run of the new build was taken for one of the old. And on Android twelve `AURORA_` switches did nothing, as they were read before `main()`, where `env.txt` sets them.
@@ -6507,7 +6511,8 @@ imitated there: `MODERNGEKKO_NO_FMA3=1`, and FMA and AVX2 off in glibc. Medians.
 - Always drawn as before: a model without strips (its corners may be for the next one), one with a stored strip list (leaving it out would make the game read from a wrong address), all while strips are made see-through.
 - **[calculated]**, the look already taken off: 9 to 11.5 % of the drawing's cycles in dungeons, 6 to 10.5 % in fights, about 3 % in town and on the world map, none in a ship battle. 21 saved moments: every strip, corner and visible
   register the same. All model files of the three discs: no strip needs corners from a model that is left out.
-- Tests: `80002E40` 1 = as before, 2 = judge (`80002E4C` has to stay 0). **ws62's two parts are off now** (on a phone 1.9 % on the world map in flight, nothing in a fight); 3 at `80002E60` and `80002E70` turns them on. **[built, not run]**
+- Tests: `80002E40` 1 = as before, 2 = judge (`80002E4C` has to stay 0). **ws62's two parts are off now** (on a phone 1.9 % on the world map in flight, nothing in a fight); 3 at `80002E60` and `80002E70` turns them on.
+- **[run]**, the judge, none wrong: Thor, 19 moments (14 USA, 3 Europe, 2 Japan), 20 to 50 % of the models left out; Windows, 13 moments (USA), 28 to 48 %. **[not run]:** the time it saves.
 
 ## Rixis: the rock round the ruins stays (ws67, 2026-12-29)
 - Stepping from the floating stone onto the ledge with the flying animals, about a quarter of the picture turned into plain sky: that floor's list leaves out the rock that the stone's and the floor's before it have. The
@@ -6519,7 +6524,9 @@ imitated there: `MODERNGEKKO_NO_FMA3=1`, and FMA and AVX2 off in glibc. Medians.
 - Now it takes the old release's `main.dol` first and the kept original second, as the desktop does. The checksum decides; the old file stays until the new one is complete. The other order could take an original with damaged data for a romhack, and a romhack's quick saves lie in another folder.
 - With full storage it says so, as the desktop does; the disc doesn't help there.
 - Every import since v0.9.0 keeps the original, so hardly any player was asked.
-- **[calculated]** with the real files and the same steps: from every release since v0.93.0 to ws67, three discs. v0.92.0 needs the disc. **[not compiled, not run]** on a device: found there as a European test folder without `main.dol.orig` was asked for the disc.
+- **[calculated]** with the real files and the same steps: from every release since v0.93.0 to ws67, three discs. v0.92.0 needs the disc.
+- **[run]**, Pocket 5, Europe, v0.95.5 to ws67 with the kept original there, before this change: no question for the disc, the card save and four old quick saves load, and v0.95.5 loads the new ones.
+- This change itself: **[not compiled, not run]**. Found as a European test folder without `main.dol.orig` was asked for the disc.
 
 ## Android: the helper files count only when all are there (2026-12-29)
 - At each update the app deletes its helper files (`Sys`, 2,631 files, 14 MB) and unpacks the new ones. With full storage some were missing, and the version was noted all the same: they stayed away until the next update (a simpler sound filter, no Uncensored list).
