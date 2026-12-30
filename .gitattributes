@@ -1,2 +1,2 @@
 *.bat text eol=crlf
-*.patch text eol=lf
+*.patch -text
