@@ -476,7 +476,8 @@ std::string CheatsFileName();
 // A controller's motor: 0 stop, 1 rumble, 2 hard stop (the SDK's PAD_MOTOR_*)
 // False: not sent, as SDL looks for controllers just now (only without `wait`)
 bool VideoPadMotor(u32 channel, u32 command, bool wait = true);
-void VideoPadColor(u8 red, u8 green, u8 blue);  // every controller with a colour light (Aurora's PADSetColor)
+bool VideoPadHasLED();  // true if a connected controller has an RGB LED (e.g. DualShock 4 / DualSense)
+bool VideoPadColor(u8 red, u8 green, u8 blue, bool wait = false);  // false if the pad lock was busy (wait = false)
 // HD textures (video.cpp): USER/Load/Textures/ with its separator ("" without --user), where the
 // imported packs are (texture_pack.h); turning them on or off, live (Aurora's texture replacement).
 std::string TexturesDir();

@@ -112,6 +112,11 @@ enum class Option
   Rumble,
   ControllerLight,
   SpeedShortcuts,
+  LightBrightness,
+  MenuLight,
+  LowHpLight,
+  FieldLight,
+  WorldMapLight,
   BattleLight,
   DeckTuning,
   TouchControls,
@@ -162,12 +167,16 @@ constexpr std::array SOUND_ROWS_DECK{Option::Volume, Option::MuteInBackground, O
 #endif
 constexpr std::array DREAMCAST_ROWS{Option::Music, Option::Uncensored};
 #if defined(__ANDROID__)
-constexpr std::array CONTROLS_ROWS{Option::Mapping,       Option::DeadZone,     Option::Rumble,
-                                   Option::ControllerLight, Option::TouchControls, Option::TouchOpacity,
-                                   Option::TouchSize, Option::SpeedShortcuts, Option::BattleLight};
+constexpr std::array CONTROLS_ROWS{Option::Mapping,       Option::DeadZone,        Option::Rumble,
+                                   Option::ControllerLight, Option::LightBrightness, Option::MenuLight,
+                                   Option::LowHpLight,    Option::TouchControls,   Option::TouchOpacity,
+                                   Option::TouchSize,     Option::SpeedShortcuts,  Option::FieldLight,
+                                   Option::WorldMapLight, Option::BattleLight};
 #else
-constexpr std::array CONTROLS_ROWS{Option::Mapping, Option::DeadZone, Option::Rumble, Option::ControllerLight,
-                                    Option::SpeedShortcuts, Option::BattleLight};
+constexpr std::array CONTROLS_ROWS{Option::Mapping,         Option::DeadZone,      Option::Rumble,
+                                   Option::ControllerLight, Option::LightBrightness, Option::MenuLight,
+                                   Option::LowHpLight,      Option::SpeedShortcuts, Option::FieldLight,
+                                   Option::WorldMapLight,   Option::BattleLight};
 #endif
 struct Tab
 {
@@ -243,9 +252,19 @@ constexpr Key MOUSE_CAMERA{SettingFile::Main, "Skies", "MouseCamera", 0};  // de
 constexpr Key SPEED_SHORTCUTS{SettingFile::Main, "Skies", "SpeedShortcuts", 1};
 constexpr Key DECK_TUNING{SettingFile::Main, "Skies", "DeckTuning", 1};  // deck_profile.cpp, at the next start
 constexpr Key MUTE_IN_BACKGROUND{SettingFile::Main, "Skies", "MuteInBackground", 0};
+constexpr Key LIGHT_BRIGHTNESS{SettingFile::Main, "Skies", "LightBrightness", 100};
+constexpr std::array LIGHT_BRIGHTNESSES{25, 50, 75, 100};
+constexpr Key MENU_LIGHT{SettingFile::Main, "Skies", "MenuLight", 0};
+constexpr std::array MENU_LIGHTS{0, 1, 2};
+constexpr Key LOW_HP_LIGHT{SettingFile::Main, "Skies", "LowHpLight", 0};
+constexpr Key FIELD_LIGHT{SettingFile::Main, "Skies", "FieldLight", 0};
+constexpr std::array FIELD_LIGHTS{0, 1, 2, 3, 4, 5, 6};
+constexpr Key WORLD_MAP_LIGHT{SettingFile::Main, "Skies", "WorldMapLight", 0};
+constexpr std::array WORLD_MAP_LIGHTS{0, 1, 2, 3, 4, 5, 6};
 constexpr Key BATTLE_LIGHT{SettingFile::Main, "Skies", "BattleLight", 0};
 constexpr std::array BATTLE_LIGHTS{0, 1, 2, 3};
-constexpr Key CONTROLLER_LIGHT{SettingFile::Main, "Skies", "ControllerLight", 1};  // a pad's light by the game
+constexpr Key CONTROLLER_LIGHT{SettingFile::Main, "Skies", "ControllerLight", 1};  // 0 off, 1 game, 2 fixed
+constexpr std::array CONTROLLER_LIGHTS{0, 1, 2};
 constexpr Key ENCOUNTERS{SettingFile::Main, "Skies", "Encounters", 100};
 constexpr Key EXP{SettingFile::Main, "Skies", "Exp", 100};
 constexpr Key GOLD{SettingFile::Main, "Skies", "Gold", 100};
@@ -376,12 +395,18 @@ struct Values
   int controller_light = 1;
   int speed_shortcuts = 1;
   int deck_tuning = 1;
+  int light_brightness = 100;
+  int menu_light = 0;
+  int low_hp_light = 0;
+  int field_light = 0;
+  int world_map_light = 0;
   int battle_light = 0;
   int touch = 0;  // TOUCH_CONTROLS
   int touch_opacity = 75;
   int touch_size = 100;
   int auto_save = 10;
   bool dc_music_installed = false;  // the Dreamcast disc's music is imported (dreamcast.cpp)
+  bool pad_has_led = false;         // a connected controller has an RGB LED (DualShock 4 / DualSense / ...)
   bool uncensor_available = false;  // the running game has converted uncensored files
   int music = 0;                    // 1 = the Dreamcast music
   int uncensored = 0;
@@ -699,8 +724,14 @@ Values ReadValues()
   values.rumble = ReadRumble();
   values.speed_shortcuts = Get(SPEED_SHORTCUTS) != 0;
   values.deck_tuning = Get(DECK_TUNING) != 0;
+  values.light_brightness = std::clamp(Get(LIGHT_BRIGHTNESS), 25, 100);
+  values.menu_light = std::clamp(Get(MENU_LIGHT), 0, 2);
+  values.low_hp_light = Get(LOW_HP_LIGHT) != 0 ? 1 : 0;
+  values.field_light = std::clamp(Get(FIELD_LIGHT), 0, 6);
+  values.world_map_light = std::clamp(Get(WORLD_MAP_LIGHT), 0, 6);
   values.battle_light = std::clamp(Get(BATTLE_LIGHT), 0, 3);
-  values.controller_light = Get(CONTROLLER_LIGHT) != 0 ? 1 : 0;
+  values.controller_light = std::clamp(Get(CONTROLLER_LIGHT), 0, 2);
+  values.pad_has_led = VideoPadHasLED();
   values.touch = std::clamp(Get(TOUCH_CONTROLS), 0, 2);
   values.touch_opacity = std::clamp(Get(TOUCH_OPACITY), 25, 100);
   values.touch_size = std::clamp(Get(TOUCH_SIZE), 75, 110);
@@ -769,6 +800,11 @@ void Apply(const Values& values, const Values& before)
   set(CONTROLLER_LIGHT, values.controller_light, before.controller_light);
   set(SPEED_SHORTCUTS, values.speed_shortcuts, before.speed_shortcuts);
   set(DECK_TUNING, values.deck_tuning, before.deck_tuning);
+  set(LIGHT_BRIGHTNESS, values.light_brightness, before.light_brightness);
+  set(MENU_LIGHT, values.menu_light, before.menu_light);
+  set(LOW_HP_LIGHT, values.low_hp_light, before.low_hp_light);
+  set(FIELD_LIGHT, values.field_light, before.field_light);
+  set(WORLD_MAP_LIGHT, values.world_map_light, before.world_map_light);
   set(BATTLE_LIGHT, values.battle_light, before.battle_light);
   if (values.dead_zone != before.dead_zone)
   {
@@ -1040,11 +1076,33 @@ void Change(Option option, int direction, bool wrap)
   case Option::DeckTuning:
     v.deck_tuning = !v.deck_tuning;
     break;
+  case Option::LightBrightness:
+    if (v.pad_has_led)
+      v.light_brightness = Step(LIGHT_BRIGHTNESSES, v.light_brightness, direction, wrap);
+    break;
+  case Option::MenuLight:
+    if (v.pad_has_led)
+      v.menu_light = Step(MENU_LIGHTS, v.menu_light, direction, wrap);
+    break;
+  case Option::LowHpLight:
+    if (v.pad_has_led)
+      v.low_hp_light = v.low_hp_light ? 0 : 1;
+    break;
+  case Option::FieldLight:
+    if (v.pad_has_led)
+      v.field_light = Step(FIELD_LIGHTS, v.field_light, direction, wrap);
+    break;
+  case Option::WorldMapLight:
+    if (v.pad_has_led)
+      v.world_map_light = Step(WORLD_MAP_LIGHTS, v.world_map_light, direction, wrap);
+    break;
   case Option::BattleLight:
-    v.battle_light = Step(BATTLE_LIGHTS, v.battle_light, direction, wrap);
+    if (v.pad_has_led)
+      v.battle_light = Step(BATTLE_LIGHTS, v.battle_light, direction, wrap);
     break;
   case Option::ControllerLight:
-    v.controller_light = v.controller_light ? 0 : 1;
+    if (v.pad_has_led)
+      v.controller_light = Step(CONTROLLER_LIGHTS, v.controller_light, direction, wrap);
     break;
   case Option::Rumble:
     v.rumble = v.rumble ? 0 : 1;
@@ -1512,13 +1570,18 @@ void Write(const Context& context, bool enabled)
 }
 }  // namespace camera
 
+// Shared battle record addresses (also used by qol::ScaleDrops / qol::WriteDrops, from patches/game/qol.c).
+const RegionAddress BATTLE_UNITS{0x80309DE4, 0x8030D464, 0x80309864};  // 12 records, the enemies' from 4 on
+const RegionAddress BATTLE_STATE{0x8034737C, 0x8034AA94, 0x80346DFC};  // 4 to 7: the units are this battle's
+
 // The controllers' colour light (Dusklight's gamepad_color.cpp: the light follows the game), every poll on the
 // game's thread: sky blue in the field, lighter over the world map, red-orange in battle, easing between
 // them. [Skies] ControllerLight 0 leaves the light alone (from the moment it's turned off).
 void ControllerLight()
 {
   static bool s_was_on = false;
-  if (Get(CONTROLLER_LIGHT) == 0)
+  const int led_mode = std::clamp(Get(CONTROLLER_LIGHT), 0, 2);  // 0 off, 1 by the game, 2 fixed (FieldLight)
+  if (led_mode == 0)
   {
     s_was_on = false;
     return;
@@ -1526,9 +1589,35 @@ void ControllerLight()
   const u32 mode = Read32(camera::GAME_MODE);
   const bool battle = mode == 7;
   const bool world = mode == 6 && Read32(camera::MAP_ID) == camera::WORLD_MAP;
-  static constexpr float colors[][3] = {{255, 60, 20}, {255, 0, 0}, {255, 140, 0}, {0, 255, 0},
-                                        {90, 190, 255}, {40, 120, 255}};
-  const auto& target = colors[battle ? std::clamp(Get(BATTLE_LIGHT), 0, 3) : world ? 4 : 5];
+  static constexpr float battle_colors[][3] = {{255, 60, 20}, {255, 0, 0}, {255, 140, 0}, {0, 255, 0}};
+  static constexpr float field_colors[][3] = {{40, 120, 255}, {90, 190, 255}, {255, 40, 40}, {255, 140, 0},
+                                              {0, 220, 80},   {170, 60, 255}, {210, 220, 235}};
+  static constexpr float world_colors[][3] = {{90, 190, 255}, {40, 120, 255}, {255, 40, 40}, {255, 140, 0},
+                                              {0, 220, 80},   {170, 60, 255}, {210, 220, 235}};
+  const auto& target = led_mode == 2 ? field_colors[std::clamp(Get(FIELD_LIGHT), 0, 6)]
+                     : battle        ? battle_colors[std::clamp(Get(BATTLE_LIGHT), 0, 3)]
+                     : world         ? world_colors[std::clamp(Get(WORLD_MAP_LIGHT), 0, 6)]
+                                     : field_colors[std::clamp(Get(FIELD_LIGHT), 0, 6)];
+  // Check party HP in battle (BATTLE_UNITS[0..3]: HP +0x14, max +0x18; only valid while BATTLE_STATE is 4..7).
+  bool low_hp = false;
+  if (battle && Get(LOW_HP_LIGHT) != 0)
+  {
+    const u32 bstate = Read32(BATTLE_STATE);
+    if (bstate >= 4 && bstate <= 7)
+    {
+      const u32 table = BATTLE_UNITS;
+      for (u32 slot = 0; slot < 4 && !low_hp; ++slot)
+      {
+        const u32 unit = Read32(table + slot * 4);
+        if (unit < 0x80000000u || unit >= 0x817FFFE0u)
+          continue;
+        const s32 hp = static_cast<s32>(Read32(unit + 0x14));
+        const s32 max_hp = static_cast<s32>(Read32(unit + 0x18));
+        if (hp > 0 && max_hp > 0 && hp * 4 <= max_hp)
+          low_hp = true;
+      }
+    }
+  }
   static float s_color[3] = {40.0f, 120.0f, 255.0f};
   static u8 s_sent[3] = {0, 0, 0};
   static u64 s_last = 0;
@@ -1536,17 +1625,32 @@ void ControllerLight()
   const float dt = s_last == 0 ? 1.0f : std::clamp(static_cast<float>(now - s_last) / CPU_HZ, 0.0f, 1.0f);
   s_last = now;
   const float k = std::min(1.0f, dt * 3.0f);  // about a third of a second
+  float scale = static_cast<float>(std::clamp(Get(LIGHT_BRIGHTNESS), 25, 100)) * 0.01f;
+  const int menu_light = std::clamp(Get(MENU_LIGHT), 0, 2);
+  if (mouse::s_menu_open.load(std::memory_order_relaxed))
+    scale *= menu_light == 2 ? 0.0f : menu_light == 1 ? 0.25f : 1.0f;
+  if (low_hp)
+  {
+    const float phase = std::fmod(static_cast<float>(now) / static_cast<float>(CPU_HZ) * 2.0f, 1.0f);
+    const float pulse = 0.25f + 0.75f * (0.5f + 0.5f * std::sin(phase * 6.2831853f));
+    static constexpr float low_color[3] = {255.0f, 20.0f, 20.0f};
+    for (int i = 0; i < 3; ++i)
+      s_color[i] += (low_color[i] * pulse - s_color[i]) * std::min(1.0f, dt * 10.0f);
+  }
+  else
+  {
+    for (int i = 0; i < 3; ++i)
+      s_color[i] += (target[i] - s_color[i]) * k;
+  }
   u8 c[3];
   for (int i = 0; i < 3; ++i)
-  {
-    s_color[i] += (target[i] - s_color[i]) * k;
-    c[i] = static_cast<u8>(std::clamp(std::lround(s_color[i]), 0l, 255l));
-  }
+    c[i] = static_cast<u8>(std::clamp(std::lround(s_color[i] * scale), 0l, 255l));
   if (s_was_on && c[0] == s_sent[0] && c[1] == s_sent[1] && c[2] == s_sent[2])
+    return;
+  if (!VideoPadColor(c[0], c[1], c[2]))
     return;
   s_was_on = true;
   std::memcpy(s_sent, c, 3);
-  VideoPadColor(c[0], c[1], c[2]);
 }
 
 // Quality-of-life options: the settings go to the game patch (patches/game/qol.c) through
@@ -1597,8 +1701,6 @@ bool Present()
 // chance's low byte, so the high one keeps the game's own chance: a fight in a save state, or the next one with the same
 // record, is known as changed already, and Normal puts everything back. An entry's share of what falls stays the game's:
 // only raising the first ones would take the rare last one away.
-const RegionAddress BATTLE_UNITS{0x80309DE4, 0x8030D464, 0x80309864};  // 12 records, the enemies' from 4 on
-const RegionAddress BATTLE_STATE{0x8034737C, 0x8034AA94, 0x80346DFC};  // 4 to 7: the units are this battle's
 
 void ScaleDrops(std::array<u16, 4>& chances, int percent)
 {
@@ -2343,7 +2445,6 @@ PadStatus FilterClosed(const PadStatus& raw)
     out.buttons &= ~(PAD_TRIGGER_Z | PAD_BUTTON_X);
     return out;
   }
-  ControllerLight();
   int mouse_stick = STICK_CENTER;
   // SKIES_MOUSE_SCRIPT=+T:DX,DY[,WHEEL];... (tests): that motion at T guest seconds after the start, as if
   // the mouse were taken (no window or pointer needed)
@@ -3195,6 +3296,8 @@ void MenuApplyGame()
                  std::clamp(Get(TOUCH_SIZE), 75, 110));
   }
   autosave::Poll();
+  mouse::s_menu_open.store(s_mode == Mode::Open, std::memory_order_relaxed);
+  ControllerLight();
   MenuApplyPicture();
 #ifdef SKIES_STANDALONE_AURORA
   if (!VideoSurfaceSize(nullptr, nullptr))
@@ -3833,14 +3936,61 @@ void Draw(float scale)
     case Option::DeckTuning:
       return {"Steam Deck tuning", v.deck_tuning ? "On" : "Off",
               "Steadier sound, faster battle loading. 60 fps can drop to 30 for a while. From the next start."};
+    case Option::LightBrightness:
+      if (!v.pad_has_led)
+        return {"Light brightness", "No RGB LED",
+                "Needs a controller with an RGB light (such as DualShock 4 or DualSense)."};
+      return {"Light brightness", std::to_string(v.light_brightness) + "%",
+              "Brightness of the controller light."};
+    case Option::MenuLight:
+    {
+      if (!v.pad_has_led)
+        return {"Menu light", "No RGB LED",
+                "Needs a controller with an RGB light (such as DualShock 4 or DualSense)."};
+      static constexpr const char* names[] = {"Keep", "Dim", "Off"};
+      return {"Menu light", names[v.menu_light], "Controller light while this menu is open."};
+    }
+    case Option::LowHpLight:
+      if (!v.pad_has_led)
+        return {"Low HP light", "No RGB LED",
+                "Needs a controller with an RGB light (such as DualShock 4 or DualSense)."};
+      return {"Low HP light", v.low_hp_light ? "On" : "Off",
+              "Pulse red in battle when a party member is at 25% HP or lower."};
+    case Option::FieldLight:
+    {
+      if (!v.pad_has_led)
+        return {"Field light", "No RGB LED",
+                "Needs a controller with an RGB light (such as DualShock 4 or DualSense)."};
+      static constexpr const char* names[] = {"Original", "Sky", "Red", "Amber", "Green", "Purple", "Silver"};
+      return {"Field light", names[v.field_light],
+              "Field colour (and Fixed colour) when Controller light is enabled."};
+    }
+    case Option::WorldMapLight:
+    {
+      if (!v.pad_has_led)
+        return {"World map light", "No RGB LED",
+                "Needs a controller with an RGB light (such as DualShock 4 or DualSense)."};
+      static constexpr const char* names[] = {"Original", "Blue", "Red", "Amber", "Green", "Purple", "Silver"};
+      return {"World map light", names[v.world_map_light],
+              "World map colour when Controller light is enabled."};
+    }
     case Option::BattleLight:
     {
+      if (!v.pad_has_led)
+        return {"Battle light", "No RGB LED",
+                "Needs a controller with an RGB light (such as DualShock 4 or DualSense)."};
       static constexpr const char* names[] = {"Original", "Red", "Amber", "Green"};
       return {"Battle light", names[v.battle_light], "Battle colour when Controller light is enabled."};
     }
     case Option::ControllerLight:
-      return {"Controller light", v.controller_light ? "By the game" : "Off",
-              "The light on your controller is blue in the field and changes colour in battle."};
+    {
+      if (!v.pad_has_led)
+        return {"Controller light", "No RGB LED",
+                "Needs a controller with an RGB light (such as DualShock 4 or DualSense)."};
+      static constexpr const char* names[] = {"Off", "By the game", "Fixed (Field)"};
+      return {"Controller light", names[v.controller_light],
+              "By the game changes colour by area; Fixed (Field) keeps the Field light colour everywhere."};
+    }
     case Option::Rumble:
       return {"Rumble", v.rumble ? "On" : "Off", "Controller vibration."};
     case Option::TouchControls:
