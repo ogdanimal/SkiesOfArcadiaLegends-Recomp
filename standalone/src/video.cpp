@@ -304,12 +304,18 @@ void UpdateSurfaceSize()
   s_surface_height.store(h, std::memory_order_relaxed);
 }
 
+#if defined(_WIN32)
+bool s_messages_due = false;  // the window's messages, read by VideoLoop (this thread only)
+#endif
 // The window's events, polled by the present where it would (fork 0046), under the input lock. Not waited for:
 // the game's thread can hold it while it waits for room in this thread's queue (VideoFrameEnd's menu), so a busy
 // lock skips this poll and the next present's takes them. The same while SDL looks for controllers: a new one is
 // opened here, which would wait for it
 void PollEvents()
 {
+#if defined(_WIN32)
+  s_messages_due = true;
+#endif
   std::unique_lock lock(s_input_mutex, std::try_to_lock);
   if (!lock.owns_lock())
     return;
@@ -405,63 +411,141 @@ void ParseCommands(const u8* data, u32 size);
 // waiting), and making it (below, after the frame ends)
 std::chrono::steady_clock::time_point DisplayDue();
 void DisplayTick();
+#ifdef SKIES_STANDALONE_AURORA
+SDL_Window* MainWindow();
+#endif
+
+// One turn of the video thread: the picture that is due, then the next item, waited for until UNTIL at most (max: as
+// long as it takes). False: the game's thread is done
+bool VideoStep(std::chrono::steady_clock::time_point until)
+{
+  VideoItem item;
+  DisplayTick();
+  if (s_spin_now.load(std::memory_order_relaxed))
+  {
+    // Polling for the next item, at most a while (the game may be loading or quitting)
+    const auto spin = std::min({std::chrono::steady_clock::now() + std::chrono::milliseconds(50), DisplayDue(), until});
+    while (s_posted_count.load(std::memory_order_acquire) == s_taken &&
+           std::chrono::steady_clock::now() < spin)
+      std::this_thread::yield();
+  }
+  {
+    std::unique_lock lock(s_queue_mutex);
+    const auto due = std::min(DisplayDue(), until);
+    if (due == std::chrono::steady_clock::time_point::max())
+    {
+      s_queue_items.wait(lock, [] { return !s_queue.empty(); });
+    }
+    else if (!s_queue_items.wait_until(lock, due, [] { return !s_queue.empty(); }))
+    {
+      return true;  // the next picture is due: made at the top
+    }
+    item = std::move(s_queue.front());
+    s_queue.pop_front();
+    s_queued_bytes -= item.bytes.size();
+    ++s_taken;
+  }
+  if (!item.stop)
+  {
+    const auto start = std::chrono::steady_clock::now();
+    const auto presenting = VideoPresentTime();
+    if (!item.bytes.empty())
+      ParseCommands(item.bytes.data(), static_cast<u32>(item.bytes.size()));
+    else if (item.work)
+      item.work();
+    s_busy_ns.fetch_add(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                            std::chrono::steady_clock::now() - start - (VideoPresentTime() - presenting))
+                            .count(),
+                        std::memory_order_relaxed);
+  }
+  {
+    std::lock_guard lock(s_queue_mutex);
+    if (item.bytes.capacity() != 0)
+    {
+      item.bytes.clear();
+      s_spare_buffers.push_back(std::move(item.bytes));
+    }
+    ++s_done;
+  }
+  s_queue_done.notify_all();
+  return !item.stop;
+}
+
+#if defined(_WIN32) && defined(SKIES_STANDALONE_AURORA)
+// While the player holds the title bar or an edge of the window, or has its menu open, Windows reads the window's
+// messages in a loop of its own, and SDL's call returns only when they let go. In the present, as elsewhere, that held
+// the pictures and, over the input lock and the wait for the last picture, the game and its sound too. So on Windows the
+// messages are read here, between two items, where nothing is half done, and a timer (window_timer_win.cpp), which
+// Windows runs in that loop too, does the video thread's work meanwhile. SKIES_WINDOW_HOLD=0: as before
+bool s_reading = false;     // inside SDL_PumpEvents below, and not in a step of the timer's
+bool s_loop_ended = false;  // the game's thread ended in such a step
+std::chrono::steady_clock::time_point s_reading_since{};
+std::unique_lock<std::recursive_mutex> s_reading_lock;
+
+// The timer's, on this thread
+void StepsWhileHeld()
+{
+  using namespace std::chrono;
+  const auto now = steady_clock::now();
+  // (it also comes among ordinary messages, which take microseconds)
+  if (!s_reading || s_loop_ended || now - s_reading_since < milliseconds(5))
+    return;
+  s_reading = false;
+  // The presents in these steps handle SDL's events, but must not take the messages Windows' loop waits for
+  SDL_SetHint(SDL_HINT_WINDOWS_ENABLE_MESSAGELOOP, "0");
+  if (s_reading_lock.owns_lock())
+    s_reading_lock.unlock();
+  const auto until = now + milliseconds(10);
+  while (!s_loop_ended && steady_clock::now() < until)
+    s_loop_ended = !VideoStep(until);
+  s_reading = true;
+}
+
+void ReadWindowMessages()
+{
+  // (a busy lock: the next item's turn. Not waited for, as in PollEvents)
+  s_reading_lock = std::unique_lock(s_input_mutex, std::try_to_lock);
+  if (!s_reading_lock.owns_lock())
+    return;
+  s_messages_due = false;
+  SDL_SetHint(SDL_HINT_WINDOWS_ENABLE_MESSAGELOOP, "1");
+  s_reading_since = std::chrono::steady_clock::now();
+  s_reading = true;
+  SDL_PumpEvents();
+  s_reading = false;
+  SDL_SetHint(SDL_HINT_WINDOWS_ENABLE_MESSAGELOOP, "0");
+  if (s_reading_lock.owns_lock())
+    s_reading_lock.unlock();
+  const auto took = std::chrono::steady_clock::now() - s_reading_since;
+  if (took > std::chrono::milliseconds(100))
+    Log("[video] Windows held the window's messages for %.1f s\n", std::chrono::duration<double>(took).count());
+}
+#endif
 
 // The video thread until the game's thread is done
 void VideoLoop()
 {
-  for (;;)
+  constexpr auto forever = std::chrono::steady_clock::time_point::max();
+#if defined(_WIN32) && defined(SKIES_STANDALONE_AURORA)
+  const char* const hold = std::getenv("SKIES_WINDOW_HOLD");
+  SDL_Window* const window = MainWindow();
+  void* const handle =
+      window ? SDL_GetPointerProperty(SDL_GetWindowProperties(window), SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr) : nullptr;
+  if ((!hold || hold[0] != '0') && handle && WindowTimerStart(handle, StepsWhileHeld))
   {
-    VideoItem item;
-    DisplayTick();
-    if (s_spin_now.load(std::memory_order_relaxed))
+    SDL_SetHint(SDL_HINT_WINDOWS_ENABLE_MESSAGELOOP, "0");
+    while (!s_loop_ended && VideoStep(forever))
     {
-      // Polling for the next item, at most a while (the game may be loading or quitting)
-      const auto until = std::min(std::chrono::steady_clock::now() + std::chrono::milliseconds(50), DisplayDue());
-      while (s_posted_count.load(std::memory_order_acquire) == s_taken &&
-             std::chrono::steady_clock::now() < until)
-        std::this_thread::yield();
+      if (s_messages_due)
+        ReadWindowMessages();
     }
-    {
-      std::unique_lock lock(s_queue_mutex);
-      const auto due = DisplayDue();
-      if (due == std::chrono::steady_clock::time_point::max())
-      {
-        s_queue_items.wait(lock, [] { return !s_queue.empty(); });
-      }
-      else if (!s_queue_items.wait_until(lock, due, [] { return !s_queue.empty(); }))
-      {
-        continue;  // the next picture is due: made at the top
-      }
-      item = std::move(s_queue.front());
-      s_queue.pop_front();
-      s_queued_bytes -= item.bytes.size();
-      ++s_taken;
-    }
-    if (!item.stop)
-    {
-      const auto start = std::chrono::steady_clock::now();
-      const auto presenting = VideoPresentTime();
-      if (!item.bytes.empty())
-        ParseCommands(item.bytes.data(), static_cast<u32>(item.bytes.size()));
-      else if (item.work)
-        item.work();
-      s_busy_ns.fetch_add(std::chrono::duration_cast<std::chrono::nanoseconds>(
-                              std::chrono::steady_clock::now() - start - (VideoPresentTime() - presenting))
-                              .count(),
-                          std::memory_order_relaxed);
-    }
-    {
-      std::lock_guard lock(s_queue_mutex);
-      if (item.bytes.capacity() != 0)
-      {
-        item.bytes.clear();
-        s_spare_buffers.push_back(std::move(item.bytes));
-      }
-      ++s_done;
-    }
-    s_queue_done.notify_all();
-    if (item.stop)
-      return;
+    WindowTimerStop(handle);
+    SDL_SetHint(SDL_HINT_WINDOWS_ENABLE_MESSAGELOOP, "1");
+    return;
+  }
+#endif
+  while (VideoStep(forever))
+  {
   }
 }
 

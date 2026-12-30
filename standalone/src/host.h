@@ -413,6 +413,12 @@ void VideoCommands(const u8* data, u32 size, bool reads_ram = true);
 // The game's run on its own thread, this one (the main thread) the video thread until it ends
 // (main.cpp); at once on this thread with SKIES_VIDEO_THREAD=0 or headless.
 void VideoRun(const std::function<void()>& game);
+#if defined(_WIN32)
+// window_timer_win.cpp: TICK about every 16 ms on the window's thread, whenever anybody reads its messages there, Windows'
+// own loops (a window being moved or sized, its menu) included
+bool WindowTimerStart(void* window, void (*tick)());
+void WindowTimerStop(void* window);
+#endif
 // Host work for the video thread, in order with the GX stream (at once without one); VideoSync
 // waits until it is done.
 void VideoPost(std::function<void()> work);

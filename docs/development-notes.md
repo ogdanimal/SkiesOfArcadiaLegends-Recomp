@@ -5652,6 +5652,15 @@ Before, the game said "Saving completed." although the file never reached the di
 - `game` near 100% with a speed below 1x: the processor, with the game's own work. `pictures` near 100%, or long waits: the processor, with our drawing.
 - `present` up, and much slower at 4x than at 1x: the graphics card or its driver.
 
+## The window held with the mouse stopped the game (Windows, 2026-12-29)
+- While the title bar or an edge is held, or the window's menu is open, Windows reads the window's messages in a loop of its own, and SDL's call returns only
+  when the player lets go. We made that call inside the present, with the input lock held: the game waited for the lock within one field, its sound ran dry
+  40 to 90 ms later. In a player's log: 0.58x for 5 s, "present" 49 %, "waits for pictures" 0.
+- Giving the lock back is not enough: the game may be only one picture ahead of the video thread and would stop there.
+- Now `VideoLoop` reads the messages between two items (`ReadWindowMessages`), and a timer on the window (`window_timer_win.cpp`), which Windows should run in its
+  own loop too, does the video thread's work meanwhile (`StepsWhileHeld`). The presents in it leave Windows' messages alone (`SDL_WINDOWS_ENABLE_MESSAGELOOP`).
+- `SKIES_WINDOW_HOLD=0`: as before. The log says `Windows held the window's messages for 3.6 s`. Linux has no such loop; macOS perhaps for an edge. **[not run]**
+
 ## Sound on a computer that is only just fast enough (2026-12-29)
 - A player's v0.95.5 log (i7-3770, no FMA; "audio cutouts"): in 44 minutes the pictures came late 32 times by 43 to 196 ms for eight in a row, half of them
   under 64 ms. 40 ms of sound are kept ready (Android 60). The log doesn't show the holes in the sound themselves: a shorter stop is heard and not logged, a
