@@ -398,6 +398,7 @@ struct Values
   int touch_size = 100;
   int auto_save = 10;
   bool dc_music_installed = false;  // the Dreamcast disc's music is imported (dreamcast.cpp)
+  bool pad_has_led = false;         // a connected controller has an RGB LED (DualShock 4 / DualSense / ...)
   bool uncensor_available = false;  // the running game has converted uncensored files
   int music = 0;                    // 1 = the Dreamcast music
   int uncensored = 0;
@@ -718,6 +719,7 @@ Values ReadValues()
   values.world_map_light = std::clamp(Get(WORLD_MAP_LIGHT), 0, 6);
   values.battle_light = std::clamp(Get(BATTLE_LIGHT), 0, 3);
   values.controller_light = std::clamp(Get(CONTROLLER_LIGHT), 0, 2);
+  values.pad_has_led = VideoPadHasLED();
   values.touch = std::clamp(Get(TOUCH_CONTROLS), 0, 2);
   values.touch_opacity = std::clamp(Get(TOUCH_OPACITY), 25, 100);
   values.touch_size = std::clamp(Get(TOUCH_SIZE), 75, 110);
@@ -1061,25 +1063,32 @@ void Change(Option option, int direction, bool wrap)
     v.deck_tuning = !v.deck_tuning;
     break;
   case Option::LightBrightness:
-    v.light_brightness = Step(LIGHT_BRIGHTNESSES, v.light_brightness, direction, wrap);
+    if (v.pad_has_led)
+      v.light_brightness = Step(LIGHT_BRIGHTNESSES, v.light_brightness, direction, wrap);
     break;
   case Option::MenuLight:
-    v.menu_light = Step(MENU_LIGHTS, v.menu_light, direction, wrap);
+    if (v.pad_has_led)
+      v.menu_light = Step(MENU_LIGHTS, v.menu_light, direction, wrap);
     break;
   case Option::LowHpLight:
-    v.low_hp_light = v.low_hp_light ? 0 : 1;
+    if (v.pad_has_led)
+      v.low_hp_light = v.low_hp_light ? 0 : 1;
     break;
   case Option::FieldLight:
-    v.field_light = Step(FIELD_LIGHTS, v.field_light, direction, wrap);
+    if (v.pad_has_led)
+      v.field_light = Step(FIELD_LIGHTS, v.field_light, direction, wrap);
     break;
   case Option::WorldMapLight:
-    v.world_map_light = Step(WORLD_MAP_LIGHTS, v.world_map_light, direction, wrap);
+    if (v.pad_has_led)
+      v.world_map_light = Step(WORLD_MAP_LIGHTS, v.world_map_light, direction, wrap);
     break;
   case Option::BattleLight:
-    v.battle_light = Step(BATTLE_LIGHTS, v.battle_light, direction, wrap);
+    if (v.pad_has_led)
+      v.battle_light = Step(BATTLE_LIGHTS, v.battle_light, direction, wrap);
     break;
   case Option::ControllerLight:
-    v.controller_light = Step(CONTROLLER_LIGHTS, v.controller_light, direction, wrap);
+    if (v.pad_has_led)
+      v.controller_light = Step(CONTROLLER_LIGHTS, v.controller_light, direction, wrap);
     break;
   case Option::Rumble:
     v.rumble = v.rumble ? 0 : 1;
@@ -3852,35 +3861,56 @@ void Draw(float scale)
       return {"Steam Deck tuning", v.deck_tuning ? "On" : "Off",
               "Steadier sound, faster battle loading. 60 fps can drop to 30 for a while. From the next start."};
     case Option::LightBrightness:
+      if (!v.pad_has_led)
+        return {"Light brightness", "No RGB LED",
+                "Needs a controller with an RGB light (such as DualShock 4 or DualSense)."};
       return {"Light brightness", std::to_string(v.light_brightness) + "%",
               "Brightness of the controller light."};
     case Option::MenuLight:
     {
+      if (!v.pad_has_led)
+        return {"Menu light", "No RGB LED",
+                "Needs a controller with an RGB light (such as DualShock 4 or DualSense)."};
       static constexpr const char* names[] = {"Keep", "Dim", "Off"};
       return {"Menu light", names[v.menu_light], "Controller light while this menu is open."};
     }
     case Option::LowHpLight:
+      if (!v.pad_has_led)
+        return {"Low HP light", "No RGB LED",
+                "Needs a controller with an RGB light (such as DualShock 4 or DualSense)."};
       return {"Low HP light", v.low_hp_light ? "On" : "Off",
               "Pulse red in battle when a party member is at 25% HP or lower."};
     case Option::FieldLight:
     {
+      if (!v.pad_has_led)
+        return {"Field light", "No RGB LED",
+                "Needs a controller with an RGB light (such as DualShock 4 or DualSense)."};
       static constexpr const char* names[] = {"Original", "Sky", "Red", "Amber", "Green", "Purple", "Silver"};
       return {"Field light", names[v.field_light],
               "Field colour (and Fixed colour) when Controller light is enabled."};
     }
     case Option::WorldMapLight:
     {
+      if (!v.pad_has_led)
+        return {"World map light", "No RGB LED",
+                "Needs a controller with an RGB light (such as DualShock 4 or DualSense)."};
       static constexpr const char* names[] = {"Original", "Blue", "Red", "Amber", "Green", "Purple", "Silver"};
       return {"World map light", names[v.world_map_light],
               "World map colour when Controller light is enabled."};
     }
     case Option::BattleLight:
     {
+      if (!v.pad_has_led)
+        return {"Battle light", "No RGB LED",
+                "Needs a controller with an RGB light (such as DualShock 4 or DualSense)."};
       static constexpr const char* names[] = {"Original", "Red", "Amber", "Green"};
       return {"Battle light", names[v.battle_light], "Battle colour when Controller light is enabled."};
     }
     case Option::ControllerLight:
     {
+      if (!v.pad_has_led)
+        return {"Controller light", "No RGB LED",
+                "Needs a controller with an RGB light (such as DualShock 4 or DualSense)."};
       static constexpr const char* names[] = {"Off", "By the game", "Fixed"};
       return {"Controller light", names[v.controller_light],
               "By the game changes colour by area; Fixed keeps Field light everywhere."};

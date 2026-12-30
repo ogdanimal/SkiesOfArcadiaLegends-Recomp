@@ -3568,6 +3568,22 @@ void VideoPadRead(u16 buttons[4], s8 sticks[4][4], u8 triggers[4][2], bool conne
 #endif
 }
 
+bool VideoPadHasLED()
+{
+#ifdef SKIES_STANDALONE_AURORA
+  if (!s_active)
+    return false;
+  const auto input = VideoInputLock();
+  std::lock_guard pads(s_pad_mutex);
+  for (u32 port = 0; port < 4; ++port)
+  {
+    if (PADHasLED(port))
+      return true;
+  }
+#endif
+  return false;
+}
+
 void VideoPadColor(u8 red, u8 green, u8 blue)
 {
 #ifdef SKIES_STANDALONE_AURORA
