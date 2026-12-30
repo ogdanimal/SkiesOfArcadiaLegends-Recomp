@@ -19,6 +19,7 @@ A new choice of letters, more item drops if you want them, and cleaner pictures 
 
 ## Picture
 
+- **Temple of Pyrynn:** the floor no longer turns black in one scene. Thanks to Cawl87 for the report ([#19](https://github.com/ogdanimal/SkiesOfArcadiaLegends-Recomp/issues/19)).
 - **Widescreen:** in more than ten cutscene shots, the scenery stopped before the edge of the picture. Now it goes all the way.
 - **Rixis:** the rock around the ruins no longer vanishes.
 - **Android:** the first fight no longer starts with parts of the picture missing for a moment.
