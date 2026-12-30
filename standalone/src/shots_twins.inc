@@ -1,6 +1,6 @@
     // {map, shot, object, {place}, {size}, parts}: a piece of the set drawn once more, with this place and size. parts:
     // "0+3+7-9" in the order of the walk, or nullptr = all. Only for shots somebody has looked at: which set ends too early
-    // can't be calculated. Each of these shots needs its line in shots_wide.inc, as the game frames it.
+    // can't be calculated. A shot the game itself frames (patches/game) needs its line in shots_wide.inc too.
     // Calculated from the disc's files; the same on the three discs. Seen on a device (USA): the throne hall, the item shop.
     {2, 0x6C4DA063, 23410, {0.0f, 0.0f, 25.0f}, {1.0f, 1.0f, -1.0f}, "2"},  // me002a: living room, right
     {2, 0xE6C26BF1, 23410, {193.0f, 0.0f, 0.0f}, {-1.0f, 1.0f, 1.0f}, "2"},  // me002a: the same room, left
@@ -15,4 +15,5 @@
     {230, 0xAE9A2C00, 100, {0.0f, -0.17f, 351.4f}, {1.002f, 1.002f, 1.0f}, nullptr},  // me230a: throne hall, left
     {230, 0xB34AA063, 100, {0.0f, -0.17f, 351.4f}, {1.002f, 1.002f, 1.0f}, nullptr},  // me230a: throne hall, left
     {230, 0xCA2B8BA8, 100, {0.0f, -0.17f, 351.4f}, {1.002f, 1.002f, 1.0f}, nullptr},  // me230a: throne hall, left
+    {230, 0xF5F97887, 100, {0.0f, -0.17f, 351.4f}, {1.002f, 1.002f, 1.0f}, nullptr},  // me230a: throne hall, left
     {253, 0xA6C311B4, 100, {0.0f, 0.0f, -90.18f}, {1.004f, 1.0f, -1.004f}, "11+48+53+54+58+59"},  // me253a: stands, left
