@@ -209,6 +209,7 @@ in the decomp's `docs/camera.md`. B + X + Start held for half a second is the ga
 | `TextFont` | the letters' font: 0 the game's, 1 Clean, 2 Book, 3 Round (0); the new engine only | `sharp_text.cpp` (*Text font*, at the end) |
 | `DreamcastMusic` | 1 = the Dreamcast music, 0 = GameCube (0); needs the import | `Core/SkiesMusic.cpp` (*Dreamcast music*) |
 | `DeckTuning` | 1 = the Steam Deck tuning where it applies, 0 = off (1); at the next start | `standalone/src/deck_profile.cpp` (*Steam Deck tuning*) |
+| `MuteInBackground` | new engine, desktop: 1 = mute audio while the game window is unfocused, 0 = off (0) | `menu.cpp` `MenuVolume` |
 | `Uncensored` | 1 = the Japanese Dreamcast models and textures, 0 = the GameCube's (0); needs the Eternal Arcadia import; per file from its next load | `DiscIO/SkiesUncensor.cpp` (*Uncensored*) |
 
 The bindings and the `Menu` / `Invincible` hotkeys are in `Config/GCPadNew.ini` (`[GCPad1]`,

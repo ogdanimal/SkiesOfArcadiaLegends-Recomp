@@ -3018,6 +3018,7 @@ Hotkeys ReadHotkeys()
   static bool s_watching = false;
   if (!s_watching)
     s_watching = SDL_AddEventWatch(MenuKeyWatch, nullptr);
+    s_window_focused.store(SDL_GetKeyboardFocus() != nullptr, std::memory_order_relaxed);
   // Esc and Android's Back key (SDL's AC_BACK) count through MenuKeyWatch's latch only, once per press; a
   // gesture Back comes through MenuRequestBack
   int count = 0;
@@ -3359,14 +3360,36 @@ void MenuFilterPad(PadStatus& pad)
 #ifdef SKIES_STANDALONE_AURORA
     if (f1 && !InputKeyBound(SDL_SCANCODE_F1) && !StateDirectory().empty())
       StateRequestSave(SlotPath(s_save_slot), "Saved to slot " + std::to_string(s_save_slot));
-    if (f2 && !InputKeyBound(SDL_SCANCODE_F2) && !StateDirectory().empty())
+    if (f2 && !g_state_request && !InputKeyBound(SDL_SCANCODE_F2) &&
+        InputHotkeyKey(1) != SDL_SCANCODE_F2 && !StateDirectory().empty())
     {
+      static int s_f2_confirm_slot = 0;
+      static Clock::time_point s_f2_confirm_until{};
       const std::string path = SlotPath(s_save_slot);
       std::error_code ec;
-      if (std::filesystem::exists(path, ec))
-        StateRequestLoad(path, "Loaded slot " + std::to_string(s_save_slot));
-      else
+      if (!std::filesystem::exists(path, ec))
+      {
+        s_f2_confirm_slot = 0;
         MenuMessage("No save in slot " + std::to_string(s_save_slot), 2000);
+      }
+      else
+      {
+        const auto now = Clock::now();
+        if (s_f2_confirm_slot == s_save_slot && now <= s_f2_confirm_until)
+        {
+          s_f2_confirm_slot = 0;
+          StateRequestLoad(path, "Loaded slot " + std::to_string(s_save_slot));
+        }
+        else
+        {
+          s_f2_confirm_slot = s_save_slot;
+          s_f2_confirm_until = now + std::chrono::seconds(3);
+          const std::string stamp = SlotTime(s_save_slot);
+          MenuMessage("Press F2 again to load slot " + std::to_string(s_save_slot) +
+                          (stamp.empty() ? "" : " (" + stamp + ")"),
+                      3000);
+        }
+      }
     }
 #endif
     pad = FilterClosed(pad);
