@@ -25,7 +25,7 @@
     "skin.c", "pieces.c", "shards.S", "search.c",
     "late_tasks.S", "farthest.S", "trees.c",
     "behind.S", "shots.S",
-    "left_out.S", "again.S"
+    "left_out.S", "again.S", "idle.S"
   ],
   "symbols": {
     "FontIsReady": "0x801E34AC",
@@ -68,9 +68,19 @@
     "map_id": "0x80311AC4",
     "player_actor": "0x80347450",
     "event_runs": "0x80347444",
-    "script_data": "0x8030CEA0"
+    "script_data": "0x8030CEA0",
+    "walk_kind": "0x80346A50",
+    "all_see_through": "0x80347EDC",
+    "strip_or": "0x80347EE4",
+    "strip_and": "0x80347EE8",
+    "draw_state": "0x80347EEC",
+    "strips_sent": "0x80347EF0",
+    "strips_begin": "0x8029CA58"
   },
   "redirect_sites": [
+    {"sites": ["0x802873EC", "0x80287C48", "0x802890D8", "0x8028AB78", "0x802A1194", "0x802A61B8", "0x802A76B4", "0x802A7FD4"], "target": "fn_80288C68", "to": "ws_model_idle", "why": "the eight functions that draw a model: a model outside the picture is left out, a little later at the edges while the camera turns in the 60 fps mode (widescreen.c, ws_edge), and one that has no strip for this walk (idle.S, ws66)"},
+    {"sites": ["0x80230FF0", "0x802AC36C"], "target": "fn_80288C68", "to": "ws_model_outside", "why": "the storm and the silhouettes: a model outside the picture is left out (ws_edge), as before ws66"},
+    {"sites": ["0x80231028", "0x802AC41C"], "target": "fn_8029CA58", "to": "ws_model_other", "why": "the storm and the silhouettes, right before they send strips: these don't count for ws66's test word (idle.S)"},
     {
       "sites": [
         "0x8015E7D8", "0x8015EACC"
@@ -577,7 +587,6 @@
   ],
   "redirect_calls": [
     {"target": "fn_80230920", "to": "ws_uv_scroll", "why": "the strips of this chunk drawn so far read before its texture coordinates move in place (uv_scroll.S, ws58)"},
-    {"target": "fn_80288C68", "to": "ws_model_outside", "why": "a model outside the picture is left out: a little later at the edges while the camera turns in the 60 fps mode (widescreen.c, ws_edge)"},
     {
       "target": "njSetScreen",
       "to": "cs_set_screen",

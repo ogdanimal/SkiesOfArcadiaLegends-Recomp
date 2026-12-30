@@ -44,7 +44,7 @@ extern float ws_step;          /* the same */
 
 /* farthest.S: looks for a list's farthest vertex and keeps the distance in the list's end word */
 extern float ws_farthest(u32 *list, u32 *end, float zero);
-/* trees.c; the last word: 1 = look for it anew each time (tests) */
+/* trees.c; the last word: 3 = look for it once; else anew each time (ws66) */
 extern volatile struct {
   u32 off, left_out, asked, wrong, farthest_off;
 } ws_trees;
@@ -96,7 +96,7 @@ static u32 ws_node_beyond(u32 *const list) {
       end += (*end & 0xFF) == 0 ? 1 : (*end >> 16) + 1;
     if (list == SHAPE_BUFFER)
       *end = 0xFF;
-    reach = (*end >> 16) != 0 && ws_trees.farthest_off != 1 ? *(const float *)end : ws_farthest(list, end, 0.0f);
+    reach = (*end >> 16) != 0 && ws_trees.farthest_off == 3 ? *(const float *)end : ws_farthest(list, end, 0.0f);
   }
   /* never less than the matrix stretches a length, squared */
   for (i = 0; i < 3; i++) {

@@ -42,6 +42,10 @@ SECTIONS
     KEEP(*(.late_bss_ws56))
     /* ws59: skin.c's. */
     KEEP(*(.late_bss_ws59))
+    /* idle.S's switch and counters, at a fixed address for tests (ws66; free before, so 0 in an older build's save state). */
+    . = 0x80002E40;
+    KEEP(*(.late_bss_ws66))
+    ASSERT(. <= 0x80002E60, "patch data runs into ws_trees at 0x80002E60")
     /* trees.c's switches and counters, at a fixed address for tests (ws62; free before, so 0 in an older build's save
      * state). */
     . = 0x80002E60;
@@ -91,6 +95,15 @@ SECTIONS
    * those back. Since ws32 the stubs (cutscene.S's ".trkcave_stubs") are pinned where ws29-ws31
    * had them, 0x26F4 into the area on every disc, after the code of the sources before them, so
    * code before them can shrink. */
+  /* ws66: an eighth code area, 0x80253380-0x80253560 (0x1E0 bytes), right before the sixth: the rest of MetroTRK's main loop and
+   * the start of its event queue (TRKNubMainLoop from 0x34 on, TRKDestructEvent, TRKConstructEvent, TRKPostEvent). Only
+   * MetroTRK's own code reaches them, which runs only with a debugger (checked on the three discs: no other branch, no pointer,
+   * no other address made in code). */
+  .trkcave7 0x80253380 : {
+    /* idle.S */
+    *(.trkcave7)
+  }
+  ASSERT(. <= 0x80253560, "code doesn't fit in the eighth area (0x80253380-0x80253560)")
   /* ws61: a sixth code area, 0x80253560-0x802537EC (0x28C bytes): MetroTRK's event queue, welcome, end and start
    * (TRKGetNextEvent through TRKInitializeNub), right before the fourth. Only TRKNubMainLoop and TRK_main call them
    * (checked on the three discs: no other branch, no pointer). An area of its own, so the fourth one's code stays where
@@ -199,7 +212,9 @@ SECTIONS
     *(.trkcave6_trees)
     *(.trkcave6_trees_rodata)
     *trees.c.o(.rodata .rodata.*)
-    /* left_out.S, ws63 */
+    /* left_out.S, ws63: where it was, whatever trees.c's length (ws66) */
+    ASSERT(. <= ADDR(.trkcave6) + 0x618, "code runs into left_out.S")
+    . = ADDR(.trkcave6) + 0x618;
     *(.trkcave6_asks)
   }
   ASSERT(. <= 0x80263350, "code doesn't fit in the seventh area (0x80262C00-0x80263350)")

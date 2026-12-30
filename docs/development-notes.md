@@ -6482,3 +6482,13 @@ imitated there: `MODERNGEKKO_NO_FMA3=1`, and FMA and AVX2 off in glibc. Medians.
 - **Credits:** they roll 1.25 a picture there, and each picture stays for 153 pictures, not 197. 215 seconds with us, 258 on a European console, 269 in America. Four words.
 - **Two attacks at battle speed:** Blue Rogues and Prophecy have actions of their own, which `qol_special_action` didn't know. Their picture ran at 2x to 4x under a sound at normal speed (Prophecy's is 29 s long). They play at normal speed now, as every special attack.
 - Tests: the same way with the stick held for 5 s, Europe against America; Prophecy (and Blue Rogues) at 4x, the order held in Vyse's record by `SKIES_POKE`, with `80002BDC` = 1 all the time. **[run]**, Thor: half a second of walking 30.4 before, 25.3 now, in America 25.3, also with an old quick save; the word is 1 through both attacks and in the ordinary special attacks, 0 else. **[not run]:** the credits.
+
+## Models that would draw nothing (ws66, 2026-12-29)
+- Read in SoALDecomp: the game walks most things twice, once for the see-through strips and once for the solid ones. Nine of ten models have one kind only. In the other walk all their corners are moved and
+  their textures and materials set, and then every strip is stepped over. The game can mark a whole thing as "nothing see-through", but the switch for that seems never to be set.
+- `idle.S` stands in for the picture test of the eight functions that draw a model. It looks through the strip list up to the first strip this walk draws; if there is none, the model is left out. Nothing is
+  remembered, so nothing can be stale. The parts are counted as before, so the pictures in between find their partners.
+- Always drawn as before: a model without strips (its corners may be for the next one), one with a stored strip list (leaving it out would make the game read from a wrong address), all while strips are made see-through.
+- **[calculated]**, the look already taken off: 9 to 11.5 % of the drawing's cycles in dungeons, 6 to 10.5 % in fights, about 3 % in town and on the world map, none in a ship battle. 21 saved moments: every strip, corner and visible
+  register the same. All model files of the three discs: no strip needs corners from a model that is left out.
+- Tests: `80002E40` 1 = as before, 2 = judge (`80002E4C` has to stay 0). **ws62's two parts are off now** (on a phone 1.9 % on the world map in flight, nothing in a fight); 3 at `80002E60` and `80002E70` turns them on. **[not built, not run]**

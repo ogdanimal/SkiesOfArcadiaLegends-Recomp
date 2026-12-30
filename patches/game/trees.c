@@ -44,10 +44,11 @@ extern struct {
 extern volatile float ws_edge; /* the same */
 
 /* At 0x80002E60, all 0 in a save state of an older build.
- * off: 1 = every part is asked, as the game does it. 2 = for tests: each thing is judged, but drawn all the same, and wrong
+ * off: 0 and 1 = every part is asked, as the game does it (0 was "on" in ws62 to ws65: on a phone it gave less than 2 % of the
+ * cycles on the world map). 3 = on. 2 = for tests: each thing is judged, but drawn all the same, and wrong
  * counts those judged to be outside that sent a strip or that have another number of parts than counted here (it has to
  * stay 0).
- * farthest_off: 1 = skin.c looks for a list's farthest vertex anew each time. */
+ * farthest_off: 0 and 1 = skin.c looks for a list's farthest vertex anew each time. 3 = once (0 meant that before ws66). */
 __attribute__((section(".late_bss_ws62"), used)) volatile struct {
   u32 off, left_out, asked, wrong, farthest_off;
 } ws_trees;
@@ -113,7 +114,7 @@ int ws_tree(const Node *tree, int (*draw)(const Model *)) {
   reach.parts = 0;
   reach.last = 0;
   /* only while the draw state asks for the game's test */
-  if (off != 1 && (*(volatile u32 *)0x80347EEC & 0x100) && ws_reach(tree, 0.0f, 1.0f, &reach) && reach.parts > 1) {
+  if (off >= 2 && (*(volatile u32 *)0x80347EEC & 0x100) && ws_reach(tree, 0.0f, 1.0f, &reach) && reach.parts > 1) {
     const float *const m = *(const float *const *)0x80347EB4; /* the thing's matrix, object to view */
     const u32 task = ws_part.task, count = ws_part.count, part = ws_part.part;
     const void *const model = ws_part.model;
@@ -142,7 +143,7 @@ int ws_tree(const Node *tree, int (*draw)(const Model *)) {
     ws_trees.asked++;
     outside = ws_model_outside(&whole); /* it counted one: now as many as the thing has */
     counted = *(volatile u32 *)&ws_edge != 0 ? ws_part.count + reach.parts - 1 : count; /* 0: nobody counts */
-    if (outside && off != 2) {
+    if (outside && off == 3) {
       if (*(volatile u32 *)&ws_edge != 0) {
         ws_part.count = counted;
         ws_part.part = counted | 0x80000000u;
