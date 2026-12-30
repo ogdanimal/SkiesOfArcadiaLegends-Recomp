@@ -6496,9 +6496,9 @@ imitated there: `MODERNGEKKO_NO_FMA3=1`, and FMA and AVX2 off in glibc. Medians.
 - Always drawn as before: a model without strips (its corners may be for the next one), one with a stored strip list (leaving it out would make the game read from a wrong address), all while strips are made see-through.
 - **[calculated]**, the look already taken off: 9 to 11.5 % of the drawing's cycles in dungeons, 6 to 10.5 % in fights, about 3 % in town and on the world map, none in a ship battle. 21 saved moments: every strip, corner and visible
   register the same. All model files of the three discs: no strip needs corners from a model that is left out.
-- Tests: `80002E40` 1 = as before, 2 = judge (`80002E4C` has to stay 0). **ws62's two parts are off now** (on a phone 1.9 % on the world map in flight, nothing in a fight); 3 at `80002E60` and `80002E70` turns them on. **[not built, not run]**
+- Tests: `80002E40` 1 = as before, 2 = judge (`80002E4C` has to stay 0). **ws62's two parts are off now** (on a phone 1.9 % on the world map in flight, nothing in a fight); 3 at `80002E60` and `80002E70` turns them on. **[built, not run]**
 
 ## Rixis: the rock round the ruins stays (ws67, 2026-12-29)
 - Stepping from the floating stone onto the ledge with the flying animals, about a quarter of the picture turned into plain sky: that floor's list leaves out the rock that the stone's and the floor's before it have. The
   original does it too, in 4:3 as well. Same cure as the bridge of Sailors' Island, and as there only in widescreen. `area.S` holds a table now, with room for eight more places.
-- Seen on a phone: with the game's lists the rock is missing, without them it is there. **[not built, not run]** with this cure.
+- Seen on a phone: with the game's lists the rock is missing, without them it is there. **[built, not run]** with this cure.
