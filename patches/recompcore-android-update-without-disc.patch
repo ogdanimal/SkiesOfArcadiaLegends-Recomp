@@ -1,0 +1,57 @@
+diff --git a/Source/Android/jni/SkiesImport.cpp b/Source/Android/jni/SkiesImport.cpp
+index fd799f2..6ded7a5 100644
+--- a/Source/Android/jni/SkiesImport.cpp
++++ b/Source/Android/jni/SkiesImport.cpp
+@@ -124,26 +124,41 @@ std::string PatchDol(const fs::path& dol, const fs::path& patch, const std::stri
+   return "";
+ }
+ 
+-// A game imported by an earlier version of the app: its main.dol is that version's build, so
+-// patch the original kept beside it (main.dol.orig) into this version's. "" on success.
++// A game imported by an earlier version of the app: its main.dol is that version's build. Made into
++// this version's from the original kept beside it (main.dol.orig), and where that is missing or
++// damaged from the earlier build itself, as on the desktop (dol_patch.cpp FromEarlierRelease).
++// "" on success.
+ std::string Repatch(const fs::path& game_root, const fs::path& patch,
+                     const std::string& expected_dol_sha256)
+ {
++  const fs::path dol = game_root / "sys" / "main.dol";
+   const fs::path original = game_root / "sys" / "main.dol.orig";
+   const fs::path staged = game_root / "sys" / "main.dol.new";
+   std::error_code ec;
+-  if (!fs::exists(original, ec))
+-    return "This game was imported by an older version: choose the disc image again.";
+-  fs::copy_file(original, staged, fs::copy_options::overwrite_existing, ec);
+-  if (ec)
+-    return "Can't copy main.dol: " + ec.message();
+-  if (std::string error = PatchDol(staged, patch, expected_dol_sha256); !error.empty())
++  std::string original_error =
++      "This game was imported by an older version: choose the disc image again.";
++  for (const fs::path& source : {original, dol})
+   {
++    if (!fs::exists(source, ec))
++      continue;
++    std::string error;
++    fs::copy_file(source, staged, fs::copy_options::overwrite_existing, ec);
++    if (ec)
++      error = "Can't copy main.dol: " + ec.message();
++    else
++      error = PatchDol(staged, patch, expected_dol_sha256);
++    if (error.empty())
++    {
++      fs::rename(staged, dol, ec);
++      if (!ec)
++        return "";
++      error = "Can't update main.dol: " + ec.message();
++    }
+     fs::remove(staged, ec);
+-    return error;
++    if (source == original)
++      original_error = std::move(error);
+   }
+-  fs::rename(staged, game_root / "sys" / "main.dol", ec);
+-  return ec ? "Can't update main.dol: " + ec.message() : "";
++  return original_error;
+ }
+ 
+ // Returns "" on success, else what went wrong (shown to the player). The working install, if any,

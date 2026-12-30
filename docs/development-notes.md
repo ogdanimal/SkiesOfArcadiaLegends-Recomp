@@ -6510,3 +6510,8 @@ imitated there: `MODERNGEKKO_NO_FMA3=1`, and FMA and AVX2 off in glibc. Medians.
 - Stepping from the floating stone onto the ledge with the flying animals, about a quarter of the picture turned into plain sky: that floor's list leaves out the rock that the stone's and the floor's before it have. The
   original does it too, in 4:3 as well. Same cure as the bridge of Sailors' Island, and as there only in widescreen. `area.S` holds a table now, with room for eight more places.
 - Seen on a phone: with the game's lists the rock is missing, without them it is there. **[built, not run]** with this cure.
+
+## Android updates the game without the kept original too (2026-12-29)
+- On Windows, Linux and macOS an update makes the new `main.dol` out of the old release's. The Android launcher only took the original kept beside it (`main.dol.orig`) and asked for the disc where that was missing.
+- Now it takes the old release's `main.dol` as well. The checksum decides, as on the desktop; the old file stays until the new one is complete.
+- **[calculated]** with the real files and the same steps: from every release since v0.93.0 to ws67, three discs. v0.92.0 needs the disc. **[not compiled, not run]** on a device: found there as a European test folder without `main.dol.orig` was asked for the disc.
