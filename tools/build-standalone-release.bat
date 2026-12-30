@@ -13,7 +13,9 @@ rem DAWN_PACKAGE=<dawn-windows-amd64.tar.gz>: Dawn with patches\dawn\ (tools/ci-
 set "DAWNARG=-DSKIES_DAWN_PROVIDER=package"
 rem A plain path (C:/...): CMake on Windows reads file:///C:/... as /C:/... and finds nothing
 if defined DAWN_PACKAGE set "DAWNARG=-DAURORA_DAWN_PACKAGE_URL=%DAWN_PACKAGE:\=/%"
+rem Avoid picking up MSYS2/MinGW headers when C:\msys64\ucrt64\bin is on PATH
 cmake -S standalone -B %SB% -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF "%DAWNARG%" ^
+  "-DCMAKE_IGNORE_PREFIX_PATH=C:/msys64;C:/msys64/ucrt64;C:/msys64/mingw64" ^
   "-DSKIES_RELEASE_DISC_IDS=GEAE8P;GEAP8P;GEAJ8P" ^
   "-DSKIES_RELEASE_DOL_PATCHES=%R%/skies-widescreen.dolpatch;%R%/skies-widescreen-eu.dolpatch;%R%/skies-widescreen-jp.dolpatch" || exit /b 1
 cmake --build %SB% --target skies-standalone || exit /b 1

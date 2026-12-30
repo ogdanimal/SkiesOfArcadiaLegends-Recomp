@@ -67,6 +67,11 @@ CMake and Ninja on `PATH`, and LLVM 20's release tarball
 (`clang+llvm-20.1.8-x86_64-pc-windows-msvc.tar.xz`; `LLVM_ROOT` points at it). Dolphin's Windows
 dependencies are vendored under `lib/ModernGekko/vendor/dolphin/Externals/`.
 
+> [!NOTE]
+> LLVM 20.1.8's `lib\cmake\llvm\LLVMExports.cmake` hardcodes Visual Studio 2019 Professional's
+> `DIA SDK\lib\amd64\diaguids.lib`. When building DolRecomp with a newer Visual Studio or another
+> edition, point that entry at your installed `DIA SDK\lib\amd64\diaguids.lib`.
+
 ### macOS
 
 An Apple Silicon Mac on macOS 13 or later, with the Xcode Command Line Tools
