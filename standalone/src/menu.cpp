@@ -1553,6 +1553,10 @@ void Write(const Context& context, bool enabled)
 }
 }  // namespace camera
 
+// Shared battle record addresses (also used by qol::ScaleDrops / qol::WriteDrops, from patches/game/qol.c).
+const RegionAddress BATTLE_UNITS{0x80309DE4, 0x8030D464, 0x80309864};  // 12 records, the enemies' from 4 on
+const RegionAddress BATTLE_STATE{0x8034737C, 0x8034AA94, 0x80346DFC};  // 4 to 7: the units are this battle's
+
 // The controllers' colour light (Dusklight's gamepad_color.cpp: the light follows the game), every poll on the
 // game's thread: sky blue in the field, lighter over the world map, red-orange in battle, easing between
 // them. [Skies] ControllerLight 0 leaves the light alone (from the moment it's turned off).
@@ -1577,21 +1581,24 @@ void ControllerLight()
                      : battle        ? battle_colors[std::clamp(Get(BATTLE_LIGHT), 0, 3)]
                      : world         ? world_colors[std::clamp(Get(WORLD_MAP_LIGHT), 0, 6)]
                                      : field_colors[std::clamp(Get(FIELD_LIGHT), 0, 6)];
-  // Check party HP in battle (lbl_80309DE4[0..3]: HP +0x14, max +0x18, from patches/game/qol.c).
+  // Check party HP in battle (BATTLE_UNITS[0..3]: HP +0x14, max +0x18; only valid while BATTLE_STATE is 4..7).
   bool low_hp = false;
   if (battle && Get(LOW_HP_LIGHT) != 0)
   {
-    static const RegionAddress BATTLE_UNITS{0x80309DE4, 0x8030D464, 0x80309864};
-    const u32 table = BATTLE_UNITS;
-    for (u32 slot = 0; slot < 4 && !low_hp; ++slot)
+    const u32 bstate = Read32(BATTLE_STATE);
+    if (bstate >= 4 && bstate <= 7)
     {
-      const u32 unit = Read32(table + slot * 4);
-      if (unit < 0x80000000u || unit >= 0x817FFFE0u)
-        continue;
-      const s32 hp = static_cast<s32>(Read32(unit + 0x14));
-      const s32 max_hp = static_cast<s32>(Read32(unit + 0x18));
-      if (hp > 0 && max_hp > 0 && hp * 4 <= max_hp)
-        low_hp = true;
+      const u32 table = BATTLE_UNITS;
+      for (u32 slot = 0; slot < 4 && !low_hp; ++slot)
+      {
+        const u32 unit = Read32(table + slot * 4);
+        if (unit < 0x80000000u || unit >= 0x817FFFE0u)
+          continue;
+        const s32 hp = static_cast<s32>(Read32(unit + 0x14));
+        const s32 max_hp = static_cast<s32>(Read32(unit + 0x18));
+        if (hp > 0 && max_hp > 0 && hp * 4 <= max_hp)
+          low_hp = true;
+      }
     }
   }
   static float s_color[3] = {40.0f, 120.0f, 255.0f};
@@ -1623,9 +1630,10 @@ void ControllerLight()
     c[i] = static_cast<u8>(std::clamp(std::lround(s_color[i] * scale), 0l, 255l));
   if (s_was_on && c[0] == s_sent[0] && c[1] == s_sent[1] && c[2] == s_sent[2])
     return;
+  if (!VideoPadColor(c[0], c[1], c[2]))
+    return;
   s_was_on = true;
   std::memcpy(s_sent, c, 3);
-  VideoPadColor(c[0], c[1], c[2]);
 }
 
 // Quality-of-life options: the settings go to the game patch (patches/game/qol.c) through
@@ -1676,8 +1684,6 @@ bool Present()
 // chance's low byte, so the high one keeps the game's own chance: a fight in a save state, or the next one with the same
 // record, is known as changed already, and Normal puts everything back. An entry's share of what falls stays the game's:
 // only raising the first ones would take the rare last one away.
-const RegionAddress BATTLE_UNITS{0x80309DE4, 0x8030D464, 0x80309864};  // 12 records, the enemies' from 4 on
-const RegionAddress BATTLE_STATE{0x8034737C, 0x8034AA94, 0x80346DFC};  // 4 to 7: the units are this battle's
 
 void ScaleDrops(std::array<u16, 4>& chances, int percent)
 {
@@ -2446,7 +2452,6 @@ PadStatus FilterClosed(const PadStatus& raw)
     }
 #endif
   }
-  ControllerLight();
   int mouse_stick = STICK_CENTER;
   // SKIES_MOUSE_SCRIPT=+T:DX,DY[,WHEEL];... (tests): that motion at T guest seconds after the start, as if
   // the mouse were taken (no window or pointer needed)
@@ -3286,6 +3291,8 @@ void MenuApplyGame()
                  std::clamp(Get(TOUCH_SIZE), 75, 110));
   }
   autosave::Poll();
+  mouse::s_menu_open.store(s_mode == Mode::Open, std::memory_order_relaxed);
+  ControllerLight();
   MenuApplyPicture();
 #ifdef SKIES_STANDALONE_AURORA
   if (!VideoSurfaceSize(nullptr, nullptr))
@@ -3911,9 +3918,9 @@ void Draw(float scale)
       if (!v.pad_has_led)
         return {"Controller light", "No RGB LED",
                 "Needs a controller with an RGB light (such as DualShock 4 or DualSense)."};
-      static constexpr const char* names[] = {"Off", "By the game", "Fixed"};
+      static constexpr const char* names[] = {"Off", "By the game", "Fixed (Field)"};
       return {"Controller light", names[v.controller_light],
-              "By the game changes colour by area; Fixed keeps Field light everywhere."};
+              "By the game changes colour by area; Fixed (Field) keeps the Field light colour everywhere."};
     }
     case Option::Rumble:
       return {"Rumble", v.rumble ? "On" : "Off", "Controller vibration."};

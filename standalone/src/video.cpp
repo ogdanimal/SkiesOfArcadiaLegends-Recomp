@@ -1351,12 +1351,13 @@ static void PadsStill()
     VideoPadMotor(channel, 2);
   if (s_led_set)
   {
-    VideoPadColor(0, 0, 0);
+    VideoPadColor(0, 0, 0, true);
 #ifdef SKIES_STANDALONE_AURORA
     // Aurora's PADSetColor only marks the LED dirty until the next PADRead flushes it to SDL.
     if (s_active)
     {
       const auto input = VideoInputLock();
+      std::lock_guard pads(s_pad_mutex);
       PADStatus status[4]{};
       PADRead(status);
     }
@@ -3574,7 +3575,9 @@ bool VideoPadHasLED()
   if (!s_active)
     return false;
   const auto input = VideoInputLock();
-  std::lock_guard pads(s_pad_mutex);
+  auto pads = PadsUnlessBusy();
+  if (!pads.owns_lock())
+    return false;
   for (u32 port = 0; port < 4; ++port)
   {
     if (PADHasLED(port))
@@ -3584,13 +3587,19 @@ bool VideoPadHasLED()
   return false;
 }
 
-void VideoPadColor(u8 red, u8 green, u8 blue)
+bool VideoPadColor(u8 red, u8 green, u8 blue, bool wait)
 {
 #ifdef SKIES_STANDALONE_AURORA
   if (s_active)
   {
     const auto input = VideoInputLock();
-    std::lock_guard pads(s_pad_mutex);
+    auto pads = PadsUnlessBusy();
+    if (!pads.owns_lock())
+    {
+      if (!wait)
+        return false;
+      pads.lock();
+    }
     int lit = 0;
     for (u32 port = 0; port < 4; ++port)
     {
@@ -3607,8 +3616,9 @@ void VideoPadColor(u8 red, u8 green, u8 blue)
     }
   }
 #else
-  (void)red, (void)green, (void)blue;
+  (void)red, (void)green, (void)blue, (void)wait;
 #endif
+  return true;
 }
 
 bool VideoPadMotor(u32 channel, u32 command, bool wait)

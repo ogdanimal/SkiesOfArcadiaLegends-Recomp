@@ -196,7 +196,12 @@ in the decomp's `docs/camera.md`. B + X + Start held for half a second is the ga
 | `MaxFrameRate` | new engine, FrameMode 2: at most this many pictures a second (0 = the display's rate; no menu row) | `video.cpp` `DisplayPeriod` |
 | `CameraControl` | 1 = hold Z to move the camera, 0 = the game's only (1) | `SkiesMenu.cpp` -> `cam_input` (0x80002EC0) |
 | `MouseCamera` | new engine, desktop: 1 = a click takes the mouse for the camera, 0 = off (0) | `menu.cpp` (namespaces `mouse`, `camera::ApplyMouse`) |
-| `ControllerLight` | new engine: 1 = a colour light follows the game (field / world map / battle), 0 = left alone (1) | `menu.cpp` `ControllerLight` -> Aurora's `PADSetColor` |
+| `ControllerLight` | new engine: 0 = left alone, 1 = a colour light follows the game (field / world map / battle), 2 = fixed (`FieldLight` everywhere) (1) | `menu.cpp` `ControllerLight` -> Aurora's `PADSetColor` |
+| `LightBrightness` | new engine: controller RGB LED brightness in percent: 25, 50, 75, 100 (100) | `menu.cpp` `ControllerLight` |
+| `MenuLight` | new engine: controller RGB LED while the in-game menu is open: 0 = keep, 1 = dim (25%), 2 = off (0) | `menu.cpp` `ControllerLight` |
+| `LowHpLight` | new engine: 1 = pulse red in battle when a party member is at 25% HP or lower, 0 = off (0) | `menu.cpp` `ControllerLight` |
+| `FieldLight` | new engine: field (and Fixed) RGB colour: 0 = Original, 1 = Sky, 2 = Red, 3 = Amber, 4 = Green, 5 = Purple, 6 = Silver (0) | `menu.cpp` `ControllerLight` |
+| `WorldMapLight` | new engine: world map RGB colour: 0 = Original, 1 = Blue, 2 = Red, 3 = Amber, 4 = Green, 5 = Purple, 6 = Silver (0) | `menu.cpp` `ControllerLight` |
 | `Encounters` | percent of the encounter chance: 0, 25, 50, 100, 200, 400 (100) | `SkiesMenu.cpp` -> `qol_input` (0x80002EA0) |
 | `Exp`, `Gold`, `MagicExp` | percent of what battles give: 0, 50, 100, 200, 300, 400 (100) | same |
 | `ItemDrops` | percent of the chance that a beaten enemy leaves an item: 100, 500 = more often, 10000 = always (100); the new engine only | `menu.cpp` `qol::WriteDrops` (*Item drops*, at the end) |
