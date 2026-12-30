@@ -324,9 +324,11 @@ on the world map with three kept, one A doesn't load and two do, 1.000x througho
 runner boots a recovery file with `--load-state` (what Continue passes). WSL (ws10 module): menu save
 and load. Retroid (`skies-ws13c-states-2026-10-11.apk`): save in battle, load, the 18-row menu fits,
 auto-save costs one second at 0.94-0.99x (a hitch of a few frames, caught up the next second).
-- **Saved in the dark (2026-12-30, [not run]):** the game darkens its picture after 9,000 pictures without input. A state made then (auto-saves go on
+- **Saved in the dark (2026-12-30):** the game darkens its picture after 9,000 pictures without input. A state made then (auto-saves go on
   in the open pause menu) came back dark until the first input. After a load whose count stands at 9,000, `LightenIdlePicture` (`state.cpp`) sets it to 0
   and the game lightens the picture itself. Nothing else is changed, the file neither. `SKIES_STATE_LIGHTEN=0`: off.
+  **[run]**, Pocket 5 (USA, Europe), Thor (Japan) and Linux (all three): with 0 the picture stays dark after the load, without it it's light again. On Linux a save
+  made in the light loads as before. **[not run]:** Windows, macOS.
 - **The size limit (2026-12-24):** a state holds the EFB copies at the internal resolution, so it grows with it: 57 MB without them,
   99 MB at 6x with the four shadow masks, 142 MB at 6x when the game also keeps one full-colour copy of the screen. That copy is there
   from about 1.5 s before a world map battle to its first moment, and again at its end (EU disc), not in the middle of one (6x, USA:
@@ -858,9 +860,17 @@ One implementation, `lib/ModernGekko/tools/user_directory.{hpp,cpp}` (`moderngek
 standard library only, unit test `tests/user_directory_test.cpp`), used by the launcher, the runner and,
 through `jni/SkiesImport.cpp` (`recompcore-data-folder.patch`), the Android app:
 
-- **Portable, the shader caches (2026-12-30, [not run]):** `pipeline_cache.db` and `dawn_cache.db` are in `<exe dir>/User/Cache/Aurora` too (`FrontendPortable`). Before,
+- **Portable, the shader caches (2026-12-30):** `pipeline_cache.db` and `dawn_cache.db` are in `<exe dir>/User/Cache/Aurora` too (`FrontendPortable`). Before,
   a portable game wrote them to the per-user folder. Those stay as they are, neither moved nor deleted, so the first start prepares all shaders once more. A moved
-  data folder keeps them in the per-user folder.
+  data folder keeps them in the per-user folder. **[run]**, a Windows laptop: both files in the new place, started from the launcher and alone, and the per-user
+  ones unchanged. Linux, the `.tar.gz`: the same, and without `portable.txt` the per-user folder as before; the second start takes 9.2 s against 9.4 there (medians of 4 a side, in turns).
+  **[not run]:** the AppImage.
+- **Folders with accents on Windows (2026-12-30):** `skies-run.exe` has the launcher's manifest now (`utf8.manifest`: UTF-8 as the process code page). Without it a
+  program folder like `Skies é ü` stopped the game before its window (`Utf8Path` threw, 0xC0000409); a data folder too **[read]**. **[run]**, v0.95.6 on a Windows laptop: no window in 3 of 3
+  starts, 3 of 3 play from a plain folder, and 3 of 3 with only the disc image in such a folder. **[run]**, the same laptop with the manifest: it plays from such a program
+  folder (portable), started by the launcher and alone, and with such a data folder (named in `data-folder.txt`); the crash note lies in it too. A plain folder of v0.95.6 goes on with nothing lost.
+  Linux: the disc unpacked, the first start by the launcher and one alone in such a portable folder play too. **[not run]**, on Windows: the game started again for a new language and a
+  texture pack in such a folder; the launcher's own button for the data folder. Windows reads the entry from Windows 10 version 1903 on; before that such folders don't work, as until now.
 - **Which folder:** `portable.txt` beside the programs → `<exe dir>/User`; else `data-folder.txt` in
   the default folder (one UTF-8 line, an absolute path) → that folder; else the default
   (`%LOCALAPPDATA%` through `_wgetenv`, `$XDG_DATA_HOME` if absolute, `~/.local/share`). A pointer whose
@@ -4725,13 +4735,18 @@ first half, the current one's in the second. At 60 fps the group was a whole fra
   The sharper fit counts only if it stays within the first one's tolerance at every point. Without that, objects of about
   100 points settled on a motion turned by 180 degrees (a white streak on the ship's bridge, `me035a`; the water of `me019a`).
 - `SKIES_INTERP_NEW_PIECES=0` turns it off; `new pieces` in `SKIES_INTERP_STATS=1` counts them.
-- **A part that was there before isn't new (issue #60, 2026-12-30, [not run]).** In the burning forest (`me241a`) the arm of De Loco's ship turns while the ship moves.
+- **A part that was there before isn't new (issue #60, 2026-12-30).** In the burning forest (`me241a`) the arm of De Loco's ship turns while the ship moves.
   Its strips don't follow the ship, so they were taken for new pieces and moved with it: loose pieces beside the arm.
   - The game patch's numbers don't exist there. The game draws everything a script moves, the player and people without asking whether a model is in the picture, and the patch counts at that question.
   - But before a model's strips the game notes where its corners are, on every disc (`Models` in `interp60.cpp`). Of the ship's 138 models no two share a place.
   - The same strip of the same model keeps its partner, if the object drew that model once in both pictures. All else goes by the rule above; nothing is paired by it.
-  - It also keeps its own old place. Before, a strip that doesn't follow the object could take that of an alike one near by: a plate's dark back got its light front's. Seen only with `SKIES_INTERP_T=0`: at any later position the front lies nearer. [calculated, not run]
+  - It also keeps its own old place. Before, a strip that doesn't follow the object could take that of an alike one near by: a plate's dark back got its light front's. Seen dark only with `SKIES_INTERP_T=0`: at any later position the front lies nearer (light at 0.5 **[run]**).
   - `SKIES_INTERP_SAME_PIECE=0` turns it off. `SKIES_INTERP_PIECE_LOG=1` logs the game's words and the names (`[piece]`).
+  - **[run]**, that shot, on against off, the game's own pictures equal: Pocket 5, USA, `SKIES_INTERP_T=0`: 47 in-betweens differ, all better, no wrong point left at the arm. Thor, Europe: 47 of 47 at 0,
+    and 46 of 235 differ at 0.5, all better. Thor, Japan: 55 of 55 at 0. Tenkou Island, Maramba, two fights and two towns: no in-between differs, at 0 and at 0.5.
+  - **[run]**, its cost, Pocket 5, three runs a side: planning 2.07, 2.16, 2.03 ms without, 2.01, 2.15, 2.00 with; in a town no slower either. **[not run]:** the cost in a fight; Windows, macOS.
+  - **[run]**, Linux, that shot at 0 on three discs, no pictures compared: every draw named (688 in 129 pieces, Japan 690 in 130); 470, 566 and 1,376 draws not taken for new ones (USA, Europe, Japan),
+    with `SKIES_INTERP_SAME_PIECE=0` none.
 - **To reproduce:** Tenkou Island (`me020a`), camera turned left three times, then Y; the in-between at the default blend
   position. The strict tests (`SKIES_INTERP_T=0` and `=1`) don't show it: both ends are right, only the middle is wrong.
 
@@ -5612,10 +5627,13 @@ Before, the game said "Saving completed." although the file never reached the di
 - Now only the crash handler writes "crash" into that marker (`CrashMarkInto`, `crash.cpp`), and only a marker with that word switches (`main.cpp`).
   In the background and while the app closes nothing is written: a crash there says nothing about the driver's start.
 - **[run]** on a Pocket 5: closed early, Vulkan stays; a real crash, OpenGL ES. Log: `[host] renderer: the last start ...`.
-- **Windows and Linux (2026-12-30, [not run]):** a start counted against its renderer until its 300th picture, however it ended. Three ended early (Linux two), and the
+- **Windows and Linux (2026-12-30):** a start counted against its renderer until its 300th picture, however it ended. Three ended early (Linux two), and the
   game refused every start until the Renderer setting was changed. Now it counts when the crash handler left its mark (`Cache/renderer-start-crashed`), or when it
   ended without a word while no picture came: a driver that hangs with a black window, or takes the program along. Ten pictures handed over prove a renderer, the
   shaders' progress bar for its own time, then the game's. `SKIES_HANG_AT=graphics` or `picture` stands still there (tests). Records of earlier versions don't count.
+  **[run]**, a Windows laptop: ended from outside three times, about 7 s in; the fourth start takes Direct3D 12, skips nothing and prepares 1,340 pipelines. v0.95.6 refuses it.
+  Android's own rule, Thor: left early by the home button twice, Vulkan stays. Linux, on a hidden screen with the processor drawing: after three early ends, and after three ends while the shaders were being prepared, the next start plays with Vulkan; after a driver that
+  stands still (`SKIES_HANG_AT`) it goes on to OpenGL ES; two real crashes still give the message, and another Renderer then plays. **[not run]:** pictures drawn with OpenGL ES there.
 - Players whose setting was changed by the old fault keep OpenGL ES until they set it back.
 - Test: `SKIES_CRASH_AT=vulkan`, `shaders` or `background` crashes there.
 
@@ -5681,7 +5699,13 @@ Before, the game said "Saving completed." although the file never reached the di
 ## A click in the open menu with the mouse camera on (2026-12-30)
 - Whether the mouse is the camera's, and whether the menu is open, was only noted while the menu was closed. So with Mouse camera on, a click on a row took the
   mouse for the camera and the row wasn't chosen, and in the Steam Deck's Gaming Mode the cursor stayed hidden over the open menu.
-- Now both are noted at each read of the controller (`MouseFollowsMenu`). The cursor stays while the menu is open. **[not run]**
+- Now both are noted at each read of the controller (`MouseFollowsMenu`). The cursor stays while the menu is open.
+- **[run]**, a Windows laptop, Mouse camera on: three rows clicked, 3 of 3 chosen, with v0.95.6 0 of 3. The controller there was a virtual one. macOS, Linux and a Steam Deck in
+  Gaming Mode: 3 of 3 too. The pointer stays in the open menu (Linux and Deck: in all looks, v0.95.6 in none) and is gone after closing; the camera still turns (Linux, macOS).
+
+## The build after v0.95.6 as a whole (2026-12-30)
+- **[run]**, map and a fight, no crash: Linux on three discs (without the speed limit, 41 of 41 checks each); macOS and Android on three discs, a Windows laptop and a Steam Deck (USA), all at 1.00x.
+- **[run]**, Linux, three discs: a save and a quick save of v0.95.6 load; the game file and the saves on the card stay as they were.
 
 ## Sound on a computer that is only just fast enough (2026-12-29)
 - A player's v0.95.5 log (i7-3770, no FMA; "audio cutouts"): in 44 minutes the pictures came late 32 times by 43 to 196 ms for eight in a row, half of them
@@ -6338,7 +6362,8 @@ imitated there: `MODERNGEKKO_NO_FMA3=1`, and FMA and AVX2 off in glibc. Medians.
   Aurora's texture replacement, before a texture pack's: a chosen font shows with a pack too, with Original the pack's letters do.
 - Each letter stands where the game's stands in its box of 12x24, so widths and line breaks stay. What hangs below the line is made shorter where the box ends. g, j, p, q and y stand on row 19 instead of 21, as the game's own do: it cuts some lines right below 21 (Hp and Mp in the name box). Only the narrow letters; only the three discs'
   own `FontData` (by hash), as a translation's may hold other signs.
-- Not reached: painted texts (the command wheel, headings of the camp menu, the big damage digits), kana and kanji.
+- Not reached: painted texts (the command wheel, the big damage digits), kana and kanji. In the camp menu the headings, commands, names and descriptions are letters and change; painted there are the plates of the
+  values (MAXHP to MagDef, At to Qu), Gold, Time, PartySpirit, "? ? ?", L and R. **[run]**, Thor, USA, Original against Clean. Not looked at: Hit% and Dodge%, the crew's and the ship's pages, Europe, Japan.
 - The fonts are made for boxes twice as high as wide and have all 213 signs; all are under the Open Font License. `letter_font.cpp` is made by `tools/make-ui-font.py -l`. The first try squeezed the menu's DejaVu Sans:
   letters nearly touched, the m got thin legs next to thick letters, and the capital I had no bars.
 - **[run]** with that first font, Pocket 5, 3x, 60 fps: USA 94 letters in 3 to 4 ms, Europe 205 in 8 ms. The search for replacements costs 0.1 % of the game's thread. The log: `[letters]`.
