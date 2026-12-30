@@ -5,9 +5,7 @@ rem cross-generated on WSL (tools/module-llvm-win.sh) and the PGO-use step after
 rem usage: tools\module-win.bat GENERATED_DIR BUILD_DIR [PROFDATA]   (absolute Windows paths)
 rem GAME_ID=GEAP8P links the European game's module (default GEAE8P, the USA one)
 rem Local Build Tools unless the environment already has MSVC set up (CI: msvc-dev-cmd)
-if not defined VCINSTALLDIR (
-  call "C:\Program Files (x86)\Microsoft Visual Studio\18\BuildTools\VC\Auxiliary\Build\vcvars64.bat" >nul || exit /b 1
-)
+call "%~dp0find-vcvars64.bat" || exit /b 1
 cd /d "%~dp0.." || exit /b 1
 if "%LLVM_ROOT%"=="" set LLVM_ROOT=C:\dev\clang+llvm-20.1.8-x86_64-pc-windows-msvc
 set "PATH=%LLVM_ROOT%\bin;%PATH%"
