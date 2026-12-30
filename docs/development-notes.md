@@ -324,6 +324,9 @@ on the world map with three kept, one A doesn't load and two do, 1.000x througho
 runner boots a recovery file with `--load-state` (what Continue passes). WSL (ws10 module): menu save
 and load. Retroid (`skies-ws13c-states-2026-10-11.apk`): save in battle, load, the 18-row menu fits,
 auto-save costs one second at 0.94-0.99x (a hitch of a few frames, caught up the next second).
+- **Saved in the dark (2026-12-30, [not run]):** the game darkens its picture after 9,000 pictures without input. A state made then (auto-saves go on
+  in the open pause menu) came back dark until the first input. After a load whose count stands at 9,000, `LightenIdlePicture` (`state.cpp`) sets it to 0
+  and the game lightens the picture itself. Nothing else is changed, the file neither. `SKIES_STATE_LIGHTEN=0`: off.
 - **The size limit (2026-12-24):** a state holds the EFB copies at the internal resolution, so it grows with it: 57 MB without them,
   99 MB at 6x with the four shadow masks, 142 MB at 6x when the game also keeps one full-colour copy of the screen. That copy is there
   from about 1.5 s before a world map battle to its first moment, and again at its end (EU disc), not in the middle of one (6x, USA:

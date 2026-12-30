@@ -441,6 +441,24 @@ bool TakeWriteResults()
   return all;
 }
 
+// After 9,000 pictures without input (five minutes) the game darkens its picture, to spare the screen. A state made
+// then brings the darkness along, and who continues takes it for a fault. With the count at 0 the game itself lightens
+// the picture again, over 11 pictures, as after a button. The count stands at 9,000 only once the picture is dark or
+// getting dark, so every other state stays as it was saved. SKIES_STATE_LIGHTEN=0 leaves it dark.
+void LightenIdlePicture()
+{
+  constexpr u32 IDLE_LIMIT = 9000;
+  const u8 region = DiscHeader()[3];
+  const u32 idle_count = region == 'P' ? 0x8034AC0C : region == 'J' ? 0x80346F74 : 0x803474F4;
+  if (Read32(idle_count) != IDLE_LIMIT)
+    return;
+  const char* option = std::getenv("SKIES_STATE_LIGHTEN");
+  if (option && std::strcmp(option, "0") == 0)
+    return;
+  Write32(idle_count, 0);
+  Log("[state] saved after five minutes without input: the dark picture lightens\n");
+}
+
 // After a load: Aurora gets the EFB copies and the GP registers, the Dreamcast music its song, the
 // wall-clock pacing starts over
 void Loaded(const std::string& path, double guest_seconds, std::chrono::steady_clock::time_point start,
@@ -454,6 +472,7 @@ void Loaded(const std::string& path, double guest_seconds, std::chrono::steady_c
   CardStateLoaded();
   AudioResetPacket();
   CpuRestoreBootDol();
+  LightenIdlePicture();
   RestoreGraphicsAndDisc(recover);
 #ifdef SKIES_STANDALONE_AURORA
   DreamcastStateLoaded();
