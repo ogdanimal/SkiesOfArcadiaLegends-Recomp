@@ -11,7 +11,7 @@
     "cutscene.c",
     "cutscene.S",
     "pal60.c",
-    "area.c",
+    "area.S",
     "shatter.c",
     "texture_list.S",
     "battle_load.S",
@@ -165,7 +165,7 @@
       "site": "0x800D2E0C",
       "target": "fn_800D29B4",
       "to": "ws_area_list",
-      "why": "fn_800D2CC4 (the party stepped into another area of a field map): the objects the new area's list shows; Sailors' Island's bridge keeps the sky backdrop its list leaves out (area.c, issue #21)"
+      "why": "fn_800D2CC4 (the party stepped into another area of a field map): the objects the new area's list shows; on Sailors' Island's bridge and on a ledge in Rixis the big scenery that list leaves out is kept (area.S, issue #21)"
     },
     {
       "site": "0x801F72A8",
