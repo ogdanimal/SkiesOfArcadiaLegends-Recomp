@@ -6513,5 +6513,7 @@ imitated there: `MODERNGEKKO_NO_FMA3=1`, and FMA and AVX2 off in glibc. Medians.
 
 ## Android updates the game without the kept original too (2026-12-29)
 - On Windows, Linux and macOS an update makes the new `main.dol` out of the old release's. The Android launcher only took the original kept beside it (`main.dol.orig`) and asked for the disc where that was missing.
-- Now it takes the old release's `main.dol` as well. The checksum decides, as on the desktop; the old file stays until the new one is complete.
+- Now it takes the old release's `main.dol` first and the kept original second, as the desktop does. The checksum decides; the old file stays until the new one is complete. The other order could take an original with damaged data for a romhack, and a romhack's quick saves lie in another folder.
+- With full storage it says so, as the desktop does; the disc doesn't help there.
+- Every import since v0.9.0 keeps the original, so hardly any player was asked.
 - **[calculated]** with the real files and the same steps: from every release since v0.93.0 to ws67, three discs. v0.92.0 needs the disc. **[not compiled, not run]** on a device: found there as a European test folder without `main.dol.orig` was asked for the disc.

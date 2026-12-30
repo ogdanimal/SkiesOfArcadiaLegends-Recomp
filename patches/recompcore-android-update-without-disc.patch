@@ -1,57 +1,80 @@
 diff --git a/Source/Android/jni/SkiesImport.cpp b/Source/Android/jni/SkiesImport.cpp
-index fd799f2..6ded7a5 100644
+index fd799f2..af52600 100644
 --- a/Source/Android/jni/SkiesImport.cpp
 +++ b/Source/Android/jni/SkiesImport.cpp
-@@ -124,26 +124,41 @@ std::string PatchDol(const fs::path& dol, const fs::path& patch, const std::stri
+@@ -106,14 +106,18 @@ void SetStatus(std::string status)
+ }
+ 
+ // Patches main.dol in place and checks the result: the build this app was made for, or a romhack's
+-// data on that build's code (DolMatchesPin). Returns "" or what went wrong.
+-std::string PatchDol(const fs::path& dol, const fs::path& patch, const std::string& expected_sha256)
++// data on that build's code (DolMatchesPin). Returns "" or what went wrong; cant_write: it couldn't be
++// saved (full storage), so the disc wouldn't help.
++std::string PatchDol(const fs::path& dol, const fs::path& patch, const std::string& expected_sha256,
++                     bool* cant_write = nullptr)
+ {
+   bool changed = false;
+   std::string error;
+   moderngekko::frontend::DolPatchNotes notes;
+   if (!moderngekko::frontend::ApplyDolPatchManifest(dol, patch, &changed, &error, &notes))
+   {
++    if (cant_write && notes.cant_write)
++      *cant_write = true;
+     if (notes.modified_code)
+       return "This disc's game code is modified (a romhack that changes code). This port takes "
+              "romhacks that change only the game's data.";
+@@ -124,26 +128,42 @@ std::string PatchDol(const fs::path& dol, const fs::path& patch, const std::stri
    return "";
  }
  
 -// A game imported by an earlier version of the app: its main.dol is that version's build, so
 -// patch the original kept beside it (main.dol.orig) into this version's. "" on success.
 +// A game imported by an earlier version of the app: its main.dol is that version's build. Made into
-+// this version's from the original kept beside it (main.dol.orig), and where that is missing or
-+// damaged from the earlier build itself, as on the desktop (dol_patch.cpp FromEarlierRelease).
-+// "" on success.
++// this version's from that build itself, else from the original kept beside it (main.dol.orig: a
++// romhack's, or a build too old or damaged), in the desktop's order (dol_patch.cpp
++// ApplyDolPatchOrKept). The build goes first because only the exact file passes there, while a kept
++// original with damaged data would pass for a romhack. main.dol stays until the new one is complete.
++// "" on success, else the sentence for the player (the desktop launcher's).
  std::string Repatch(const fs::path& game_root, const fs::path& patch,
                      const std::string& expected_dol_sha256)
  {
 +  const fs::path dol = game_root / "sys" / "main.dol";
    const fs::path original = game_root / "sys" / "main.dol.orig";
    const fs::path staged = game_root / "sys" / "main.dol.new";
-   std::error_code ec;
+-  std::error_code ec;
 -  if (!fs::exists(original, ec))
 -    return "This game was imported by an older version: choose the disc image again.";
 -  fs::copy_file(original, staged, fs::copy_options::overwrite_existing, ec);
 -  if (ec)
 -    return "Can't copy main.dol: " + ec.message();
 -  if (std::string error = PatchDol(staged, patch, expected_dol_sha256); !error.empty())
-+  std::string original_error =
-+      "This game was imported by an older version: choose the disc image again.";
-+  for (const fs::path& source : {original, dol})
++  // Every release has the patch: missing, the launcher couldn't copy it out of the APK (full storage)
++  bool cant_write = PatchOutputSha256(patch).empty();
++  for (const fs::path& source : {dol, original})
    {
++    std::error_code ec;
 +    if (!fs::exists(source, ec))
 +      continue;
-+    std::string error;
 +    fs::copy_file(source, staged, fs::copy_options::overwrite_existing, ec);
 +    if (ec)
-+      error = "Can't copy main.dol: " + ec.message();
-+    else
-+      error = PatchDol(staged, patch, expected_dol_sha256);
-+    if (error.empty())
++    {
++      cant_write |= ec == std::errc::no_space_on_device;
++    }
++    else if (PatchDol(staged, patch, expected_dol_sha256, &cant_write).empty())
 +    {
 +      fs::rename(staged, dol, ec);
 +      if (!ec)
 +        return "";
-+      error = "Can't update main.dol: " + ec.message();
++      cant_write = true;
 +    }
      fs::remove(staged, ec);
 -    return error;
-+    if (source == original)
-+      original_error = std::move(error);
    }
 -  fs::rename(staged, game_root / "sys" / "main.dol", ec);
 -  return ec ? "Can't update main.dol: " + ec.message() : "";
-+  return original_error;
++  return cant_write ?
++             "The update can't be saved. Is the disk full? Make room, then start again." :
++             "This update needs your disc once more. Your saves and settings are kept.";
  }
  
  // Returns "" on success, else what went wrong (shown to the player). The working install, if any,
