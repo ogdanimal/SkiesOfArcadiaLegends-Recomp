@@ -1,13 +1,13 @@
 --- a/standalone/CMakeLists.txt
 +++ b/standalone/CMakeLists.txt
-@@ -97,6 +97,7 @@
+@@ -100,6 +100,7 @@
    src/hw_memcard.cpp
    src/hw_ai.cpp
    src/video.cpp
 +  src/warp.cpp
+   src/screen_clock_win.cpp
+   src/window_timer_win.cpp
    src/settings.cpp
-   src/menu.cpp
-   src/input.cpp
 --- a/standalone/src/host.h
 +++ b/standalone/src/host.h
 @@ -4,6 +4,7 @@
