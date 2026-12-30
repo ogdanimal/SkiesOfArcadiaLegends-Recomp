@@ -6059,6 +6059,7 @@ imitated there: `MODERNGEKKO_NO_FMA3=1`, and FMA and AVX2 off in glibc. Medians.
 ## Six more story shots without a black strip (ws61, 2026-12-28)
 - Six shots in three scenes showed the end of the scenery at the side in widescreen: the throne hall (me230a, four shots), the ship's bridge (me017e) and the
   falling throne hall (me250a). They get a frame of their own now, like the others in `cutscene_shots.c`.
+- **Since ws64 five of them are wide again:** the four of me230a and the one of me017e get a piece of their set drawn once more ("A set that ends beside the picture" below). me250a stays framed.
 - The list there is full. The new lines stand in `shots.S`, in the fifth code area, and are asked first.
 - **[run]**, Linux, USA, the values put into the running game by hand: all six look right.
 - **[run]**, Linux, the new game files: the strip is gone in all three scenes (USA), and in me230a on Europe and Japan too.
@@ -6236,7 +6237,7 @@ imitated there: `MODERNGEKKO_NO_FMA3=1`, and FMA and AVX2 off in glibc. Medians.
 - Left: the two arrows beside the tabs stand halfway for one in-between at a tab change (they have no object).
   - The target mark in a fight, moved by hand: right.
 - **[run, Windows, USA]** a shop: at 60 fps the help box stood between old and new in 17 of 189 in-betweens before and in 5 now, all of one window sliding out; at 120 in 31 of 300 before, in 1 of 190 now.
-- **[not run]** Europe, Japan, Linux, macOS; a text box that opens.
+- Europe and Japan: seen on Android **[run]**, without a run with it off. **[not run]**: Linux, macOS; a text box that opens.
 
 ## Sky beside Maramba's gate, a rock that jumps (issue 24, 2026-12-29)
 - Report (v0.95.5, 144 fps): while the camera turns, sky shows beside the town's gate for one picture; at 60 fps not. A rock in the sky jumps.
@@ -6375,7 +6376,7 @@ imitated there: `MODERNGEKKO_NO_FMA3=1`, and FMA and AVX2 off in glibc. Medians.
 - `SKIES_FOLLOW_SCREEN`: 0 or unset off, 1 at 30 fps without V-Sync, 2 also with V-Sync, 60 fps and Display refresh. Off above 130 Hz, at 50, 75 and 144 Hz, with Vulkan, hidden or minimised. Android's measuring moved to `refresh_grid.h` and is the same.
 - Open: a variable refresh rate that runs in step with us can't be told apart (way back: 5 minutes off); macOS has no clock yet, Linux below.
 - **[run]**, a Windows laptop, D3D12: locks to its 60.026 Hz, the game 0.1 % faster, no sound lost in a town and a fight. The sound's delay grows from about 40 to 50 ms. Minimised it stops, and starts again afterwards.
-- **[run]**, the same laptop at 60 Hz, 3 minutes each (PresentMon): pictures that stay too long, a minute: town at 30 fps 27 before, 0 now; a fight 32 and 0; town at 60 fps 68 and 1. **[not run]:** walking, a door, a screen of 120 Hz or with a variable rate.
+- **[run]**, the same laptop at 60 Hz, 3 minutes each (PresentMon): pictures that stay too long, a minute: town at 30 fps 27 before, 0 now; a fight 32 and 0; town at 60 fps 68 and 1. In movement, two runs each: walking 41 and 63 pictures too long in 89 s, then 3 and 1; fights 49 and 41 in 68 s, then 2 and 3. With V-Sync on, 1 doesn't help (26 to 33 stay); 2 there: **[not run]**, nor a door, a screen of 120 Hz or with a variable rate.
 
 ## Smooth 30 on Linux: the kernel tells the time of each refresh (`screen_clock_linux.cpp`, 2026-12-29, a trial)
 - The same as on Windows, with another clock: a small thread waits with `DRM_IOCTL_WAIT_VBLANK`. The answer holds the refresh's own time, so a late wake does no harm, and Android's measuring (`RefreshGrid::Seen`) fits. X11, Wayland and Gamescope alike.
@@ -6404,10 +6405,12 @@ imitated there: `MODERNGEKKO_NO_FMA3=1`, and FMA and AVX2 off in glibc. Medians.
 - A save state made on the world map with Far holds the numbers. This version puts them right when it loads it; an older one keeps the far view until the game is started anew.
 - `SKIES_POKE` lines for the same addresses no longer work: the setting puts its own numbers back.
 - Log, at each change: `[map] draw distance: far (2250)`.
+- **[run]** with pokes instead of this code, on a Windows laptop and a Thor (USA): 1.00x on both. Thor: the game's thread 8.8 % more instructions, the chip 43 -> 48 % busy, no late pictures. Pocket 5, this code: 8.7 % more instructions, 1.5 % more cycles, the chip 71 -> 78 % busy, 1.00x.
+- **[run]**, this code: Thor, three discs, the switch in the menu and a saved state, 1.00x; Windows, USA, ten pairs of pictures. **[not run]:** Linux, macOS, other ships between 1200 and 2250.
 
 ## Two questions fewer in the generated code (2026-12-29, off)
-- FP's mark holds the MSR's value, not the comparison: with a second user of the comparison LLVM keeps `!=` before it reads the speed profile, and the check number no longer fits (76 of 136 objects lost it on a laptop; PIPE and the calls 0). **[not run]** in this form.
-- `patches/dolrecomp-fewer-questions.patch`. **[not run]:** no compiler, no module, no time.
+- FP's mark holds the MSR's value, not the comparison: with a second user of the comparison LLVM keeps `!=` before it reads the speed profile, and the check number no longer fits (76 of 136 objects lost it on a laptop; PIPE and the calls 0). In this form 0 of 5,461 lost it **[run]**.
+- `patches/dolrecomp-fewer-questions.patch`. **[run]**, a Windows laptop: town, map, fight and ship battle end with the same numbers, but the time is the same too (-0.5 to +0.7 %). So it goes out before the release.
 - `DOLRECOMP_LLVM_FP=kept`: once a block has asked whether floating point is allowed, an ordinary load or store doesn't make it ask again. `mtmsr`, `rfi`, calls and the interpreter still do.
   **Rule:** a host hook for reads and writes outside memory must never clear that MSR bit.
 - `DOLRECOMP_LLVM_PIPE=first`: a store at a register - 0x8000 (the game's habit for the pipe) asks for the pipe's page before main memory. Only where the speed profile saw more of those than of the others.
@@ -6423,8 +6426,6 @@ imitated there: `MODERNGEKKO_NO_FMA3=1`, and FMA and AVX2 off in glibc. Medians.
   does (`parts::Call`), and `affine.S` takes the calls that come from there.
 - **[counted]** with a profile's 250 busiest parts, instructions a picture: Android -5.2 to -5.5%, Linux -4.7 to -5.1%, macOS -4.8 to -5.2%, Windows -7.5 to -8.1%; objects 1.6 to 5.9% larger. No time measured.
 - **[run]** the assembly alone, against stand-ins that lose every register: Linux and Windows. **[not run]:** a module, the game, ARM64.
-- **[run]** with pokes instead of this code, on a Windows laptop and a Thor (USA): 1.00x on both. Thor: the game's thread 8.8 % more instructions, the chip 43 -> 48 % busy, no late pictures. Pocket 5, this code: 8.7 % more instructions, 1.5 % more cycles, the chip 71 -> 78 % busy, 1.00x.
-- **[run]**, this code: Thor, three discs, the switch in the menu and a saved state, 1.00x; Windows, USA, ten pairs of pictures. **[not run]:** Linux, macOS, other ships between 1200 and 2250.
 
 ## Android: the game opened while the last one still ends (2026-12-29)
 - **Seen in the code, not on a device:** SDL runs its main once per process and ends a second start there with `System.exit(0)`. After Quit game the process lives on for a moment, until Android destroys its screen.
@@ -6464,7 +6465,14 @@ imitated there: `MODERNGEKKO_NO_FMA3=1`, and FMA and AVX2 off in glibc. Medians.
 - After them `[run] setting Section/Key=value` for each setting in `Dolphin.ini` and `GFX.ini` that this program can read (no folder names), and `[run] setting now ...` when one is changed during the run. Without these, two runs with another resolution or draw distance passed as equal (found on the laptop, 2026-12-29).
 - The line shows what the program was given, not that it was used: that needs a line only this side can write.
 - `tools/check-runs.py` reads the logs of a comparison before anyone looks at its numbers: only the named thing may differ (`build`, a switch, or a setting as `Skies/WorldView`), and the proof has to be there. Logs without the list of settings get a note.
-- `tools/check-early-switches.py FOLDER` lists switches read before `main()`. Left: `AURORA_DRAW_LOG`, `AURORA_NO_DEREF`. **[not compiled]**
+- `tools/check-early-switches.py FOLDER` lists switches read before `main()`. Left: `AURORA_DRAW_LOG`, `AURORA_NO_DEREF`.
+
+## The list of cutscene shots is in the program (ws63, 2026-12-29)
+- How wide a shot may be, and who is left out of it, was in the game patch only: each new line needed new game files and new modules. Now the game asks the program through words at `0xCC007000`, where the
+  console has no hardware (`left_out.S`; `standalone/src/shots.cpp`, `shots_wide.inc`, `shots_out.inc`). The list in the game is asked when the program's has no line for a shot.
+- People left out: somebody who is never in the original's picture in a shot and runs on the spot beside it, or appears there out of nothing. One shot is left (me101c, Vyse and his swords); ten other lines did nothing a player sees and went out again.
+- **[run]**, Thor, me101c with and without its lines: without them Vyse stands at the right edge from 7.6 s on, with them he is gone, nothing else differs.
+- Tests: `SKIES_SHOT_LIST=0` (no list; the game's own frames come back too), `SKIES_SHOT_WIDE`, `SKIES_SHOT_OUT`, `SKIES_SHOT_LOG=1`.
 
 ## A set that ends beside the picture: its own piece once more (2026-12-29)
 - 20 cutscene shots show the end of a set in a wide picture: a shop without its last wall, a hall that stops in the black. For 13 of them the set's own piece, moved or mirrored, goes on there (calculated).
