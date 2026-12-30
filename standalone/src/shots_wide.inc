@@ -5,7 +5,7 @@
     {4, 0x1FDBB706, 0xFFFF},  // me004a: ship parts shop, right; its piece drawn once more (shots_twins.inc)
     {4, 0x27ADDD87, 0xFFFF},  // me004a: weapon shop, left; its piece drawn once more (shots_twins.inc)
     {4, 0xD534C57B, 0xFFFF},  // me004a: item shop, right; its piece drawn once more (shots_twins.inc)
-    {17, 0xCB7101AB, 1530},  // me017e: the window frame of the bridge ends
+    {17, 0xCB7101AB, 0xFFFF},  // me017e: the bridge's window; its frame drawn once more (shots_twins.inc)
     {101, 0x884CA063, 0xFFFF},  // me101c: 1650 in the game for Vyse at the right, who is left out now
     {106, 0x16BF8450, 0xFFFF},  // me106b: stands, left; its piece drawn once more (shots_twins.inc)
     {230, 0x21392C00, 0xFFFF},  // me230a: throne hall, left; its piece drawn once more (shots_twins.inc)

@@ -6469,9 +6469,10 @@ imitated there: `MODERNGEKKO_NO_FMA3=1`, and FMA and AVX2 off in glibc. Medians.
 - A copy is drawn only on the shot's own map, and once for each time the game asks for the shot's width. Before, the first picture of the next map could get one (found by reading, 2026-12-29).
 - Left alone, with a line in the log: things that are turned, move, fade, face the camera or have a second place.
 - No save state is taken or loaded while a copy is being drawn.
-- The list (`shots_twins.inc`) has 15 shots, calculated from the disc's files. A new line needs somebody who has looked at the shot: of 12 shots picked by calculation none had a real fault.
+- The list (`shots_twins.inc`) has 17 shots, calculated from the disc's files. A new line needs somebody who has looked at the shot: of 12 shots picked by calculation none had a real fault.
 - Tests: `SKIES_SHOT_TWINS=0` (no list), `SKIES_SHOT_TWIN=map:shot:object:place:size:parts`, `SKIES_SHOT_LOG=1` (`[twin] ... drawn again: N parts, N points`).
-- **[run]**, Thor and Pocket 5, with and without the list: two shops (me004a), the stands (me106b, me253a), the living room (me002a, two shots; some ground still shows at its left edge) and more; nothing but the strip at the side differs.
+- **[run]**, Thor and Pocket 5, with and without the list: two shops (me004a), the stands (me106b, me253a), the living room (me002a, two shots; some ground still showed at its left edge, its floor is in the copy now: **[not run]**) and more; nothing but the strip at the side differs.
+- The bridge's window (me017e, two shots, one of them framed before): its frame drawn twice more, once stretched to a plain wall. **[not run]**
 - Beside it: with two copies of the program started together the second found the shader store locked and compiled every shader anew, for the whole run. Now it waits up to 3 s.
 
 ## The European disc walks faster (ws65, 2026-12-29)
