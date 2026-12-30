@@ -178,6 +178,17 @@ constexpr std::array CONTROLS_ROWS{Option::Mapping,         Option::DeadZone,   
                                    Option::LowHpLight,      Option::SpeedShortcuts, Option::FieldLight,
                                    Option::WorldMapLight,   Option::BattleLight};
 #endif
+// Without a controller with a colour light: one row that says so, not seven. On Android all of them are more than Graphics
+// has, and the longest tab sets the size of the menu's letters
+#if defined(__ANDROID__)
+constexpr std::array CONTROLS_ROWS_PLAIN{Option::Mapping,       Option::DeadZone,     Option::Rumble,
+                                         Option::ControllerLight, Option::TouchControls, Option::TouchOpacity,
+                                         Option::TouchSize,     Option::SpeedShortcuts};
+#else
+constexpr std::array CONTROLS_ROWS_PLAIN{Option::Mapping, Option::DeadZone, Option::Rumble, Option::ControllerLight,
+                                         Option::SpeedShortcuts};
+#endif
+bool s_light_rows = false;  // set as the menu opens
 struct Tab
 {
   const char* name;
@@ -188,10 +199,12 @@ constexpr std::array TABS{Tab{"Saves", SAVES_ROWS}, Tab{"Graphics", GRAPHICS_ROW
                           Tab{"Gameplay", GAMEPLAY_ROWS}, Tab{"Language", LANGUAGE_ROWS},
                           Tab{"Sound", SOUND_ROWS}, Tab{"Dreamcast", DREAMCAST_ROWS},
                           Tab{"Controls", CONTROLS_ROWS}};
-// A tab's rows: Sound has the Steam Deck's row on one
+// A tab's rows: Sound has the Steam Deck's row on one, Controls the light's rows only with a light
 std::span<const Option> TabRows(int tab)
 {
   const std::span<const Option> rows = TABS[tab].rows;
+  if (rows.data() == CONTROLS_ROWS.data() && !s_light_rows)
+    return CONTROLS_ROWS_PLAIN;
   return rows.data() == SOUND_ROWS.data() && DeckTuningOffered() ? std::span<const Option>(SOUND_ROWS_DECK) : rows;
 }
 
@@ -1278,6 +1291,7 @@ void Open()
   s_selected = 0;
   s_text_percent = std::clamp(Get(LAUNCHER_TEXT_SIZE), 80, 160);
   s_current = ReadValues();
+  s_light_rows = s_current.pad_has_led;
   s_staged = s_current;
   s_previous = 0xFFFF;  // nothing counts as pressed until it's released once
   s_repeat_button = 0;
