@@ -27,7 +27,7 @@ A new choice of letters, more item drops if you want them, and cleaner pictures 
 ## Windows
 
 - **Window:** the game and its sound go on while you move the window or change its size.
-- **Sound:** if your PC runs out of sound again and again, the game now keeps more of it ready. In our test the gaps were gone after the first minute.
+- **Sound:** fewer sound cutouts on slower PCs. If the sound keeps cutting out, the game now adjusts by itself. In our test, the cutouts stopped after the first minute.
 
 ## Fights
 
