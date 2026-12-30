@@ -111,6 +111,7 @@ enum class Option
   Rumble,
   ControllerLight,
   SpeedShortcuts,
+  FieldLight,
   BattleLight,
   DeckTuning,
   TouchControls,
@@ -158,10 +159,10 @@ constexpr std::array DREAMCAST_ROWS{Option::Music, Option::Uncensored};
 #if defined(__ANDROID__)
 constexpr std::array CONTROLS_ROWS{Option::Mapping,       Option::DeadZone,     Option::Rumble,
                                    Option::ControllerLight, Option::TouchControls, Option::TouchOpacity,
-                                   Option::TouchSize, Option::SpeedShortcuts, Option::BattleLight};
+                                   Option::TouchSize, Option::SpeedShortcuts, Option::FieldLight, Option::BattleLight};
 #else
 constexpr std::array CONTROLS_ROWS{Option::Mapping, Option::DeadZone, Option::Rumble, Option::ControllerLight,
-                                    Option::SpeedShortcuts, Option::BattleLight};
+                                    Option::SpeedShortcuts, Option::FieldLight, Option::BattleLight};
 #endif
 struct Tab
 {
@@ -236,6 +237,8 @@ constexpr Key CAMERA_CONTROL{SettingFile::Main, "Skies", "CameraControl", 1};
 constexpr Key MOUSE_CAMERA{SettingFile::Main, "Skies", "MouseCamera", 0};  // desktop: the mouse turns the camera
 constexpr Key SPEED_SHORTCUTS{SettingFile::Main, "Skies", "SpeedShortcuts", 1};
 constexpr Key DECK_TUNING{SettingFile::Main, "Skies", "DeckTuning", 1};  // deck_profile.cpp, at the next start
+constexpr Key FIELD_LIGHT{SettingFile::Main, "Skies", "FieldLight", 0};
+constexpr std::array FIELD_LIGHTS{0, 1, 2, 3, 4, 5, 6};
 constexpr Key BATTLE_LIGHT{SettingFile::Main, "Skies", "BattleLight", 0};
 constexpr std::array BATTLE_LIGHTS{0, 1, 2, 3};
 constexpr Key CONTROLLER_LIGHT{SettingFile::Main, "Skies", "ControllerLight", 1};  // a pad's light by the game
@@ -368,6 +371,7 @@ struct Values
   int controller_light = 1;
   int speed_shortcuts = 1;
   int deck_tuning = 1;
+  int field_light = 0;
   int battle_light = 0;
   int touch = 0;  // TOUCH_CONTROLS
   int touch_opacity = 75;
@@ -687,6 +691,7 @@ Values ReadValues()
   values.rumble = ReadRumble();
   values.speed_shortcuts = Get(SPEED_SHORTCUTS) != 0;
   values.deck_tuning = Get(DECK_TUNING) != 0;
+  values.field_light = std::clamp(Get(FIELD_LIGHT), 0, 6);
   values.battle_light = std::clamp(Get(BATTLE_LIGHT), 0, 3);
   values.controller_light = Get(CONTROLLER_LIGHT) != 0 ? 1 : 0;
   values.touch = std::clamp(Get(TOUCH_CONTROLS), 0, 2);
@@ -756,6 +761,7 @@ void Apply(const Values& values, const Values& before)
   set(CONTROLLER_LIGHT, values.controller_light, before.controller_light);
   set(SPEED_SHORTCUTS, values.speed_shortcuts, before.speed_shortcuts);
   set(DECK_TUNING, values.deck_tuning, before.deck_tuning);
+  set(FIELD_LIGHT, values.field_light, before.field_light);
   set(BATTLE_LIGHT, values.battle_light, before.battle_light);
   if (values.dead_zone != before.dead_zone)
   {
@@ -1025,6 +1031,9 @@ void Change(Option option, int direction, bool wrap)
     break;
   case Option::DeckTuning:
     v.deck_tuning = !v.deck_tuning;
+    break;
+  case Option::FieldLight:
+    v.field_light = Step(FIELD_LIGHTS, v.field_light, direction, wrap);
     break;
   case Option::BattleLight:
     v.battle_light = Step(BATTLE_LIGHTS, v.battle_light, direction, wrap);
@@ -1509,9 +1518,13 @@ void ControllerLight()
   const u32 mode = Read32(camera::GAME_MODE);
   const bool battle = mode == 7;
   const bool world = mode == 6 && Read32(camera::MAP_ID) == camera::WORLD_MAP;
-  static constexpr float colors[][3] = {{255, 60, 20}, {255, 0, 0}, {255, 140, 0}, {0, 255, 0},
-                                        {90, 190, 255}, {40, 120, 255}};
-  const auto& target = colors[battle ? std::clamp(Get(BATTLE_LIGHT), 0, 3) : world ? 4 : 5];
+  static constexpr float battle_colors[][3] = {{255, 60, 20}, {255, 0, 0}, {255, 140, 0}, {0, 255, 0}};
+  static constexpr float field_colors[][3] = {{40, 120, 255}, {90, 190, 255}, {255, 40, 40}, {255, 140, 0},
+                                              {0, 220, 80},   {170, 60, 255}, {210, 220, 235}};
+  static constexpr float world_color[3] = {90, 190, 255};
+  const auto& target = battle ? battle_colors[std::clamp(Get(BATTLE_LIGHT), 0, 3)]
+                     : world  ? world_color
+                              : field_colors[std::clamp(Get(FIELD_LIGHT), 0, 6)];
   static float s_color[3] = {40.0f, 120.0f, 255.0f};
   static u8 s_sent[3] = {0, 0, 0};
   static u64 s_last = 0;
@@ -3764,6 +3777,11 @@ void Draw(float scale)
     case Option::DeckTuning:
       return {"Steam Deck tuning", v.deck_tuning ? "On" : "Off",
               "Steadier sound, faster battle loading. 60 fps can drop to 30 for a while. From the next start."};
+    case Option::FieldLight:
+    {
+      static constexpr const char* names[] = {"Original", "Sky", "Red", "Amber", "Green", "Purple", "Silver"};
+      return {"Field light", names[v.field_light], "Field colour when Controller light is enabled."};
+    }
     case Option::BattleLight:
     {
       static constexpr const char* names[] = {"Original", "Red", "Amber", "Green"};
