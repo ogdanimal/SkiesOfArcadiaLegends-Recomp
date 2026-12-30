@@ -93,6 +93,17 @@ int main()
   Good();
   Miss();
   Expect("as in v0.95", FramesOff(), 90);
+  // SKIES_INTERP_AUDIO=2: not where there is time to spare, but once off they come back by the same rule
+  g = {};
+  g.allowed = false;
+  Good();
+  Expect("time to spare: stays on", Miss(), 0);
+  g.allowed = true;
+  Expect("nothing left over from that miss", Good(), 0);
+  Expect("little time: off", Miss(), 1);
+  g.allowed = false;
+  Expect("a miss while off still counts", Miss(), 1);
+  Expect("and they come back", FramesOff(12000) < 30, 1);
   std::printf(bad ? "%d FAILED\n" : "all passed\n", bad);
   return bad != 0;
 }

@@ -5669,7 +5669,11 @@ Before, the game said "Saving completed." although the file never reached the di
   minutes (`GXRuntime/backends/aurora/audio_cushion.h`). A lone stop (a loading place on a fast computer) changes nothing: the sound isn't later there.
 - **[calculated]** if each of those 32 moments was heard: 11 with this rule. It doesn't help where the game is too slow all the time: the queue never fills there.
 - The price: up to 60 ms later sound against the picture, only there. `DOL_AUDIO_CUSHION=0` turns it off; the log says `[sound] 60 ms kept ready, 40 before`.
-- The rule's test: `tools/sa-audio-cushion-test.cpp`. **[not run]**
+- The rule's test: `tools/sa-audio-cushion-test.cpp`, passes on Windows **[run]**.
+- **[run]**, a laptop held down to about that speed (80 % of the game's thread, me101b and the world map, 325 s, three rounds): from 60 s on 43 to 125 ms of holes a run before, none now. In the first
+  minute, before it has filled, about as many as before (10 a run). Held down further it is no clear gain: there the game is too slow for seconds. At normal speed nothing changes.
+- `SKIES_INTERP_AUDIO=1` (only the Steam Deck has it by default): the in-betweens give way before the sound runs out. The same three rounds: no hole at all, but a quarter fewer in-betweens, and at normal speed it once took
+  some away for nothing. So a third value, `2`: only while the game's thread has under 25 % to spare (`SKIES_INTERP_AUDIO_SPARE=N`), and each such time counts for the cushion like a hole. Off for now. **[not run]**
 - Less than 2 ms left at a packet is a real hole nearly always: 37 of them in 20 Deck runs, in 31 the device had asked in vain **[run]**.
 - Where that player's computer is full: the first Valuan ship (`me101b`), 90 to 97% of the game's thread without any in-betweens, by the amount drawn. The missing
   FMA is 4 to 5% of it.

@@ -86,6 +86,7 @@ int aurora_backend_keep_picture_before_copy(int slot, int clears);
 int aurora_backend_in_replay_context(void);
 unsigned aurora_backend_texture_frame(void);
 void aurora_backend_replay_texture_frame(unsigned frame);
+void aurora_backend_audio_nearly_out(void);
 }
 #endif
 
@@ -593,14 +594,36 @@ u32 DrawTask(bool* deferred = nullptr)
 std::vector<size_t> s_unkeyed;  // loads in s_current still waiting for the draw that uses them
 AudioPressure s_audio_pressure;
 unsigned s_fresh_needed = 0;
-bool AudioAdaptive()
+// The in-betweens give way while the sound runs low. SKIES_INTERP_AUDIO=0: never; 1: always (the Steam Deck's list,
+// deck_profile.cpp); 2: only where the game's thread has little time to spare. With more, a stop is made up for at once
+// either way, and 60 fps would only be lost for a moment. Nothing set: AUDIO_RULE
+constexpr int AUDIO_RULE = 0;  // proposed for Windows and Linux: 2
+int AudioRule()
 {
-  static const bool enabled = [] {
+  static const int rule = [] {
     const char* option = std::getenv("SKIES_INTERP_AUDIO");
     const char* adaptive = std::getenv("SKIES_INTERP_ADAPTIVE");
-    return option && std::string_view(option) == "1" && (!adaptive || adaptive[0] != '0');
+    if (adaptive && adaptive[0] == '0')
+      return 0;
+    return option && *option ? std::atoi(option) : AUDIO_RULE;
   }();
-  return enabled;
+  return rule;
+}
+bool AudioAdaptive()
+{
+  return AudioRule() == 1 || AudioRule() == 2;
+}
+// How much of the last two seconds or so the game's thread slept, long enough for a stop not to look like a slow computer
+double s_long_share = 1.0;
+// SKIES_INTERP_AUDIO_SPARE=N: under N % (tests)
+double LittleTime()
+{
+  static const double share = [] {
+    const char* option = std::getenv("SKIES_INTERP_AUDIO_SPARE");
+    const int percent = option ? std::atoi(option) : 0;
+    return percent > 0 && percent <= 100 ? percent / 100.0 : 0.25;
+  }();
+  return share;
 }
 
 bool s_on_game = false;         // recording
@@ -6170,6 +6193,8 @@ static bool KeepHistory()
     share = 0.0;
   else
     share += (std::min(slept / passed, 1.0) - share) * std::min(passed / 0.5, 1.0);
+  if (passed > 0.0 && passed <= 0.1 && slept >= 0.0)  // a longer one is a stop: says nothing about the place
+    s_long_share += (std::min(slept / passed, 1.0) - s_long_share) * (passed / 2.0);
   if (!MenuInterpHeld())
     held_since = now;
   if (MenuClimbs())
@@ -6236,9 +6261,15 @@ InterpHandoff InterpFrameEndGame()
       return n > 0 ? static_cast<unsigned>(n) : AudioPressure{}.lone_hold;
     }();
     s_audio_pressure.lone_hold = lone_hold;
+    s_audio_pressure.allowed = AudioRule() == 1 || s_long_share < LittleTime();
     limited = s_audio_pressure.Frame(now, std::chrono::duration_cast<std::chrono::microseconds>(
                                                ThrottleIdle()).count());
     static bool was_limited = false;
+    // More sound is kept ready then, as if it had run out, so that they needn't go again and again (audio_cushion.h)
+#ifdef SKIES_STANDALONE_AURORA
+    if (limited && !was_limited && AudioRule() == 2)
+      aurora_backend_audio_nearly_out();
+#endif
     // (LogLater: the game is late just now)
     if (limited && !was_limited)
       LogLater("[interp] in-betweens off for the sound at %.3f s (%d ms of sound left, %.1f ms late)\n",
