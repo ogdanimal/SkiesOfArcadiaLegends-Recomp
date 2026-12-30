@@ -107,6 +107,7 @@ enum class Option
   Invincible,
   Cheats,
   Volume,
+  MuteInBackground,
   DeadZone,
   Rumble,
   ControllerLight,
@@ -152,8 +153,13 @@ constexpr std::array GAMEPLAY_ROWS{Option::Camera,     Option::MouseCamera, Opti
                                    Option::Cheats};
 #endif
 constexpr std::array LANGUAGE_ROWS{Option::Language, Option::TextFont};
+#if defined(__ANDROID__)
 constexpr std::array SOUND_ROWS{Option::Volume};
 constexpr std::array SOUND_ROWS_DECK{Option::Volume, Option::DeckTuning};
+#else
+constexpr std::array SOUND_ROWS{Option::Volume, Option::MuteInBackground};
+constexpr std::array SOUND_ROWS_DECK{Option::Volume, Option::MuteInBackground, Option::DeckTuning};
+#endif
 constexpr std::array DREAMCAST_ROWS{Option::Music, Option::Uncensored};
 #if defined(__ANDROID__)
 constexpr std::array CONTROLS_ROWS{Option::Mapping,       Option::DeadZone,     Option::Rumble,
@@ -236,6 +242,7 @@ constexpr Key CAMERA_CONTROL{SettingFile::Main, "Skies", "CameraControl", 1};
 constexpr Key MOUSE_CAMERA{SettingFile::Main, "Skies", "MouseCamera", 0};  // desktop: the mouse turns the camera
 constexpr Key SPEED_SHORTCUTS{SettingFile::Main, "Skies", "SpeedShortcuts", 1};
 constexpr Key DECK_TUNING{SettingFile::Main, "Skies", "DeckTuning", 1};  // deck_profile.cpp, at the next start
+constexpr Key MUTE_IN_BACKGROUND{SettingFile::Main, "Skies", "MuteInBackground", 0};
 constexpr Key BATTLE_LIGHT{SettingFile::Main, "Skies", "BattleLight", 0};
 constexpr std::array BATTLE_LIGHTS{0, 1, 2, 3};
 constexpr Key CONTROLLER_LIGHT{SettingFile::Main, "Skies", "ControllerLight", 1};  // a pad's light by the game
@@ -362,6 +369,7 @@ struct Values
   int cheats = 0;
   int renderer = 0;
   int volume = 100;
+  int mute_in_background = 0;
   int language = 0;
   int dead_zone = 0;
   int rumble = 1;
@@ -474,6 +482,8 @@ int s_applied_anisotropy = -2;
 int s_applied_scaling = -1;
 // Cached for the audio path and the pad filter (read once per change, not per sample block)
 int s_volume = 100;
+bool s_mute_background = false;
+std::atomic<bool> s_window_focused{true};
 int s_dead_zone = 0;
 bool s_rumble = true;
 // 60 fps is held off while the game runs fast (qol::Write)
@@ -488,8 +498,9 @@ bool s_texture_pack = false;
 bool s_menu_key_down = false;
 // Android's Back (SkiesGameActivity.onBackPressed, any thread): counts as one menu key press
 std::atomic<bool> s_back_request{false};
-// F1 (desktop): save a state to the menu's slot, as the Dolphin build's F1 (issue #19), unless F1 is bound
+// F1 (desktop): save a state to the menu's slot, as the Dolphin build's F1 (issue #19), unless F1 is bound; F2: load it.
 std::atomic<bool> s_f1_request{false};
+std::atomic<bool> s_f2_request{false};
 std::atomic<bool> s_alt_enter_request{false}, s_f11_request{false};  // full screen on or off (desktop)
 // The Invincible hotkey's keyboard key (none unless bound), latched as it goes down like the menu key
 std::atomic<bool> s_invincible_request{false};
@@ -681,6 +692,7 @@ Values ReadValues()
   values.cheats = Get(CHEATS) != 0 ? 1 : 0;
   values.renderer = Get(RENDERER);
   values.volume = std::clamp(Get(VOLUME), 0, 100);
+  values.mute_in_background = Get(MUTE_IN_BACKGROUND) != 0 ? 1 : 0;
   values.language = std::clamp(Get(LANGUAGE), 0, 3);
   values.text_font = std::clamp(Get(TEXT_FONT), 0, TEXT_FONTS - 1);
   values.dead_zone = ReadDeadZone();
@@ -749,6 +761,7 @@ void Apply(const Values& values, const Values& before)
   set(CHEATS, values.cheats, before.cheats);
   set(RENDERER, values.renderer, before.renderer);
   set(VOLUME, values.volume, before.volume);
+  set(MUTE_IN_BACKGROUND, values.mute_in_background, before.mute_in_background);
   set(LANGUAGE, values.language, before.language);
   set(TEXT_FONT, values.text_font, before.text_font);
   set(DEAD_ZONE, values.dead_zone, before.dead_zone);
@@ -772,6 +785,7 @@ void Apply(const Values& values, const Values& before)
   set(DC_MUSIC, values.music, before.music);
   set(UNCENSORED, values.uncensored, before.uncensored);
   s_volume = values.volume;
+  s_mute_background = values.mute_in_background != 0;
   s_dead_zone = values.dead_zone;
   s_rumble = values.rumble != 0;
   if (changed)
@@ -1089,6 +1103,9 @@ void Change(Option option, int direction, bool wrap)
     break;
   case Option::Volume:
     v.volume = std::clamp(v.volume + direction * 10, 0, 100);
+    break;
+  case Option::MuteInBackground:
+    v.mute_in_background = v.mute_in_background ? 0 : 1;
     break;
   }
 }
@@ -2943,8 +2960,14 @@ bool SDLCALL MenuKeyWatch(void*, SDL_Event* event)
       s_f11_request.store(true);
   }
 #endif
+  if (event->type == SDL_EVENT_WINDOW_FOCUS_LOST)
+    s_window_focused.store(false, std::memory_order_relaxed);
+  else if (event->type == SDL_EVENT_WINDOW_FOCUS_GAINED)
+    s_window_focused.store(true, std::memory_order_relaxed);
   if (event->type == SDL_EVENT_KEY_DOWN && !event->key.repeat && event->key.scancode == SDL_SCANCODE_F1)
     s_f1_request.store(true);
+  if (event->type == SDL_EVENT_KEY_DOWN && !event->key.repeat && event->key.scancode == SDL_SCANCODE_F2)
+    s_f2_request.store(true);
   if (event->type == SDL_EVENT_KEY_DOWN && !event->key.repeat &&
       static_cast<int>(event->key.scancode) == InputHotkeyKey(1))
     s_invincible_request.store(true);
@@ -2970,7 +2993,10 @@ Hotkeys ReadHotkeys()
   InputHotkeysRefresh();
   static bool s_watching = false;
   if (!s_watching)
+  {
     s_watching = SDL_AddEventWatch(MenuKeyWatch, nullptr);
+    s_window_focused.store(SDL_GetKeyboardFocus() != nullptr, std::memory_order_relaxed);
+  }
   // Esc and Android's Back key (SDL's AC_BACK) count through MenuKeyWatch's latch only, once per press; a
   // gesture Back comes through MenuRequestBack
   int count = 0;
@@ -3069,6 +3095,8 @@ void MenuMessage(const std::string& text, int milliseconds)
 
 int MenuVolume()
 {
+  if (s_mute_background && !s_window_focused.load(std::memory_order_relaxed))
+    return 0;
   return s_volume;
 }
 
@@ -3160,6 +3188,7 @@ void MenuApplyGame()
   {
     s_first = false;
     s_volume = std::clamp(Get(VOLUME), 0, 100);
+    s_mute_background = Get(MUTE_IN_BACKGROUND) != 0;
     s_dead_zone = ReadDeadZone();
     s_rumble = ReadRumble() != 0;
     TouchModeSet(std::clamp(Get(TOUCH_CONTROLS), 0, 2), std::clamp(Get(TOUCH_OPACITY), 25, 100),
@@ -3296,9 +3325,11 @@ void MenuFilterPad(PadStatus& pad)
   const Hotkeys keys = ReadHotkeys();
   const bool menu_key = (keys.menu && !s_menu_key_down) || s_back_request.exchange(false);
   s_menu_key_down = keys.menu;
-  // Taken every frame, so an F1 pressed in the menu or during a Continue doesn't save later
+  // Taken every frame, so an F1/F2 pressed in the menu or during a Continue doesn't fire later
   const bool f1 = s_f1_request.exchange(false);
+  const bool f2 = s_f2_request.exchange(false);
   (void)f1;  // used by the Aurora build only
+  (void)f2;
   // Alt+Enter and F11 (unless a game button or hotkey has it) switch full screen, in the menu too
   const bool f11 = s_f11_request.exchange(false);
   if (s_alt_enter_request.exchange(false) || (f11 && InputF11Free()))
@@ -3333,6 +3364,38 @@ void MenuFilterPad(PadStatus& pad)
 #ifdef SKIES_STANDALONE_AURORA
     if (f1 && !InputKeyBound(SDL_SCANCODE_F1) && !StateDirectory().empty())
       StateRequestSave(SlotPath(s_save_slot), "Saved to slot " + std::to_string(s_save_slot));
+    if (f2 && !g_state_request && !InputKeyBound(SDL_SCANCODE_F2) &&
+        InputHotkeyKey(1) != SDL_SCANCODE_F2 && !StateDirectory().empty())
+    {
+      static int s_f2_confirm_slot = 0;
+      static Clock::time_point s_f2_confirm_until{};
+      const std::string path = SlotPath(s_save_slot);
+      std::error_code ec;
+      if (!std::filesystem::exists(path, ec))
+      {
+        s_f2_confirm_slot = 0;
+        MenuMessage("No save in slot " + std::to_string(s_save_slot), 2000);
+      }
+      else
+      {
+        const auto now = Clock::now();
+        if (s_f2_confirm_slot == s_save_slot && now <= s_f2_confirm_until)
+        {
+          s_f2_confirm_slot = 0;
+          StateRequestLoad(path, "Loaded slot " + std::to_string(s_save_slot));
+        }
+        else
+        {
+          s_f2_confirm_slot = s_save_slot;
+          s_f2_confirm_until = now + std::chrono::seconds(3);
+          ReadSlotTimes();
+          const std::string stamp = SlotTime(s_save_slot);
+          MenuMessage("Press F2 again to load slot " + std::to_string(s_save_slot) +
+                          (stamp.empty() ? "" : " (" + stamp + ")"),
+                      3000);
+        }
+      }
+    }
 #endif
     pad = FilterClosed(pad);
     logos::Press(pad.buttons);
@@ -3758,6 +3821,9 @@ void Draw(float scale)
     case Option::Volume:
       return {"Volume", v.volume == 0 ? std::string("0% (muted)") : std::to_string(v.volume) + "%",
               "Music and sound effects."};
+    case Option::MuteInBackground:
+      return {"Mute in background", v.mute_in_background ? "On" : "Off",
+              "Mute the game's audio while the window is not focused."};
     case Option::DeadZone:
       return {"Stick dead zone", v.dead_zone <= 0 ? std::string("Off") : std::to_string(v.dead_zone) + "%",
               "Ignores small stick movements. Raise it if a stick drifts."};
