@@ -826,7 +826,13 @@ s64 ScreenPeriod()
                       .count();
   if (now < s_screen_rest.load(std::memory_order_relaxed) || now - s_grid.Last() > 250'000'000)
     return 0;
-  return s_grid.Period();
+  const s64 period = s_grid.Period();
+#if defined(__linux__)
+  // Smooth 30 stops at 60 Hz, as on Windows (FollowScreenCheck). By the measured rate: Gamescope makes the mode's up
+  if (FollowScreenMode() < 2 && period < 1'000'000'000 / 61)
+    return 0;
+#endif
+  return period;
 }
 #endif
 // PC: the game's speed fits the screen's (main.cpp FollowDisplay), and the pictures come at 30 fps

@@ -3436,7 +3436,8 @@ void MenuApplyGame()
       VideoSetVsync(vsync != 0);
     s_applied_vsync = vsync;
   }
-  VideoSetSmooth30(SMOOTH_30_OFFERED && Get(SMOOTH_30) != 0);
+  // (an older version leaves its 1 standing when 60 is chosen there)
+  VideoSetSmooth30(SMOOTH_30_OFFERED && Get(FRAME_MODE) <= 0 && Get(SMOOTH_30) != 0);
 #endif
 }
 
