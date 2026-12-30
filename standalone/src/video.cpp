@@ -805,6 +805,8 @@ std::atomic<bool> s_screen_used{false};
 #endif
 // PC: until then (steady_clock, ns) the screen's clock rests, because it didn't help (SnapToRefresh)
 std::atomic<s64> s_screen_rest{0};
+// PC: nobody asked for the screen's clock since the last place, so that a new one is our doing (and at the start)
+std::atomic<bool> s_screen_let_go{true};
 #if defined(__ANDROID__)
 s64 ScreenPeriod() { return s_grid.Period(); }
 #else
@@ -842,7 +844,8 @@ std::atomic<bool> s_vsync{false};
 // On a PC the offset is 0.4 of a refresh (the pictures go up at the next one, and the blit is short), only while the
 // game follows the screen, and the slots are led back to the measured refreshes slowly: a thread's wakes are less
 // exact than Choreographer's times, and hours of small errors would move them.
-s64 SnapToRefresh(s64 steady_ns)
+// `delay_ns`: how much of the time is our own delay (PresentDelay). It jumps by 3 to 25 ms at a door or a fight.
+s64 SnapToRefresh(s64 steady_ns, s64 delay_ns = 0)
 {
   static s64 s_last_time = 0, s_last_slot = 0;
   static const bool s_on = [] {
@@ -854,7 +857,11 @@ s64 SnapToRefresh(s64 steady_ns)
     return static_cast<s64>((v ? std::atof(v) : OWN_CLOCK ? -1.0 : 10.0) * 1e6);
   }();
   static s64 s_before = 0;  // the picture before this one, with a place or without
-  const bool pause = steady_ns - std::exchange(s_before, steady_ns) > 200'000'000;  // a load, a pause
+  // A load, a pause. Also where the game fell so far behind that its clock was moved: at least four pictures without a time
+  const bool pause = steady_ns - std::exchange(s_before, steady_ns) > 120'000'000;
+  static s64 s_delay = 0, s_calm = 0;
+  if (OWN_CLOCK && (std::abs(delay_ns - std::exchange(s_delay, delay_ns)) > 3'000'000 || pause))
+    s_calm = steady_ns + 1'000'000'000;  // a hitch: what the graphics chip does now says nothing about the place
   const s64 period = ScreenPeriod();
   if (!s_on || period == 0 || (OWN_CLOCK && !s_screen_fits.load(std::memory_order_relaxed)))
   {
@@ -866,15 +873,22 @@ s64 SnapToRefresh(s64 steady_ns)
     return steady_ns;
   }
   const s64 offset = s_offset >= 0 ? s_offset : period * 4 / 10;
-  // PC: the way back. On a screen that keeps its own time a place holds for minutes. The fourth new one within two
-  // minutes means it doesn't help: a variable refresh rate in step with us, a game that can't keep up. Each counts,
-  // also one after the clock was lost; one after a load or a pause doesn't.
+  // PC: a slow graphics chip gets one refresh more (16.7 ms at 60 Hz) before the clock rests for it
+  static bool s_later = false;
+  if (OWN_CLOCK && s_later)
+    steady_ns += period;
+  // PC: the way back. On a screen that keeps its own time a place holds for minutes, but for our own doing: a load,
+  // our delay that jumps after a hitch, or a picture the game had less or more work with. The fourth new one within two minutes without such a reason means that the
+  // screen doesn't keep its time (a variable refresh rate in step with us). Those with a reason cost a picture each,
+  // where the game's own time costs 30 to 45 a minute, so only the thirtieth within a minute ends it (loads not counted).
   // And a place has to be in time for the graphics chip: scenes that aren't ready when their picture is handed over
   // could be ready right at a refresh, and with the place kept every one of them, for as long as it is kept.
   // Then the clock rests for 5 minutes, the next time for 10, 20 ...
   static s64 s_rest = 300'000'000'000;
   static std::array<s64, 3> s_places{};
-  static unsigned s_place = 0;
+  static std::array<s64, 29> s_all_places{};
+  static unsigned s_place = 0, s_all_place = 0;
+  constexpr s64 SLACK = 5'000'000;
   const auto rest = [&](const char* why) {
     Log("[video] the place between two refreshes doesn't help (%s): the game's own time for %lld minutes\n", why,
         static_cast<long long>(s_rest / 60'000'000'000));
@@ -882,23 +896,44 @@ s64 SnapToRefresh(s64 steady_ns)
     s_rest *= 2;
     s_last_slot = 0;
     s_places.fill(0);
+    s_all_places.fill(0);
+    s_screen_let_go.store(true, std::memory_order_relaxed);
     aurora_backend_ask_scene_ready(0);
   };
   if (OWN_CLOCK)
   {
     if (pause)
-    {
       s_last_slot = 0;
-      aurora_backend_ask_scene_ready(0);  // (forgets the ones it counted)
-    }
-    aurora_backend_ask_scene_ready(1);
-    if (std::popcount(aurora_backend_scenes_unready()) >= 8)
+    aurora_backend_ask_scene_ready(steady_ns >= s_calm);  // (0 forgets the ones it counted)
+    const bool unready = std::popcount(aurora_backend_scenes_unready()) >= 8;
+    if (unready && PacingOn())
+      Log("[video] scenes not ready at their place, which was %.1f ms after the present time\n",
+          s_last_slot != 0 ? static_cast<double>(s_last_slot - s_last_time) / 1e6 : 0.0);
+    // The game hands a picture over when it has drawn it, so one with less work comes some ms early. A place chosen for
+    // such a one is hardly after the time of those that follow: they come to the chip right before it, and a quick chip
+    // isn't ready either. The next refresh is a place like any other, so that comes first.
+    if (unready && s_last_slot != 0 && s_last_slot - s_last_time < SLACK)
     {
-      rest("the graphics chip needs longer");
-      return steady_ns;
+      s_last_slot += period;
+      s_calm = steady_ns + 1'000'000'000;
+      aurora_backend_ask_scene_ready(0);
+    }
+    else if (unready)
+    {
+      s_later = !s_later;
+      if (!s_later)
+      {
+        rest("the graphics chip needs longer");
+        return steady_ns;
+      }
+      Log("[video] the graphics chip needs longer: every picture a refresh later\n");
+      steady_ns += period;
+      s_calm = steady_ns + 1'000'000'000;
+      s_last_slot = 0;
+      s_screen_let_go.store(true, std::memory_order_relaxed);
+      aurora_backend_ask_scene_ready(0);
     }
   }
-  constexpr s64 SLACK = 5'000'000;
   if (s_last_slot != 0)
   {
     const s64 refreshes = (steady_ns - s_last_time + period / 2) / period;
@@ -915,23 +950,38 @@ s64 SnapToRefresh(s64 steady_ns)
       return slot;
     }
   }
-  if (OWN_CLOCK && !pause)
+  const s64 kept = s_last_slot + (steady_ns - s_last_time + period / 2) / period * period;
+  bool ours = pause;
+  if (OWN_CLOCK)
   {
-    const s64 fourth = std::exchange(s_places[s_place++ % s_places.size()], steady_ns);
-    if (fourth != 0 && steady_ns - fourth < 120'000'000'000)
+    if (s_screen_let_go.exchange(false, std::memory_order_relaxed))
+      ours = true;
+    if (s_last_slot != 0)
     {
-      rest("it doesn't hold");
+      // The kept places still lie where the measured refreshes do: then the screen kept its time, and our delay moved, or
+      // the game, which hands a picture over when it has drawn it
+      const s64 moved = kept - (s_grid.Last() + offset);
+      if (std::abs(moved - std::llround(static_cast<double>(moved) / period) * period) < 3'000'000)
+        ours = true;
+    }
+  }
+  if (PacingOn() && s_last_slot != 0)
+    Log("[video] refresh slot again%s: the kept one was %.1f ms from the present time (%.1f ms since the last)\n",
+        !OWN_CLOCK ? "" : ours ? " (our delay or the game)" : " (the screen)", (kept - steady_ns) / 1e6, (steady_ns - s_last_time) / 1e6);
+  if (OWN_CLOCK)
+  {
+    const s64 thirtieth = pause ? 0 : std::exchange(s_all_places[s_all_place++ % s_all_places.size()], steady_ns);
+    const s64 fourth = ours ? 0 : std::exchange(s_places[s_place++ % s_places.size()], steady_ns);
+    if ((thirtieth != 0 && steady_ns - thirtieth < 60'000'000'000) || (fourth != 0 && steady_ns - fourth < 120'000'000'000))
+    {
+      rest(fourth != 0 && steady_ns - fourth < 120'000'000'000 ? "it doesn't hold" : "too many hitches");
       return steady_ns;
     }
   }
-  const s64 base = s_grid.Last() + offset;
+  // PC: from a few refreshes back, as a late picture's time can lie before the last one. Its place from the last one on
+  // was up to a refresh too late for the next picture, which lost it again
+  const s64 base = s_grid.Last() + offset - (OWN_CLOCK ? 8 * period : 0);
   const s64 refreshes = steady_ns > base ? (steady_ns - base + period - 1) / period : 0;
-  if (PacingOn() && s_last_slot != 0)
-  {
-    const s64 kept = s_last_slot + (steady_ns - s_last_time + period / 2) / period * period;
-    Log("[video] refresh slot again: the kept one was %.1f ms from the present time (%.1f ms since the last)\n",
-        (kept - steady_ns) / 1e6, (steady_ns - s_last_time) / 1e6);
-  }
   s_last_time = steady_ns;
   s_last_slot = base + refreshes * period;
   return s_last_slot;
@@ -1031,7 +1081,7 @@ double SchedulePresent(std::chrono::steady_clock::time_point wall, bool fast = f
                (wall + std::chrono::microseconds(static_cast<s64>(delay * 1000))).time_since_epoch())
                .count();
   if (!OWN_CLOCK || !fast)
-    at = SnapToRefresh(at);
+    at = SnapToRefresh(at, static_cast<s64>(delay * 1e6));
   aurora_backend_set_present_time(at);
   return delay;
 }
@@ -1193,6 +1243,8 @@ static void FollowScreenCheck()
     }
   }
   s_screen_used.store(used, std::memory_order_relaxed);
+  if (!used)
+    s_screen_let_go.store(true, std::memory_order_relaxed);
   ScreenClockFollowLinux(looks);
 }
 #elif defined(SKIES_STANDALONE_AURORA) && !defined(__ANDROID__)
@@ -1231,6 +1283,8 @@ static void FollowScreenCheck()
       hz = 0.0;
   }
 #endif
+  if (!handle || hz <= 0.0)
+    s_screen_let_go.store(true, std::memory_order_relaxed);
   ScreenClockFollow(handle, hz);
 }
 #endif
