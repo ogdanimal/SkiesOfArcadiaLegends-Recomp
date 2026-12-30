@@ -11,7 +11,7 @@ Thanks for helping improve **Skies of Arcadia Legends: Recompiled**!
 
 - **Target branch:** open pull requests against `dev`. `main` only moves forward to `dev` commits that have passed `validate.yml`.
 - **No game data:** never commit disc images (`.iso`, `.rvz`, `.gcm`, `.gcz`, `.wia`, `.ciso`), `main.dol`, generated code (`codegen/`), compiled game modules (`gGEA*P_recomp.*`), saves, or copyrighted textures/assets from the game or third-party packs.
-- **Submodule changes:** edits inside `lib/ModernGekko`, `lib/ModernGekko/vendor/dolphin`, `lib/ModernGekko/vendor/dolphin/DolRecomp`, or `lib/HighlyTheoretical` must be exported as patch files in `patches/`. See [BUILDING.md](BUILDING.md) and [`patches/README.md`](patches/README.md):
+- **Submodule changes:** edits inside `lib/ModernGekko`, `lib/ModernGekko/vendor/dolphin`, `lib/ModernGekko/vendor/dolphin/DolRecomp`, or `lib/HighlyTheoretical` must be exported as patch files in `patches/`. See [BUILDING.md](BUILDING.md) and [`patches/README.md`](patches/README.md). For `lib/ModernGekko/vendor/dolphin`, the first command below writes the patch; for the other three, use `git diff` inside the submodule. The second command checks all patches:
   ```sh
   tools/regen-recompcore-patch.sh NAME [NEW_FILE...]
   tools/check-patches.sh

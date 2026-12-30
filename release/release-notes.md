@@ -1,41 +1,26 @@
-A new choice of letters, more item drops if you want them, and cleaner pictures in shops and cutscenes.
+This small update fixes game starts, menu clicks and one cutscene. Nothing about how the game plays has changed.
 
-## New in the menu
+## Starting the game
 
-- **Text font:** pick the letters you like best: **Original**, **Clean**, **Book** or **Round**. The three new ones are sharper. You start with Original.
-  - The command wheel and the menu headings stay as they are, because they are painted pictures.
-- **Item drops:** choose how often enemies leave an item: **Normal**, **More often** or **Always**.
-  - Rare items stay the rarer ones.
-  - It works in ship battles too.
-  - Thanks to GLEclipseGaming for the idea ([#5](https://github.com/ogdanimal/SkiesOfArcadiaLegends-Recomp/issues/5)).
-- **Draw distance:** on the world map, **Far** shows islands and ships from almost twice as far away. It needs more power, so it starts on **Original**.
-- **Anti-aliasing:** you can change it while you play, and nothing goes missing. The new setting is made ready first. That takes a few seconds, or longer on a slow device.
+- **Windows:** the game now starts from a folder with accents in its name, like `Spiele é ü`. Before, no window came up. This needs Windows 10 version 1903 or newer, or Windows 11.
+- **Windows and Linux:** closing the game very early a few times no longer stops it from starting. Before, it asked you to change the **Renderer** setting.
+
+## Menu and saves
+
+- **Mouse:** with **Mouse camera** on, you can click the rows of the open menu again. The pointer stays while the menu is open.
+- **Dark picture:** the game gets darker if you don't press anything for five minutes. A save state made then no longer starts dark.
 
 ## 60 fps and Display refresh
 
-- **Shops and menus:** the letters of the old and the new text no longer mix when a text changes. Thanks to nicknpe for the clear clips ([#59](https://github.com/ogdanimal/SkiesOfArcadiaLegends-Recomp/issues/59)).
-- **End of a fight:** the page with your results closes in one piece.
-- **Maramba:** the city gate and the rock no longer bend or jump. Thanks to Cawl87 for the report ([#60](https://github.com/ogdanimal/SkiesOfArcadiaLegends-Recomp/issues/60)).
+- **Burning forest:** in one cutscene, parts of the big ship's arm came loose while it moved. Now the arm stays in one piece ([#60](https://github.com/ogdanimal/SkiesOfArcadiaLegends-Recomp/issues/60)).
 
-## Picture
+## Portable folder
 
-- **Temple of Pyrynn:** the floor no longer turns black in one scene. Thanks to Cawl87 for the report ([#19](https://github.com/ogdanimal/SkiesOfArcadiaLegends-Recomp/issues/19)).
-- **Widescreen:** in more than ten cutscene shots, the scenery stopped before the edge of the picture. Now it goes all the way.
-- **Rixis:** the rock around the ruins no longer vanishes.
-- **Android:** the first fight no longer starts with parts of the picture missing for a moment.
+- **Windows and Linux:** if you use `portable.txt`, the prepared graphics files are now kept in the `User` folder too. The first start after this update takes longer, because the game prepares them once more.
 
-## Windows
+## For people who build the game
 
-- **Window:** the game and its sound go on while you move the window or change its size.
-- **Sound:** fewer sound cutouts on slower PCs. If the sound keeps cutting out, the game now adjusts by itself. In our test, the cutouts stopped after the first minute.
-
-## Fights
-
-- **Fast battles:** the special attacks **Blue Rogues** and **Prophecy** now play at normal speed, so the picture fits the sound again.
-
-## European disc
-
-- **Walking:** you walked too fast in towns and dungeons. Now you walk at the speed the game was made for. That is about a sixth slower than in 0.95.5.
+- There is now a guide for helping with the project, some first automatic tests, and better Windows build scripts. Thanks to Katkat95 for all of these ([#62](https://github.com/ogdanimal/SkiesOfArcadiaLegends-Recomp/pull/62), [#63](https://github.com/ogdanimal/SkiesOfArcadiaLegends-Recomp/pull/63), [#64](https://github.com/ogdanimal/SkiesOfArcadiaLegends-Recomp/pull/64), [#65](https://github.com/ogdanimal/SkiesOfArcadiaLegends-Recomp/pull/65)).
 
 > [!NOTE]
 > **Updating on Windows, Linux or macOS**
