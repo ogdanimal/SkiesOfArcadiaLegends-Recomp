@@ -382,8 +382,9 @@ void PinVideoThread()
 // drift by a refresh about every 17 s, and each time a frame stays up a refresh longer (a 50 ms frame at
 // 30 fps, a repeated one at 60). A 50 Hz game on a 60 Hz screen stays at its own rate. Checked every two
 // seconds; SKIES_DISPLAY_RATE=0 turns it off.
-// On a PC only with SKIES_FOLLOW_SCREEN (video.cpp) and within 0.25%: the sound's queue takes up the difference by
-// its length, 8 ms for each 0.1%, and drops a block at 30 ms over. A 75 or 144 Hz screen fits nothing there.
+// On a PC only with SKIES_FOLLOW_SCREEN (video.cpp) and at most 0.25% faster or 0.15% slower: the sound's queue takes
+// up the difference by its length, 8 ms for each 0.1%. It drops a block at 30 ms over, and slower than that less than
+// 28 of its 40 ms were left against a hitch. A 75 or 144 Hz screen fits nothing there.
 void FollowDisplay()
 {
   static const bool s_on = [] {
@@ -396,17 +397,17 @@ void FollowDisplay()
   const s64 period = VideoRefreshPeriodNs();
   const u64 frame_cycles = ViFrameCycles();
 #if defined(__ANDROID__)
-  constexpr double LIMIT = 0.005;
+  constexpr double LIMIT = 0.005, SLOWER = 0.005;
   if (period <= 0 || frame_cycles == 0)
     return;
 #else
-  constexpr double LIMIT = 0.0025;
+  constexpr double LIMIT = 0.0025, SLOWER = 0.0015;
 #endif
   const bool known = period > 0 && frame_cycles != 0;
   const double frame_ns = static_cast<double>(frame_cycles) * 1e9 / CPU_HZ;
   const double refreshes = known ? std::round(frame_ns / static_cast<double>(period)) : 0.0;
   double rate = refreshes >= 1 ? frame_ns / (refreshes * static_cast<double>(period)) : 1.0;
-  const bool fits = refreshes >= 1 && std::abs(rate - 1.0) <= LIMIT;
+  const bool fits = refreshes >= 1 && rate - 1.0 <= LIMIT && 1.0 - rate <= SLOWER;
   if (!fits)
     rate = 1.0;
 #if !defined(__ANDROID__)

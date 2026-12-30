@@ -18,6 +18,7 @@ extern "C" int restore_disposable(const void*, unsigned, void*, unsigned);
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <bit>
 #include <cctype>
 #include <cmath>
 #include <chrono>
@@ -74,6 +75,8 @@ int aurora_backend_surface_size(unsigned* width, unsigned* height);
 void aurora_backend_set_present_rect(int left, int top, int width, int height);
 void aurora_backend_set_present_time(long long steady_ns);
 void aurora_backend_set_present_may_wait(int may_wait);
+void aurora_backend_ask_scene_ready(int ask);
+unsigned aurora_backend_scenes_unready(void);
 void aurora_backend_set_present_callback(void (*callback)(void));
 void aurora_backend_set_frame_buffer_aspect_fit(int fit);
 void aurora_backend_set_frame_buffer_cover_auto(int cover);
@@ -793,9 +796,28 @@ int FollowScreenMode()
 #if defined(__linux__) && !defined(__ANDROID__)
 // Linux: whether the pictures follow the clock, or it runs only to be counted (CountRefreshes)
 std::atomic<bool> s_screen_used{false};
-s64 ScreenPeriod() { return s_screen_used.load(std::memory_order_relaxed) ? s_grid.Period() : 0; }
-#else
+#endif
+// PC: until then (steady_clock, ns) the screen's clock rests, because it didn't help (SnapToRefresh)
+std::atomic<s64> s_screen_rest{0};
+#if defined(__ANDROID__)
 s64 ScreenPeriod() { return s_grid.Period(); }
+#else
+// 0 while it rests, for the game's speed too: kept at the screen's, the pictures would stay at one place between two
+// refreshes, maybe a bad one. And 0 when the clock's thread heard nothing for a quarter of a second: a wait that
+// doesn't end leaves the last screen's numbers behind.
+s64 ScreenPeriod()
+{
+#if defined(__linux__)
+  if (!s_screen_used.load(std::memory_order_relaxed))
+    return 0;
+#endif
+  const s64 now = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                      std::chrono::steady_clock::now().time_since_epoch())
+                      .count();
+  if (now < s_screen_rest.load(std::memory_order_relaxed) || now - s_grid.Last() > 250'000'000)
+    return 0;
+  return s_grid.Period();
+}
 #endif
 // PC: the game's speed fits the screen's (main.cpp FollowDisplay), and the pictures come at 30 fps
 std::atomic<bool> s_screen_fits{false}, s_screen_plain{false};
@@ -825,25 +847,50 @@ s64 SnapToRefresh(s64 steady_ns)
     const char* v = std::getenv("SKIES_VSYNC_OFFSET_MS");
     return static_cast<s64>((v ? std::atof(v) : OWN_CLOCK ? -1.0 : 10.0) * 1e6);
   }();
+  static s64 s_before = 0;  // the picture before this one, with a place or without
+  const bool pause = steady_ns - std::exchange(s_before, steady_ns) > 200'000'000;  // a load, a pause
   const s64 period = ScreenPeriod();
   if (!s_on || period == 0 || (OWN_CLOCK && !s_screen_fits.load(std::memory_order_relaxed)))
   {
     if (OWN_CLOCK)
+    {
       s_last_slot = 0;
+      aurora_backend_ask_scene_ready(0);
+    }
     return steady_ns;
   }
   const s64 offset = s_offset >= 0 ? s_offset : period * 4 / 10;
-  // PC: the way back. On a screen that keeps its own time a place holds for minutes; one that has to be chosen again
-  // 8 times in a minute doesn't help (a variable refresh rate in step with us, a game that can't keep up): five
-  // minutes without.
-  static s64 s_until = 0, s_minute = 0;
-  static int s_again = 0;
+  // PC: the way back. On a screen that keeps its own time a place holds for minutes. The fourth new one within two
+  // minutes means it doesn't help: a variable refresh rate in step with us, a game that can't keep up. Each counts,
+  // also one after the clock was lost; one after a load or a pause doesn't.
+  // And a place has to be in time for the graphics chip: scenes that aren't ready when their picture is handed over
+  // could be ready right at a refresh, and with the place kept every one of them, for as long as it is kept.
+  // Then the clock rests for 5 minutes, the next time for 10, 20 ...
+  static s64 s_rest = 300'000'000'000;
+  static std::array<s64, 3> s_places{};
+  static unsigned s_place = 0;
+  const auto rest = [&](const char* why) {
+    Log("[video] the place between two refreshes doesn't help (%s): the game's own time for %lld minutes\n", why,
+        static_cast<long long>(s_rest / 60'000'000'000));
+    s_screen_rest.store(steady_ns + s_rest, std::memory_order_relaxed);
+    s_rest *= 2;
+    s_last_slot = 0;
+    s_places.fill(0);
+    aurora_backend_ask_scene_ready(0);
+  };
   if (OWN_CLOCK)
   {
-    if (steady_ns < s_until)
+    if (pause)
+    {
+      s_last_slot = 0;
+      aurora_backend_ask_scene_ready(0);  // (forgets the ones it counted)
+    }
+    aurora_backend_ask_scene_ready(1);
+    if (std::popcount(aurora_backend_scenes_unready()) >= 8)
+    {
+      rest("the graphics chip needs longer");
       return steady_ns;
-    if (steady_ns - s_last_time > 200'000'000)
-      s_last_slot = 0;  // a load, a pause
+    }
   }
   constexpr s64 SLACK = 5'000'000;
   if (s_last_slot != 0)
@@ -862,19 +909,12 @@ s64 SnapToRefresh(s64 steady_ns)
       return slot;
     }
   }
-  if (OWN_CLOCK && s_last_slot != 0)
+  if (OWN_CLOCK && !pause)
   {
-    if (steady_ns - s_minute > 60'000'000'000)
+    const s64 fourth = std::exchange(s_places[s_place++ % s_places.size()], steady_ns);
+    if (fourth != 0 && steady_ns - fourth < 120'000'000'000)
     {
-      s_minute = steady_ns;
-      s_again = 0;
-    }
-    if (++s_again >= 8)
-    {
-      s_again = 0;
-      s_until = steady_ns + 300'000'000'000;
-      s_last_slot = 0;
-      Log("[video] the place between two refreshes doesn't hold: the pictures keep the game's time for 5 minutes\n");
+      rest("it doesn't hold");
       return steady_ns;
     }
   }
@@ -1174,8 +1214,15 @@ static void FollowScreenCheck()
     const SDL_DisplayMode* const mode = display ? SDL_GetCurrentDisplayMode(display) : nullptr;
     handle = SDL_GetPointerProperty(SDL_GetWindowProperties(window), SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr);
     hz = mode ? mode->refresh_rate : 0.0;
-    if (hz > 130.0)
-      hz = 0.0;  // a refresh there is shorter than our own wobble, and nobody sees one more or less
+    // Another screen or another rate: a new try
+    static SDL_DisplayID s_display = 0;
+    static double s_hz = 0.0;
+    if (std::exchange(s_display, display) != display || std::exchange(s_hz, hz) != hz)
+      s_screen_rest.store(0, std::memory_order_relaxed);
+    // Above 130 a refresh is shorter than our own wobble, and nobody sees one more or less. 1 stops at 60 Hz: at 90
+    // and 120 the graphics chip has half the time, and nobody has measured it there
+    if (hz > (all ? 130.0 : 61.0))
+      hz = 0.0;
   }
 #endif
   ScreenClockFollow(handle, hz);

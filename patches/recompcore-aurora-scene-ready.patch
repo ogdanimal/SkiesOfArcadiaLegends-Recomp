@@ -1,0 +1,89 @@
+diff --git a/GXRuntime/backends/aurora/aurora_graphics.cpp b/GXRuntime/backends/aurora/aurora_graphics.cpp
+index 61573b7..4f123d3 100644
+--- a/GXRuntime/backends/aurora/aurora_graphics.cpp
++++ b/GXRuntime/backends/aurora/aurora_graphics.cpp
+@@ -12,6 +12,7 @@
+ #include <gfx/overlay.hpp>
+ #include <gfx/render_worker.hpp>
+ #include <gfx/restore_pacing.hpp>
++#include <gfx/scene_ready.hpp>
+ #include <gfx/tex_copy_conv.hpp>
+ #include <gfx/texture.hpp>
+ #include <webgpu/gpu.hpp>
+@@ -1019,6 +1020,12 @@ void aurora_backend_set_present_may_wait(int may_wait) {
+         aurora::gfx::set_present_may_wait(may_wait != 0);
+ }
+ 
++// Whether the GPU is done with a scene when its picture is handed over: counted while asked, 0 forgets the count.
++void aurora_backend_ask_scene_ready(int ask) { aurora::gfx::scene_ready::ask(ask != 0); }
++
++// The last 32 pictures with a present time, one bit each: 1 where it wasn't.
++unsigned aurora_backend_scenes_unready(void) { return aurora::gfx::scene_ready::unready(); }
++
+ void aurora_backend_set_present_callback(void (*callback)(void)) {
+     aurora::gfx::set_present_callback(callback);
+ }
+diff --git a/GXRuntime/graphics/aurora/lib/aurora.cpp b/GXRuntime/graphics/aurora/lib/aurora.cpp
+index f08ab15..ef09527 100644
+--- a/GXRuntime/graphics/aurora/lib/aurora.cpp
++++ b/GXRuntime/graphics/aurora/lib/aurora.cpp
+@@ -13,6 +13,7 @@
+ #include "gfx/efb_readback.hpp"
+ #include "gfx/render_worker.hpp"
+ #include "gfx/restore_pacing.hpp"
++#include "gfx/scene_ready.hpp"
+ #include "gx/fifo.hpp"
+ #include "gx/gx.hpp"
+ #include "first_use.hpp"
+@@ -409,6 +410,13 @@ void end_frame() noexcept {
+         const gfx::wait_stats::Timer timer{gfx::wait_stats::Submit};
+         g_queue.Submit(1, &framePasses);
+       }
++      // Local (fork): whether the GPU is done with the scene when its picture is handed over (scene_ready.hpp)
++      const bool askReady = scheduled && gfx::scene_ready::asked();
++      wgpu::Future sceneDone{};
++      if (askReady) {
++        sceneDone = g_queue.OnSubmittedWorkDone(wgpu::CallbackMode::AllowSpontaneous,
++                                                [](wgpu::QueueWorkDoneStatus, wgpu::StringView) {});
++      }
+       webgpu::gpu_prof::mark(webgpu::gpu_prof::Mark::PassesSubmitted);
+       static constexpr wgpu::CommandEncoderDescriptor PresentEncoderDescriptor{.label = "Present encoder"};
+       encoder = webgpu::g_device.CreateCommandEncoder(&PresentEncoderDescriptor);
+@@ -416,6 +424,9 @@ void end_frame() noexcept {
+       if (scheduled) {
+         const gfx::wait_stats::Timer timer{gfx::wait_stats::PresentTime};
+         gfx::restore_pacing::wait_until(at);
++        if (askReady) {
++          gfx::scene_ready::add(webgpu::g_instance.WaitAny(sceneDone, 0) == wgpu::WaitStatus::Success);
++        }
+       } else {
+         gfx::wait_stats::count_early_submit();
+       }
+diff --git a/GXRuntime/graphics/aurora/lib/gfx/scene_ready.hpp b/GXRuntime/graphics/aurora/lib/gfx/scene_ready.hpp
+new file mode 100644
+index 0000000..0b1716a
+--- /dev/null
++++ b/GXRuntime/graphics/aurora/lib/gfx/scene_ready.hpp
+@@ -0,0 +1,22 @@
++#pragma once
++// Local (fork): whether the GPU was done with a scene when its picture was handed over, for the last 32 pictures that
++// had a present time. Counted only while the host asks. The render worker writes, the host reads.
++#include <atomic>
++#include <cstdint>
++
++namespace aurora::gfx::scene_ready {
++inline std::atomic<bool> g_asked{false};
++inline std::atomic<uint32_t> g_unready{0}; // one bit a picture, 1: not done
++
++inline bool asked() noexcept { return g_asked.load(std::memory_order_relaxed); }
++inline uint32_t unready() noexcept { return g_unready.load(std::memory_order_relaxed); }
++inline void ask(bool on) noexcept {
++  g_asked.store(on, std::memory_order_relaxed);
++  if (!on) {
++    g_unready.store(0, std::memory_order_relaxed);
++  }
++}
++inline void add(bool ready) noexcept {
++  g_unready.store((unready() << 1) | (ready ? 0u : 1u), std::memory_order_relaxed);
++}
++} // namespace aurora::gfx::scene_ready
