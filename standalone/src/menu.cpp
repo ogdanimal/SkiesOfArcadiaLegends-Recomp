@@ -2326,30 +2326,6 @@ PadStatus FilterClosed(const PadStatus& raw)
     out.buttons &= ~(PAD_TRIGGER_Z | PAD_BUTTON_X);
     return out;
   }
-  // The mouse camera: wanted while its setting is on and the menu closed; the motion goes to the camera
-  // where the camera control works (else it's dropped, as the cursor is the game's then)
-  {
-    const bool wanted = Get(MOUSE_CAMERA) != 0 && s_mode != Mode::Open;
-    mouse::s_wanted = wanted;
-#if defined(SKIES_STANDALONE_AURORA) && !defined(__ANDROID__)
-    if (!wanted && mouse::s_captured)
-      VideoPost([] { mouse::ReleaseAny(); });
-    // The cursor out of the way a second after it stopped (it comes back as it moves: mouse::Event)
-    const s64 moved = mouse::s_moved_ns.load();
-    const bool menu_open = s_mode == Mode::Open;
-    mouse::s_menu_open = menu_open;
-    static const bool gamescope = VideoGamescope();
-    if (!mouse::s_cursor_hidden &&
-        (gamescope ? !menu_open : moved != 0 && mouse::NowNs() - moved > 1'000'000'000))
-    {
-      mouse::s_cursor_hidden = true;
-      VideoPost([] {
-        if (mouse::s_cursor_hidden)
-          SDL_HideCursor();
-      });
-    }
-#endif
-  }
   ControllerLight();
   int mouse_stick = STICK_CENTER;
   // SKIES_MOUSE_SCRIPT=+T:DX,DY[,WHEEL];... (tests): that motion at T guest seconds after the start, as if
@@ -3289,6 +3265,32 @@ void MenuApplyGame()
 #endif
 }
 
+// The mouse camera: wanted while its setting is on and the menu closed; the motion goes to the camera
+// where the camera control works (else it's dropped, as the cursor is the game's then). Asked with the menu
+// open too: a click there is the menu's, not the camera's.
+static void MouseFollowsMenu()
+{
+  const bool menu_open = s_mode == Mode::Open;
+  const bool wanted = Get(MOUSE_CAMERA) != 0 && !menu_open;
+  mouse::s_wanted = wanted;
+#if defined(SKIES_STANDALONE_AURORA) && !defined(__ANDROID__)
+  if (!wanted && mouse::s_captured)
+    VideoPost([] { mouse::ReleaseAny(); });
+  // The cursor out of the way a second after it stopped (it comes back as it moves: mouse::Event), but not in the menu
+  const s64 moved = mouse::s_moved_ns.load();
+  mouse::s_menu_open = menu_open;
+  static const bool gamescope = VideoGamescope();
+  if (!menu_open && !mouse::s_cursor_hidden && (gamescope || (moved != 0 && mouse::NowNs() - moved > 1'000'000'000)))
+  {
+    mouse::s_cursor_hidden = true;
+    VideoPost([] {
+      if (mouse::s_cursor_hidden)
+        SDL_HideCursor();
+    });
+  }
+#endif
+}
+
 void MenuFilterPad(PadStatus& pad)
 {
   const Hotkeys keys = ReadHotkeys();
@@ -3366,6 +3368,7 @@ void MenuFilterPad(PadStatus& pad)
     }
     break;
   }
+  MouseFollowsMenu();
 #if defined(__ANDROID__)
   // The touch controls lie over the open menu: faint there, but as they are on the rows that set their look
   bool fade = s_mode == Mode::Open;

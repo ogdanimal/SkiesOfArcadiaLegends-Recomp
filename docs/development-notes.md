@@ -5661,6 +5661,11 @@ Before, the game said "Saving completed." although the file never reached the di
   own loop too, does the video thread's work meanwhile (`StepsWhileHeld`). The presents in it leave Windows' messages alone (`SDL_WINDOWS_ENABLE_MESSAGELOOP`).
 - `SKIES_WINDOW_HOLD=0`: as before. The log says `Windows held the window's messages for 3.6 s`. Linux has no such loop; macOS perhaps for an edge. **[not run]**
 
+## A click in the open menu with the mouse camera on (2026-12-30)
+- Whether the mouse is the camera's, and whether the menu is open, was only noted while the menu was closed. So with Mouse camera on, a click on a row took the
+  mouse for the camera and the row wasn't chosen, and in the Steam Deck's Gaming Mode the cursor stayed hidden over the open menu.
+- Now both are noted at each read of the controller (`MouseFollowsMenu`). The cursor stays while the menu is open. **[not run]**
+
 ## Sound on a computer that is only just fast enough (2026-12-29)
 - A player's v0.95.5 log (i7-3770, no FMA; "audio cutouts"): in 44 minutes the pictures came late 32 times by 43 to 196 ms for eight in a row, half of them
   under 64 ms. 40 ms of sound are kept ready (Android 60). The log doesn't show the holes in the sound themselves: a shorter stop is heard and not logged, a
