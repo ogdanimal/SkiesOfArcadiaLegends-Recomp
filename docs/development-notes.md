@@ -4621,7 +4621,8 @@ and kept the unit's bit in `lbl_80347378` set.
   `18-retroid-battle-softlock.sav`). There `lbl_80347378` is 0 and another counter, `lbl_80347374`, is stuck at 3.
 - **Attacks that kill at once** (Eterni, Eternes, Eternum; Death Strike, Crypt Laser, Death Laser, Moonstone Blast) still knocked a member out: they set HP to 0 without any damage. Before them the game rolls against
   the target's resistance to them, and 0 means never. While Invincible is on, `WriteNoSuddenDeath` (`menu.cpp`) keeps that 0 for members on their feet; the game puts its own number back at each round's end. No new game file.
-- Not in story battles 6, 18 and 26, where an enemy has 9,999,999 HP: the story goes on after the defeat, and with Invincible on those attacks are the only way out.
+- Not in story battles 6, 18 and 26: an enemy has 9,999,999 HP and Run is off, so only the party's fall ends them. After 18 and 26 the story goes on. 6 is Galcian standing on the map (`me107d`): a Game Over, with Invincible too, as before.
+- No other story battle is meant to be lost: every other enemy has 72,818 HP or less, and no battle has a limit of rounds.
 - Log, once a fight: `[invincible] attacks that kill at once: never (4 members)` or `a fight to be lost`. **[not run]**
 
 ## Attacks without a freeze on every platform (2026-12-24)

@@ -1869,7 +1869,8 @@ void WriteDrops()
 // Invincible against attacks that kill at once (Eterni, Death Strike): they set the HP to 0 without a hit that qol.c could
 // take away. Before one the game rolls against the target's own resistance to them (+0x42: 10 = the usual chance), and 0
 // means never. So 0 stands there while the setting is on; at each round's end the game puts its own number back. Only for
-// members on their feet. Not in the three fights the story wants lost (an enemy with 9,999,999 HP): nothing else ends those.
+// members on their feet. Not in the three fights nobody can win or run from (an enemy with 9,999,999 HP): only the party's
+// fall ends those. After two of them the story goes on; the third, Galcian on the map of me107d, is a Game Over.
 void WriteNoSuddenDeath()
 {
   static bool s_told = false;
