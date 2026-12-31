@@ -526,9 +526,10 @@ void DiscPrefetchReturn()
   std::vector<std::string> paths;
   for (const auto& e : s_extents)
   {
-    if (e.path.ends_with("/field/ts000110.gvr") || e.path.ends_with("/field/me099e.sct"))
+    // The last one is the EXP screen's, after every fight; the others are the world map's
+    if (e.path.ends_with("/field/ts000110.gvr") || e.path.ends_with("/field/me099e.sct") || e.path.ends_with("/field/hrs_bend.bin"))
       paths.push_back(e.path);
-    if (paths.size() == 2)
+    if (paths.size() == 3)
       break;
   }
   if (paths.empty())
