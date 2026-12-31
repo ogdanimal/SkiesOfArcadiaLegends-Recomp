@@ -14,10 +14,13 @@
     {106, 0x16BF8450, 100, {0.0f, -0.3f, -90.18f}, {1.004f, 1.0f, -1.004f}, "24+48+53+54+59"},  // me106b: stands, left
     {230, 0x16E6016A, 100, {0.0f, -0.17f, 351.4f}, {1.002f, 1.002f, 1.0f}, nullptr},  // me230a: throne hall, left, at the end of the move
     {230, 0x21392C00, 100, {0.0f, -0.17f, 351.4f}, {1.002f, 1.002f, 1.0f}, nullptr},  // me230a: throne hall, left
+    {230, 0x2DFEDF5A, 100, {0.0f, -0.17f, 351.4f}, {1.002f, 1.002f, 1.0f}, nullptr},  // me230a: throne hall, left
     {230, 0x4C4F6113, 100, {0.0f, -0.17f, 351.4f}, {1.002f, 1.002f, 1.0f}, nullptr},  // me230a: throne hall, left
+    {230, 0x5ADA57F3, 100, {0.0f, -0.17f, 351.4f}, {1.002f, 1.002f, 1.0f}, nullptr},  // me230a: throne hall, left, at the end of the turn
     {230, 0x94418D86, 100, {0.0f, -0.17f, 351.4f}, {1.002f, 1.002f, 1.0f}, nullptr},  // me230a: throne hall, left
     {230, 0xAE9A2C00, 100, {0.0f, -0.17f, 351.4f}, {1.002f, 1.002f, 1.0f}, nullptr},  // me230a: throne hall, left
     {230, 0xB34AA063, 100, {0.0f, -0.17f, 351.4f}, {1.002f, 1.002f, 1.0f}, nullptr},  // me230a: throne hall, left
     {230, 0xCA2B8BA8, 100, {0.0f, -0.17f, 351.4f}, {1.002f, 1.002f, 1.0f}, nullptr},  // me230a: throne hall, left
+    {230, 0xEFA05458, 100, {0.0f, -0.17f, 351.4f}, {1.002f, 1.002f, 1.0f}, nullptr},  // me230a: throne hall, left
     {230, 0xF5F97887, 100, {0.0f, -0.17f, 351.4f}, {1.002f, 1.002f, 1.0f}, nullptr},  // me230a: throne hall, left
     {253, 0xA6C311B4, 100, {0.0f, 0.0f, -90.18f}, {1.004f, 1.0f, -1.004f}, "11+48+53+54+58+59"},  // me253a: stands, left
