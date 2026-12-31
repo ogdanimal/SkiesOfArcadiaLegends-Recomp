@@ -34,7 +34,6 @@ struct AudioPressure
   unsigned lone_hold = 4;
   bool lone = false;
   std::int64_t stop_us = 0;  // the last frame with pressure
-  bool allowed = true;  // may turn them off now (interp60.cpp sets it before each Frame)
   int low_queue_ms = 0;  // what set the pressure off, for the log
   std::int64_t low_late_us = 0;
 
@@ -45,7 +44,6 @@ struct AudioPressure
     next.try_us = try_us;
     next.lone_hold = lone_hold;
     next.stop_us = stop_us;
-    next.allowed = allowed;
     *this = next;
   }
 
@@ -89,7 +87,7 @@ struct AudioPressure
       ++age;
       spare_us += ((spare > 0 && spare < 34000 ? spare : 0) - spare_us) / 12;
     }
-    if (low && (limited || allowed))
+    if (low)
     {
       if (!limited)
       {
