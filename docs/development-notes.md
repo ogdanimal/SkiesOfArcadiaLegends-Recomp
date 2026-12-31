@@ -4619,7 +4619,10 @@ and kept the unit's bit in `lbl_80347378` set.
   `0x80347378` with nobody acting.
 - **Not the same:** the freeze after changing the battle speed in the middle of a round (the save
   `18-retroid-battle-softlock.sav`). There `lbl_80347378` is 0 and another counter, `lbl_80347374`, is stuck at 3.
-- **Still so:** instant-death effects knock a member out with Invincible on (they set HP to 0 without any damage).
+- **Attacks that kill at once** (Eterni, Eternes, Eternum; Death Strike, Crypt Laser, Death Laser, Moonstone Blast) still knocked a member out: they set HP to 0 without any damage. Before them the game rolls against
+  the target's resistance to them, and 0 means never. While Invincible is on, `WriteNoSuddenDeath` (`menu.cpp`) keeps that 0 for members on their feet; the game puts its own number back at each round's end. No new game file.
+- Not in story battles 6, 18 and 26, where an enemy has 9,999,999 HP: the story goes on after the defeat, and with Invincible on those attacks are the only way out.
+- Log, once a fight: `[invincible] attacks that kill at once: never (4 members)` or `a fight to be lost`. **[not run]**
 
 ## Attacks without a freeze on every platform (2026-12-24)
 

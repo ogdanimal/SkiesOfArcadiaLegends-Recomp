@@ -1866,6 +1866,51 @@ void WriteDrops()
     LogLater("[drops] %s:%s\n", percent >= DROPS_ALWAYS ? "Always" : "More often", told.c_str());
 }
 
+// Invincible against attacks that kill at once (Eterni, Death Strike): they set the HP to 0 without a hit that qol.c could
+// take away. Before one the game rolls against the target's own resistance to them (+0x42: 10 = the usual chance), and 0
+// means never. So 0 stands there while the setting is on; at each round's end the game puts its own number back. Only for
+// members on their feet. Not in the three fights the story wants lost (an enemy with 9,999,999 HP): nothing else ends those.
+void WriteNoSuddenDeath()
+{
+  static bool s_told = false;
+  const u32 state = Read32(BATTLE_STATE);
+  if (Read32(GAME_MODE) != 7 || state < 4 || state > 7)
+  {
+    s_told = false;
+    return;
+  }
+  if (Get(INVINCIBLE) == 0)
+    return;
+  const auto unit_at = [](u32 slot) {
+    const u32 unit = Read32(BATTLE_UNITS + slot * 4);
+    return unit >= 0x80000000 && unit < 0x817FF000 && unit % 4 == 0 ? unit : 0;
+  };
+  for (u32 slot = 4; slot < 12; ++slot)
+  {
+    const u32 enemy = unit_at(slot);
+    if (enemy == 0 || Read32(enemy + 0x18) < 1000000)
+      continue;
+    if (!s_told)
+      LogLater("[invincible] a fight to be lost: attacks that kill at once stay\n");
+    s_told = true;
+    return;
+  }
+  int members = 0;
+  for (u32 slot = 0; slot < 4; ++slot)
+  {
+    const u32 member = unit_at(slot);
+    if (member == 0 || static_cast<s32>(Read32(member + 0x14)) <= 0 || Read16(member + 0x42) == 0)
+      continue;
+    Write16(member + 0x42, 0);
+    ++members;
+  }
+  if (members > 0 && !s_told)
+  {
+    LogLater("[invincible] attacks that kill at once: never (%d members)\n", members);
+    s_told = true;
+  }
+}
+
 // Ship battles, too. A ship's own table names for each of its up to three items a rule by number, and each item is
 // rolled for itself. The rules are eight routines in one list, used for nothing else: 0 = always, 1 to 4 = 1, 10, 20 and
 // 50 in a hundred, 5 to 7 = the state of our own ship or crew. So the list alone decides, and only 1 to 4 are changed
@@ -2475,7 +2520,10 @@ PadStatus FilterClosed(const PadStatus& raw)
   qol::WriteWorldView();
   const bool qol_present = qol::Present();
   if (qol_present)
+  {
     qol::Write();
+    qol::WriteNoSuddenDeath();
+  }
   else
     g_overclock = 1.0f;
   const camera::Context context = camera::ReadContext();
