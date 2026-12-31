@@ -17,7 +17,7 @@ and quality-of-life improvements.
 
 | Release | Target Date | Focus | Planned Improvements |
 |---------|-------------|-------|----------------------|
-| **Future Release** | TBD | Features and Quality of Life | World map and discovery minimaps, controller lighting customization, and community-requested improvements |
+| **Future Release** | TBD | Features and Quality of Life | World map and discovery minimaps, and community-requested improvements |
 
 📋 **[View the full development roadmap and track progress →](https://github.com/ogdanimal/SkiesOfArcadiaLegends-Recomp/discussions/52)**
 
@@ -105,7 +105,8 @@ uses whichever controller you press, so a controller plugged in later or a secon
 (started from Steam with Steam Input, Steam's controller works the same way; the Steam Controller
 shows as "Steam Controller"). On Android the built-in controller, or
 the first one you connect, is set up for you, and the game also switches to whichever controller you
-press, so a Bluetooth controller works next to a handheld's own; without one, the game shows touch
+press, so a Bluetooth controller works next to a handheld's own.
+A keyboard you connect works too. Without a controller, the game shows touch
 controls (a controller's input hides them, a touch on the screen brings them back; **Settings → Controls →
 Touch controls** or the in-game menu: Auto, Always or Off, and their opacity and size).
 
@@ -136,6 +137,8 @@ The game's own controls are unchanged; on top of them:
 | Tap Z in battle | Battle speed: Normal, 2x, 3x, 4x (off with **Controls → Speed shortcuts** in the in-game menu) |
 | Hold Z and press X outside battle | Field speed (cutscenes, walking, sailing): Normal, 1.5x, 2x, 3x (off with **Speed shortcuts** too) |
 | L3 or R3 (a stick click) | Invincible on / off (a key for it can be set in Button mapping) |
+| F1 on the keyboard | Save to the chosen slot |
+| F2 on the keyboard | Load the chosen slot: press it once to see its date, and again within 3 seconds to load it |
 
 Nearly every setting is also in the launcher's **Settings** window, with a short description of each.
 **Settings → Controls** has the controller, every button and key, the stick dead zone and rumble.
@@ -152,19 +155,29 @@ press Start**), or in the launcher's **Settings** window.
 - **HUD placement** on a wide picture: at the screen edges, in a centred 21:9 or 16:9 area (easier to
   take in on an ultrawide), or the original 4:3 layout in the middle.
 - **60 fps** by frame interpolation, or the original 30.
+- **30 fps, smooth** (Windows and Linux, in the **Frame rate** row): shows each picture for the same time, so
+  walking and flying look more even. It is made for 60 Hz screens and needs **V-Sync** off.
 - **Full screen or a window:** Alt+Enter or F11 on the keyboard (Option+Enter on a Mac), or **Graphics → Screen** in the in-game menu.
 - Internal resolution and anti-aliasing; texture filtering (smooth or sharp pixels), anisotropic
   filtering, and **Scaling**: Sharp keeps the original resolution (640x528) crisp on a large screen.
 - **Camera control:** hold Z and use the C-stick to tilt, and R / L to zoom (towns, dungeons and the
   world map; on the world map Z + C-stick left / right also turns around the ship).
 - **Battle speed** up to 4x: tap Z during a battle. Spells and special attacks, ship battles' too,
-  still play at normal speed, so their sound stays with the picture.
+  still play at normal speed, so their sound stays with the picture. Items such as Pyrum Box and Repair Kit
+  play at normal speed too.
 - **Field speed** 1.5x, 2x or 3x for cutscenes, towns, dungeons and sailing: hold Z and press X
   outside battle. A desktop PC holds 2x everywhere; 3x needs a fast one. Where a device can't keep
   up, it steps down by itself to what that device holds (a Retroid Pocket 5: about 1.25x-1.5x).
 - **Options:** random encounter rate (off to 4x), Hold B for no random battles, EXP / gold / magic
   EXP (off to 4x), item drops (normal, more often, always), draw distance on the world map (original,
-  far), and Invincible.
+  far), and Invincible (your party's HP and MP stay full in battles, and attacks that knock someone out at
+  once don't work on them; the few story fights that you can't win stay as they are).
+- **Mute in background** (Windows, Linux and macOS, **Sound** tab): no sound while another window is in
+  front. It is off until you turn it on.
+- **Controller light:** on a controller with a colour light (such as a DualSense or DualShock 4), the light
+  follows the game. In the in-game menu's **Controls** tab you can pick its colours and its brightness, let it
+  pulse red when someone's HP is low in a battle on foot, or turn it off. Android needs version 12 or newer for
+  this. On Linux and Android, some systems don't let the game reach the light; the menu then says **No RGB LED**.
 - **Steam Deck tuning** (every disc, on by itself on a Steam Deck): steadier sound and shorter loading into and
   out of battles. When the Deck can't keep up, 60 fps drops to 30 for a while to keep the sound going. To turn
   it off: in-game menu, **Sound → Steam Deck tuning**, then start the game again.
@@ -178,8 +191,7 @@ press Start**), or in the launcher's **Settings** window.
   from your own Eternal Arcadia discs (see [Uncensored](#uncensored)).
 - **HD textures** (optional): a texture pack you downloaded, imported in Settings (see
   [HD textures](#hd-textures)).
-- **Save states:** five slots (**F1** on the keyboard saves to the chosen one, **F2** pressed twice within
-  3 seconds loads it), plus an auto-save every
+- **Save states:** five slots (**F1** on the keyboard saves to the chosen one, **F2** loads it), plus an auto-save every
   10 minutes on the field (the newest three are kept). Your memory card saves are never touched by a state. Each version of the game keeps its own
   (the European and Japanese ones in `StateSaves/GEAP8P` and `StateSaves/GEAJ8P`), so Continue and
   the slots only show the disc you play.
@@ -339,6 +351,7 @@ launcher's Settings). A lower **Resolution** helps too where the graphics chip i
 - On Android, how fast 2x and more can run depends on the device. The game slows down by itself to what the
   device can hold.
 - An auto-save can cause a brief hitch on Android.
+- On Linux with NVIDIA's own driver, **30 fps, smooth** makes no difference: it plays like plain 30 fps.
 
 ## Reporting a Problem
 

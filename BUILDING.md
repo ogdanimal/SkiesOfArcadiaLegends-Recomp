@@ -108,7 +108,7 @@ python3 -I tools/applydolpatch.py /path/to/japanese/main.dol release/skies-wides
 
 `tools/ci-codegen.sh` is the release recipe: from a folder holding `main.dol` (the USA original),
 `main-eu.dol` (the European original), `main-jp.dol` (the Japanese original; without either, the
-games it has) and the PGO profiles `pgo/096/us.profdata`, `eu.profdata` and `jp.profdata` (one per game, for every target),
+games it has) and the PGO profiles `pgo/ws68/us.profdata`, `eu.profdata` and `jp.profdata` (one per game, for every target),
 it patches each DOL, runs DolRecomp for each target in
 `tools/codegen-targets.txt` (Windows, Linux, Android, macOS; one line each: the LLVM triple, CPU and
 profile) and precomputes each module's tables, so the module builds below never need the DOL. The
@@ -347,7 +347,7 @@ uses; none at repository level):
 
 | Secret | What |
 |---|---|
-| `SOAL_SECRETS_REPO_WITH_PAT` | `https://x-access-token:<PAT>@github.com/<owner>/<secrets repo>.git`: `main.dol` (USA original, SHA-256 `87c240ac...`), `main-eu.dol` (European original, `d0e9fc91...`), `main-jp.dol` (Japanese original, `4aa0f3dc...`) and `pgo/096/us.profdata`, `eu.profdata`, `jp.profdata` at its root, on the branch `INPUTS_BRANCH` names in `validate.yml` |
+| `SOAL_SECRETS_REPO_WITH_PAT` | `https://x-access-token:<PAT>@github.com/<owner>/<secrets repo>.git`: `main.dol` (USA original, SHA-256 `87c240ac...`), `main-eu.dol` (European original, `d0e9fc91...`), `main-jp.dol` (Japanese original, `4aa0f3dc...`) and `pgo/ws68/us.profdata`, `eu.profdata`, `jp.profdata` at its root, on the branch `INPUTS_BRANCH` names in `validate.yml` |
 | `SOAL_ARTIFACT_KEY` | any long random string (encrypts the codegen artifact) |
 | `RELEASE_KEYSTORE_BASE64`, `RELEASE_STORE_PASSWORD`, `RELEASE_KEY_PASSWORD`, `RELEASE_KEY_ALIAS` | Android release signing (`tools/make-release-key.sh`, then `tools/set-release-secrets.sh`) |
 

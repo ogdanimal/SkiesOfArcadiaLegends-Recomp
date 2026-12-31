@@ -1,26 +1,41 @@
-This small update fixes game starts, menu clicks and one cutscene. Nothing about how the game plays has changed.
+Items now play at normal speed in fast battles, **F2** loads your quick save, and you can pick the colours of your controller's light. There is also a smoother 30 fps for Windows and Linux.
 
-## Starting the game
+## Battles
 
-- **Windows:** the game now starts from a folder with accents in its name, like `Spiele é ü`. Before, no window came up. This needs Windows 10 version 1903 or newer, or Windows 11.
-- **Windows and Linux:** closing the game very early a few times no longer stops it from starting. Before, it asked you to change the **Renderer** setting.
+- **Items in fast battles:** at 2x to 4x battle speed, items like Pyrum Box now play at normal speed, as spells already do. The rest of the battle stays fast.
+- **Ship battles:** Repair Kits do the same.
+- **Invincible:** attacks that knock someone out at once no longer work on your party. The few story fights that you can't win stay as they were.
 
-## Menu and saves
+## Saves
 
-- **Mouse:** with **Mouse camera** on, you can click the rows of the open menu again. The pointer stays while the menu is open.
-- **Dark picture:** the game gets darker if you don't press anything for five minutes. A save state made then no longer starts dark.
+- **F2 loads your quick save.** Press it once to see the date of the save. Press it again within three seconds to load it. F1 still saves.
+- If you already use F2 for something else, it keeps doing that.
 
-## 60 fps and Display refresh
+## Controller and keyboard
 
-- **Burning forest:** in one cutscene, parts of the big ship's arm came loose while it moved. Now the arm stays in one piece ([#60](https://github.com/ogdanimal/SkiesOfArcadiaLegends-Recomp/issues/60)).
+- **Controller light:** does your controller have a colour light, like a DualSense or DualShock 4? You can now pick its colours for towns and dungeons, for the world map and for battles. You can also change how bright it is. Look under **Controls** in the in-game menu.
+- **Low HP light:** if you turn it on, the light pulses red in battles on foot when someone has a quarter of their HP or less.
+- **Where the light works:** on Android you need Android 12 or newer. On Linux and Android, some systems don't let the game reach the light. The menu then says **No RGB LED**.
+- **Keyboard and controller together:** the keys for walking and for the camera now work while a controller is connected.
 
-## Portable folder
+## Picture
 
-- **Windows and Linux:** if you use `portable.txt`, the prepared graphics files are now kept in the `User` folder too. The first start after this update takes longer, because the game prepares them once more.
+- **30 fps, smooth:** a new choice under **Frame rate**, for Windows and Linux. Walking and flying look more even. It is made for 60 Hz screens, and **V-Sync** must be off. On Linux with NVIDIA's own driver it does nothing yet.
+- **Justice Shield:** on a wide screen, its light now reaches both sides of the picture ([#68](https://github.com/ogdanimal/SkiesOfArcadiaLegends-Recomp/issues/68)).
+- **Terminal, Galcian's attack:** its light now reaches both sides too.
+- **Cutscenes on a wide screen:** in the scene with Vigoro on his bridge, you no longer see past the end of the room ([#10](https://github.com/ogdanimal/SkiesOfArcadiaLegends-Recomp/issues/10)).
+- The same is fixed in a long view of the throne hall and in three shorter views.
 
-## For people who build the game
+## Sound
 
-- There is now a guide for helping with the project, some first automatic tests, and better Windows build scripts. Thanks to Katkat95 for all of these ([#62](https://github.com/ogdanimal/SkiesOfArcadiaLegends-Recomp/pull/62), [#63](https://github.com/ogdanimal/SkiesOfArcadiaLegends-Recomp/pull/63), [#64](https://github.com/ogdanimal/SkiesOfArcadiaLegends-Recomp/pull/64), [#65](https://github.com/ogdanimal/SkiesOfArcadiaLegends-Recomp/pull/65)).
+- **Mute in background:** a new choice under **Sound**, for Windows, Linux and macOS. Turn it on, and the game is silent while you use another window.
+
+## Android
+
+- **Keyboard:** the keys of a connected keyboard work again after you have used a controller. You can also change them in the menu.
+- **Game folder:** if the app may not open the game's folder, it now tells you so. Before, it asked for your disc.
+
+Thanks to Katkat95 for the controller light, the mute setting and F2 ([#66](https://github.com/ogdanimal/SkiesOfArcadiaLegends-Recomp/pull/66), [#69](https://github.com/ogdanimal/SkiesOfArcadiaLegends-Recomp/pull/69)).
 
 > [!NOTE]
 > **Updating on Windows, Linux or macOS**
