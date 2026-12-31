@@ -6467,24 +6467,15 @@ imitated there: `MODERNGEKKO_NO_FMA3=1`, and FMA and AVX2 off in glibc. Medians.
 - **[run]** with pokes instead of this code, on a Windows laptop and a Thor (USA): 1.00x on both. Thor: the game's thread 8.8 % more instructions, the chip 43 -> 48 % busy, no late pictures. Pocket 5, this code: 8.7 % more instructions, 1.5 % more cycles, the chip 71 -> 78 % busy, 1.00x.
 - **[run]**, this code: Thor, three discs, the switch in the menu and a saved state, 1.00x; Windows, USA, ten pairs of pictures. **[not run]:** Linux, macOS, other ships between 1200 and 2250.
 
-## Two questions fewer in the generated code (2026-12-29, off)
-- FP's mark holds the MSR's value, not the comparison: with a second user of the comparison LLVM keeps `!=` before it reads the speed profile, and the check number no longer fits (76 of 136 objects lost it on a laptop; PIPE and the calls 0). In this form 0 of 5,461 lost it **[run]**.
-- `patches/dolrecomp-fewer-questions.patch`. **[run]**, a Windows laptop: town, map, fight and ship battle end with the same numbers, but the time is the same too (-0.5 to +0.7 %). So it stays off and will go out later.
-- `DOLRECOMP_LLVM_FP=kept`: once a block has asked whether floating point is allowed, an ordinary load or store doesn't make it ask again. `mtmsr`, `rfi`, calls and the interpreter still do.
-  **Rule:** a host hook for reads and writes outside memory must never clear that MSR bit.
-- `DOLRECOMP_LLVM_PIPE=first`: a store at a register - 0x8000 (the game's habit for the pipe) asks for the pipe's page before main memory. Only where the speed profile saw more of those than of the others.
-- The emitter leaves marks (calls that do nothing), a late pass turns them into shorter ways. So a speed profile made without the switches should fit; the profile guard tells.
-- An unknown word in a switch stops the generator. `generated.c` says which are on: `// questions: fp-kept,pipe-first`.
+## Two questions fewer in the generated code: tried, left out (2026-12-29)
+- The generator asked "floating point allowed?" less often, and for the pipe before main memory. **[run]**, a Windows laptop: the same end numbers, but no gain (-0.5 to +0.7 %).
+- The code: commits `58278a6` and `53c4ba2`. Never measured on a phone.
 
-## Generated functions that keep no register (2026-12-28, off)
-- The parts of the generated code (`func_X_budget`) go from one to the next by tail calls. With LLVM's `fastcc` each still saves the registers it uses and puts them back before it goes on. With `preserve_none`
-  it doesn't; only one that calls and comes back puts its own values aside around the call.
-- `DOLRECOMP_LLVM_CALLS=preserve-none` when the code is generated (`patches/dolrecomp-preserve-none.patch`). `generated.c` gets the line `// calls: preserve-none`. The four link scripts look for it and define
-  `SKIES_PRESERVE_NONE`; there is no second switch. Without it all comes out as before, and both kinds can lie side by side (the object cache tells them apart).
-- The arguments are then in r12, r13, r14 (x86-64, Windows too) and x20, x21, x22 (ARM64), in LLVM 20 and 21. **Trap:** LLVM 19 had another order, so C++ never calls such a function itself: `standalone/module/calls.S`
-  does (`parts::Call`), and `affine.S` takes the calls that come from there.
-- **[counted]** with a profile's 250 busiest parts, instructions a picture: Android -5.2 to -5.5%, Linux -4.7 to -5.1%, macOS -4.8 to -5.2%, Windows -7.5 to -8.1%; objects 1.6 to 5.9% larger. No time measured.
-- **[run]** the assembly alone, against stand-ins that lose every register: Linux and Windows. **[not run]:** a module, the game, ARM64.
+## Generated functions that keep no register: counted, left out (2026-12-29)
+- The parts of the generated code go from one to the next by tail calls. With LLVM's `fastcc` each still saves the registers it uses; with `preserve_none` it doesn't.
+- **[counted]** with a profile's 250 busiest parts, instructions a picture: Android -5.2 to -5.5%, Linux -4.7 to -5.1%, macOS -4.8 to -5.2%, Windows -7.5 to -8.1%; objects 1.6 to 5.9% larger. **No module was ever made with it, no time measured.**
+- The code: commit `06d51f0` (generator, the four link scripts, `standalone/module/calls.S` and `parts.h`, the tests). The assembly ran alone on Linux and Windows.
+- **Trap:** the arguments are then in r12, r13, r14 (x86-64) and x20, x21, x22 (ARM64) with LLVM 20 and 21, but LLVM 19 had another order. So C++ must not call such a function itself.
 
 ## Android: the game opened while the last one still ends (2026-12-29)
 - **Seen in the code, not on a device:** SDL runs its main once per process and ends a second start there with `System.exit(0)`. After Quit game the process lives on for a moment, until Android destroys its screen.

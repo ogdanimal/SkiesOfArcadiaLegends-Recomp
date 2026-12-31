@@ -19,12 +19,6 @@ TABLES=()
 . tools/module-routines.sh
 SDK=(-arch arm64 -mmacosx-version-min=13.0)
 rm -rf "$OUT/affine"; mkdir -p "$OUT/affine"
-# How the generated functions call each other (DOLRECOMP_LLVM_CALLS when they were made; standalone/module/parts.h)
-CALLS_O=
-if grep -q '^// calls: preserve-none' "$GEN/generated.c"; then
-  SDK+=(-DSKIES_PRESERVE_NONE) CALLS_O=" $OUT/affine/calls.o"
-  "${CC:-cc}" "${SDK[@]}" -c standalone/module/calls.S -o "$OUT/affine/calls.o"
-fi
 "${CXX:-c++}" "${SDK[@]}" -std=c++20 -O3 -Wall -Wextra -Werror -fPIC -fvisibility=hidden -fno-exceptions -fno-rtti \
   -fno-threadsafe-statics -ffp-contract=off "${ROUTINES[@]}" \
   -I"$PWD/lib/ModernGekko/include" -c standalone/module/affine.cpp -o "$OUT/affine/affine.o"
@@ -103,7 +97,7 @@ assert not missing, f"no object defines {missing}"
 print("renamed:", ", ".join(f"{n.decode()} in {f}" for n, f in defined.items()))
 P
 GEN=$OUT/affine/generated
-TABLES+=("-DCMAKE_SHARED_LINKER_FLAGS=$OUT/affine/entry-$PART.o $OUT/affine/entry-$VECTOR_PART.o $OUT/affine/entry-$SINE_PART.o $OUT/affine/entry-$COSINE_PART.o $OUT/affine/affine.o $OUT/affine/sine.o $OUT/affine/entry-$PLAIN_PART.o $OUT/affine/entry-$WORD_PART.o $OUT/affine/entry-$WEIGHTS_PART.o $OUT/affine/vertices.o$CALLS_O")
+TABLES+=("-DCMAKE_SHARED_LINKER_FLAGS=$OUT/affine/entry-$PART.o $OUT/affine/entry-$VECTOR_PART.o $OUT/affine/entry-$SINE_PART.o $OUT/affine/entry-$COSINE_PART.o $OUT/affine/affine.o $OUT/affine/sine.o $OUT/affine/entry-$PLAIN_PART.o $OUT/affine/entry-$WORD_PART.o $OUT/affine/entry-$WEIGHTS_PART.o $OUT/affine/vertices.o")
 # thousands of chunk objects: the link line doesn't fit in ARG_MAX without a response file
 export CMAKE_NINJA_FORCE_RESPONSE_FILE=1
 cmake -S "$D/module-template" -B "$OUT" -G Ninja -DCMAKE_BUILD_TYPE=Release \

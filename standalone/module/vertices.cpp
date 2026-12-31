@@ -6,12 +6,12 @@
 // each call too and compares all of it. The host logs the counters ([vertices], cpu.cpp). tools/sa-affine-test.sh compares the two.
 #include "vertices.h"
 #include "chain.h"
-#include "parts.h"
 #include <cstdlib>
 
 extern "C" void (*g_mem_write_journal)(uint32_t, uint32_t, void*);
 
-// The parts of the generated code with the three loops' tops, and with the entries. Called through parts.h. These names go through SkiesTryVertices again where a part has an entry too: it declines a loop's top
+// The parts of the generated code with the three loops' tops, and with the entries. LLVM fastcc, for these arguments the C convention
+// (as in affine.S). These names go through SkiesTryVertices again where a part has an entry too: it declines a loop's top
 #define JOIN(a, b) a##b
 #define NAME(a, b) JOIN(a, b)
 #if defined(_WIN32)
@@ -67,8 +67,8 @@ template <Kind K> bool Start(CPUState& c, uint64_t* chain, uint64_t route)
   {
     ++count[HANDED];
     chain[BACK] -= !PLACE[K].turn_edge;  // (such a loop's top counts when it is entered: see Follow)
-    parts::Call(K == PLAIN ? SKIES_PLAIN_TOP_PART : K == WORD ? SKIES_WORD_TOP_PART : SKIES_WEIGHTS_TOP_PART, &c, chain,
-                uint64_t{link} << 32 | PLACE[K].Top());
+    (K == PLAIN ? SKIES_PLAIN_TOP_PART : K == WORD ? SKIES_WORD_TOP_PART : SKIES_WEIGHTS_TOP_PART)(
+        &c, chain, uint64_t{link} << 32 | PLACE[K].Top());
     return true;
   }
   if (walk.stop == Walk::EDGE)
@@ -107,8 +107,8 @@ template <Kind K> bool Verify(CPUState& c, uint64_t* chain, uint64_t route)
   before.Back(c.ram);
   std::memcpy(&c, &old, sizeof(c));
   std::memcpy(chain, old_chain, sizeof(old_chain));
-  parts::Call(K == PLAIN ? NAME(__real_, SKIES_PLAIN_PART) : K == WORD ? NAME(__real_, SKIES_WORD_PART) : NAME(__real_, SKIES_WEIGHTS_PART),
-              &c, chain, route);
+  (K == PLAIN ? NAME(__real_, SKIES_PLAIN_PART) : K == WORD ? NAME(__real_, SKIES_WORD_PART) : NAME(__real_, SKIES_WEIGHTS_PART))(
+      &c, chain, route);
   const uint64_t kind = (std::memcmp(&made, &c, sizeof(c)) ? 1 : 0) + (std::memcmp(made_chain, chain, sizeof(made_chain)) ? 2 : 0) +
                         (after.Same(c.ram) ? 0 : 4);
   if (kind && !count[DIFFER]++)

@@ -6,7 +6,6 @@
 // SKIES_SINE=verify runs the routine at each hit too and compares all of it. The host logs the counters ([sine], cpu.cpp).
 // Linked as the matrix routines are (affine.S); tools/sa-affine-test.sh compares the two.
 #include "chain.h"
-#include "parts.h"
 #include "moderngekko/cpu_state.h"
 #include <algorithm>
 #include <bit>
@@ -14,7 +13,7 @@
 #include <cstdlib>
 #include <cstring>
 
-// The recompiled functions' parts with the two routines. Called through parts.h
+// The recompiled functions' parts with the two routines. LLVM fastcc, for these arguments the C convention (as in affine.S)
 #define JOIN(a, b) a##b
 #define NAME(a, b) JOIN(a, b)
 #define REAL_SINE NAME(__real_, SKIES_SINE_PART)
@@ -126,7 +125,7 @@ void Real(CPUState& c, Chain* chain, Word entry)
   const bool goes_on = GoesOnInCaller(entry, link);
   if (goes_on)
     c.lr = NOWHERE;
-  parts::Call(entry == SINE ? REAL_SINE : REAL_COSINE, &c, chain, Chain{c.lr} << 32 | entry);
+  (entry == SINE ? REAL_SINE : REAL_COSINE)(&c, chain, Chain{c.lr} << 32 | entry);
   if (!goes_on)
     return;
   Put(c, sp + 4, link);

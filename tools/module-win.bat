@@ -52,16 +52,10 @@ for /f "tokens=2-20" %%a in ('findstr /c:"%GAME_ID%) " tools\module-routines.sh'
 )
 if "%WEIGHTS_TOP%"=="" echo no matrix routine known for %GAME_ID% & exit /b 1
 if not exist "%~2\affine" mkdir "%~2\affine"
-rem How the generated functions call each other (DOLRECOMP_LLVM_CALLS when they were made; standalone/module/parts.h)
-set CALLS=
-set CALLS_O=
-findstr /b /c:"// calls: preserve-none" "%~1\generated.c" >nul && set CALLS=-DSKIES_PRESERVE_NONE
-if not "%CALLS%"=="" clang -c standalone\module\calls.S -o "%~2\affine\calls.o" || exit /b 1
-if not "%CALLS%"=="" set CALLS_O= %~2\affine\calls.o
-clang++ %CALLS% -std=c++20 -O3 -Wall -Wextra -Werror -D_CRT_SECURE_NO_WARNINGS -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH -fms-runtime-lib=dll -fno-exceptions -fno-rtti -fno-threadsafe-statics -ffp-contract=off -DSKIES_AFFINE_ENTRY=0x%ENTRY%u -DSKIES_AFFINE_CONSTANT=0x%CONSTANT%u -DSKIES_VECTOR_ENTRY=0x%VECTOR%u -DSKIES_MATRIX_COPY_ENTRY=0x%MATRIX_COPY%u -Ilib\ModernGekko\include -c standalone\module\affine.cpp -o "%~2\affine\affine.o" || exit /b 1
-clang++ %CALLS% -std=c++20 -O3 -Wall -Wextra -Werror -D_CRT_SECURE_NO_WARNINGS -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH -fms-runtime-lib=dll -fno-exceptions -fno-rtti -fno-threadsafe-statics -ffp-contract=off -DSKIES_SINE_ENTRY=0x%SINE%u -DSKIES_COSINE_ENTRY=0x%COSINE%u -DSKIES_SINE_PART=func_%SINE_PART%_budget -DSKIES_COSINE_PART=func_%COSINE_PART%_budget -Ilib\ModernGekko\include -c standalone\module\sine.cpp -o "%~2\affine\sine.o" || exit /b 1
-clang++ %CALLS% -std=c++20 -O3 -Wall -Wextra -Werror -D_CRT_SECURE_NO_WARNINGS -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH -fms-runtime-lib=dll -fno-exceptions -fno-rtti -fno-threadsafe-statics -ffp-contract=off -DSKIES_PLAIN_ENTRY=0x%PLAIN%u -DSKIES_WORD_ENTRY=0x%WORD%u -DSKIES_WEIGHTS_ENTRY=0x%WEIGHTS%u -DSKIES_PLAIN_PART=func_%PLAIN_PART%_budget -DSKIES_WORD_PART=func_%WORD_PART%_budget -DSKIES_WEIGHTS_PART=func_%WEIGHTS_PART%_budget -DSKIES_PLAIN_TOP_PART=func_%PLAIN_TOP%_budget -DSKIES_WORD_TOP_PART=func_%WORD_TOP%_budget -DSKIES_WEIGHTS_TOP_PART=func_%WEIGHTS_TOP%_budget -Ilib\ModernGekko\include -c standalone\module\vertices.cpp -o "%~2\affine\vertices.o" || exit /b 1
-set OBJECTS=%~2\affine\affine.o %~2\affine\sine.o %~2\affine\vertices.o%CALLS_O%
+clang++ -std=c++20 -O3 -Wall -Wextra -Werror -D_CRT_SECURE_NO_WARNINGS -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH -fms-runtime-lib=dll -fno-exceptions -fno-rtti -fno-threadsafe-statics -ffp-contract=off -DSKIES_AFFINE_ENTRY=0x%ENTRY%u -DSKIES_AFFINE_CONSTANT=0x%CONSTANT%u -DSKIES_VECTOR_ENTRY=0x%VECTOR%u -DSKIES_MATRIX_COPY_ENTRY=0x%MATRIX_COPY%u -Ilib\ModernGekko\include -c standalone\module\affine.cpp -o "%~2\affine\affine.o" || exit /b 1
+clang++ -std=c++20 -O3 -Wall -Wextra -Werror -D_CRT_SECURE_NO_WARNINGS -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH -fms-runtime-lib=dll -fno-exceptions -fno-rtti -fno-threadsafe-statics -ffp-contract=off -DSKIES_SINE_ENTRY=0x%SINE%u -DSKIES_COSINE_ENTRY=0x%COSINE%u -DSKIES_SINE_PART=func_%SINE_PART%_budget -DSKIES_COSINE_PART=func_%COSINE_PART%_budget -Ilib\ModernGekko\include -c standalone\module\sine.cpp -o "%~2\affine\sine.o" || exit /b 1
+clang++ -std=c++20 -O3 -Wall -Wextra -Werror -D_CRT_SECURE_NO_WARNINGS -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH -fms-runtime-lib=dll -fno-exceptions -fno-rtti -fno-threadsafe-statics -ffp-contract=off -DSKIES_PLAIN_ENTRY=0x%PLAIN%u -DSKIES_WORD_ENTRY=0x%WORD%u -DSKIES_WEIGHTS_ENTRY=0x%WEIGHTS%u -DSKIES_PLAIN_PART=func_%PLAIN_PART%_budget -DSKIES_WORD_PART=func_%WORD_PART%_budget -DSKIES_WEIGHTS_PART=func_%WEIGHTS_PART%_budget -DSKIES_PLAIN_TOP_PART=func_%PLAIN_TOP%_budget -DSKIES_WORD_TOP_PART=func_%WORD_TOP%_budget -DSKIES_WEIGHTS_TOP_PART=func_%WEIGHTS_TOP%_budget -Ilib\ModernGekko\include -c standalone\module\vertices.cpp -o "%~2\affine\vertices.o" || exit /b 1
+set OBJECTS=%~2\affine\affine.o %~2\affine\sine.o %~2\affine\vertices.o
 for %%p in (%PART% %VECTOR_PART%) do call :entry "%~1" "%~2" %%p SkiesTryAffine || exit /b 1
 for %%p in (%SINE_PART% %COSINE_PART%) do call :entry "%~1" "%~2" %%p SkiesTrySine || exit /b 1
 for %%p in (%PLAIN_PART% %WORD_PART% %WEIGHTS_PART%) do call :entry "%~1" "%~2" %%p SkiesTryVertices || exit /b 1
@@ -69,7 +63,7 @@ set AFFINE="-DCMAKE_SHARED_LINKER_FLAGS=%OBJECTS:\=/%"
 exit /b 0
 
 :entry
-clang %CALLS% -DSKIES_AFFINE_PART=func_%3_budget -DSKIES_TRY=%4 -c standalone\module\affine.S -o "%~2\affine\entry-%3.o" || exit /b 1
+clang -DSKIES_AFFINE_PART=func_%3_budget -DSKIES_TRY=%4 -c standalone\module\affine.S -o "%~2\affine\entry-%3.o" || exit /b 1
 set FOUND=
 for %%f in ("%~1\chunks\chunk_*_%3.o") do set "FOUND=%%~f"
 if "%FOUND%"=="" echo no object with func_%3_budget & exit /b 1

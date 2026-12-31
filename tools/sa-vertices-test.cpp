@@ -6,7 +6,6 @@
 // tools/sa-affine-test.sh builds it; the main of sa-affine-test.cpp calls VerticesTest.
 #undef NDEBUG
 #include "../standalone/module/vertices.cpp"
-#include "sa-parts-test.h"
 #include <cassert>
 #include <cstdio>
 #include <random>
@@ -19,9 +18,9 @@ PART(SKIES_PLAIN_PART);
 PART(SKIES_WORD_PART);
 PART(SKIES_WEIGHTS_PART);
 #define ORIGINAL(part) \
-  extern "C" void STANDIN(NAME(__real_, part))(CPUState* c, uint64_t* chain, uint64_t route) \
+  extern "C" void NAME(__real_, part)(CPUState* c, uint64_t* chain, uint64_t route) \
   { \
-    parts::Call(part, c, chain, route); \
+    part(c, chain, route); \
     if (s_planted) /* (what SKIES_VERTEX_LOOP=verify has to see) */ \
       c->xer ^= 1u << 29; \
   }
@@ -173,7 +172,7 @@ int VerticesTest()
     const Word link = c.lr;
     const uint64_t route = uint64_t{link} << 32 | PLACE[kind].entry;
     Take(s_start, c, chain, ram, frame);
-    parts::Call(entries[kind], &c, chain, route);
+    entries[kind](&c, chain, route);
     Take(s_want, c, chain, ram, frame);
     Back(s_start, c, chain, ram, frame);
     const bool verify = i >= CASES / 2;
@@ -226,7 +225,7 @@ int VerticesTest()
       if (edge)
         break;  // (its part has no name here)
       Back(s_start, c, chain, ram, frame);
-      parts::Call(loops[kind], &c, chain, uint64_t{c.pc} << 32 | c.pc);
+      loops[kind](&c, chain, uint64_t{c.pc} << 32 | c.pc);
       std::memset(chain, 0, sizeof(chain));
       Take(s_want, c, chain, ram, frame);
       if (!Same(s_got, made ? s_want : s_start))

@@ -4,14 +4,13 @@
 // the whole CPU state, the call chain and all the memory around compared after each. Part of tools/sa-affine-test.sh.
 #undef NDEBUG
 #include "../standalone/module/copy.cpp"
-#include "sa-parts-test.h"
 #include <cassert>
 #include <cstdio>
 #include <random>
 #include <vector>
 
 extern "C" void original_copy(CPUState*, uint64_t*, uint64_t);
-extern "C" void STANDIN(__real_func_80005500_budget)(CPUState* c, uint64_t* chain, uint64_t route)
+extern "C" void __real_func_80005500_budget(CPUState* c, uint64_t* chain, uint64_t route)
 {
   original_copy(c, chain, route);
 }
@@ -75,7 +74,7 @@ int CopyTest()
       const uint32_t left = d.gpr[5];
       const uint64_t next = Copy(d, y, route);
       faster += d.gpr[5] != left;
-      parts::Call(__real_func_80005500_budget, &d, y, next);
+      __real_func_80005500_budget(&d, y, next);
       d.ram = c.ram;
       ++slices;
       if (std::memcmp(&c, &d, sizeof(c)) || std::memcmp(x, y, sizeof(x)))

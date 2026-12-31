@@ -5,7 +5,6 @@
 // (standalone/src/deck_profile.cpp). Anything out of the ordinary is left to the routine. Linked with
 // -Wl,--wrap=func_80005500,--wrap=func_80005500_budget (tools/module-linux.sh); tools/sa-affine-test.sh compares the two.
 #include "chain.h"
-#include "parts.h"
 #include "moderngekko/cpu_state.h"
 #include <algorithm>
 #include <cstdint>
@@ -13,7 +12,7 @@
 #include <cstring>
 
 extern "C" void (*g_mem_write_journal)(uint32_t, uint32_t, void*);
-// (see parts.h)
+// The generated functions are LLVM fastcc, on x86-64 the registers of the C convention (as in affine.S)
 extern "C" __attribute__((visibility("hidden"))) void __real_func_80005500_budget(CPUState*, uint64_t*, uint64_t);
 
 namespace
@@ -72,26 +71,19 @@ uint64_t Copy(CPUState& c, uint64_t* chain, uint64_t route)
 }
 }  // namespace
 
-extern "C" __attribute__((visibility("hidden"))) uint64_t SkiesCopyRoute(CPUState* cpu, uint64_t* chain, uint64_t route)
+extern "C" __attribute__((visibility("hidden"))) void __wrap_func_80005500_budget(CPUState* cpu, uint64_t* chain,
+                                                                                  uint64_t route)
 {
   static const bool use = [] {
     const char* option = std::getenv("SKIES_COPY");
     return option && std::strcmp(option, "1") == 0;
   }();
-  return use ? Copy(*cpu, chain, route) : route;
+  __real_func_80005500_budget(cpu, chain, use ? Copy(*cpu, chain, route) : route);
 }
-
-extern "C" __attribute__((visibility("hidden"))) void __wrap_func_80005500_budget(CPUState*, uint64_t*, uint64_t);
-#if !defined(SKIES_PRESERVE_NONE) || !defined(__x86_64__)  // (else calls.S has it; elsewhere only the test compiles this)
-extern "C" void __wrap_func_80005500_budget(CPUState* cpu, uint64_t* chain, uint64_t route)
-{
-  __real_func_80005500_budget(cpu, chain, SkiesCopyRoute(cpu, chain, route));
-}
-#endif
 
 // What the dispatcher calls: every slice after the first comes in here
 extern "C" __attribute__((visibility("hidden"))) void __wrap_func_80005500(CPUState* cpu)
 {
   uint64_t chain[chain::WORDS] = {};
-  parts::Call(__wrap_func_80005500_budget, cpu, chain, uint64_t(cpu->lr & ~3u) << 32 | cpu->pc);
+  __wrap_func_80005500_budget(cpu, chain, uint64_t(cpu->lr & ~3u) << 32 | cpu->pc);
 }
