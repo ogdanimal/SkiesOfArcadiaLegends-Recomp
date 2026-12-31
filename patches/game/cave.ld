@@ -179,7 +179,7 @@ SECTIONS
     *(.trkcave_ws40)
     /* ws47's (battle_load.S). */
     *(.trkcave_ws47)
-    /* sheet.S, ws68: 48 of the last 52 bytes */
+    /* sheet.S, ws68: the last 52 bytes, all of them */
     *(.trkcave_sheet)
   }
   ASSERT(. <= 0x80257AF8, "patch code doesn't fit in the MetroTRK area (0x802548E8-0x80257AF8)")
@@ -223,6 +223,8 @@ SECTIONS
     ASSERT(. <= ADDR(.trkcave6) + 0x618, "code runs into left_out.S")
     . = ADDR(.trkcave6) + 0x618;
     *(.trkcave6_asks)
+    /* sheet.S, ws68: 40 of the last 44 bytes */
+    *(.trkcave6_tube)
   }
   ASSERT(. <= 0x80263350, "code doesn't fit in the seventh area (0x80262C00-0x80263350)")
 }

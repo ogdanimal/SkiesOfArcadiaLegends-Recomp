@@ -471,7 +471,7 @@
       "site": "0x8005EB94",
       "word": "807E0068",
       "to": "ws_sheet",
-      "why": "lwz r3, 0x68(r30), right after an attack command has given its model the size: Justice Shield's sheets of light as wide as the picture (sheet.S, issue #68)"
+      "why": "lwz r3, 0x68(r30), right after an attack command has given its model the size: Justice Shield's sheets of light as wide as the picture (sheet.S, issue #68), and Terminal's tube of light"
     },
     {
       "site": "0x80211344",
