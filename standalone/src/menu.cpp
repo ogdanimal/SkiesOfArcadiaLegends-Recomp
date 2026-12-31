@@ -1643,7 +1643,8 @@ void ControllerLight()
     return;
   }
   const u32 mode = Read32(camera::GAME_MODE);
-  const bool battle = mode == 7;
+  const bool on_foot = mode == 7;
+  const bool battle = on_foot || InShipBattle();
   const bool world = mode == 6 && Read32(camera::MAP_ID) == camera::WORLD_MAP;
   static constexpr float battle_colors[][3] = {{255, 60, 20}, {255, 0, 0}, {255, 140, 0}, {0, 255, 0}};
   static constexpr float field_colors[][3] = {{40, 120, 255}, {90, 190, 255}, {255, 40, 40}, {255, 140, 0},
@@ -1655,8 +1656,9 @@ void ControllerLight()
                      : world         ? world_colors[std::clamp(Get(WORLD_MAP_LIGHT), 0, 6)]
                                      : field_colors[std::clamp(Get(FIELD_LIGHT), 0, 6)];
   // Check party HP in battle (BATTLE_UNITS[0..3]: HP +0x14, max +0x18; only valid while BATTLE_STATE is 4..7).
+  // Not in ship battles: these records are the fight's on foot.
   bool low_hp = false;
-  if (battle && Get(LOW_HP_LIGHT) != 0)
+  if (on_foot && Get(LOW_HP_LIGHT) != 0)
   {
     const u32 bstate = Read32(BATTLE_STATE);
     if (bstate >= 4 && bstate <= 7)
