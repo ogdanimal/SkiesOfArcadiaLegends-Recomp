@@ -2751,6 +2751,13 @@ void LightRowsFollow()
   const std::span<const Option> before = TabRows(s_tab);
   const bool on_row = s_selected != TAB_BAR && s_selected < static_cast<int>(before.size());
   const Option chosen = on_row ? before[s_selected] : Option::ControllerLight;
+  {
+    // A tap aimed at the rows as they were drawn goes first; from now on none lands until they are drawn anew
+    std::lock_guard lk(s_hits_lock);
+    if (s_tap.load() != 0)
+      return;
+    s_hits = {HitArea{0.0f, 0.0f, 1.0f, 1.0f, HitKind::None, 0}};
+  }
   s_light_rows = true;
   const std::span<const Option> after = TabRows(s_tab);
   if (const auto it = std::find(after.begin(), after.end(), chosen); on_row && it != after.end())
