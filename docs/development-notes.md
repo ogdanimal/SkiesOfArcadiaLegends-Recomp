@@ -173,6 +173,8 @@ hat axes (`Axis 15` / `16`); a pad that reports its D-pad as keys (`Up`, `Down`,
 | Hold Z + C-stick up/down | towns, dungeons, world map | tilt the camera |
 | Hold Z + R / L (analog) | towns, dungeons, world map | zoom out / in |
 | Hold Z + C-stick left/right | world map | turn the camera around the ship (eases back behind when let go); in towns it's the game's own turn |
+| F1 | the menu shut, a keyboard, the key not bound to something else | quick save to the menu's slot |
+| F2 | the same | asks "Press F2 again to load slot N" with the save's date; a second press within 3 seconds loads it |
 | Tap Z | battle | battle speed Normal -> 2x -> 3x -> 4x -> Normal (message on screen, saved) |
 | Hold Z, press X | field (game mode 6 outside a ship battle: cutscenes, towns, dungeons, world map) | field speed Normal -> 1.5x -> 2x -> 3x -> Normal (message on screen, saved); neither button reaches the game until both are let go |
 | Tap Z | elsewhere | the game's own Z (minimap on foot, Map / To Bridge / Save on the world map), sent on release |
@@ -193,15 +195,17 @@ in the decomp's `docs/camera.md`. B + X + Start held for half a second is the ga
 | `Widescreen` | 1 = 16:9, 2 = Match screen (the window's shape, 4:3 to 32:9), 0 = original 4:3 (not set: 1, or 0 full screen on a 4:3 screen, menu.cpp `PictureChoice`) | `Core/SkiesSettings.cpp` -> `ws_config.display_aspect` (0x80002A08) and Dolphin's aspect |
 | `Hud` | 2 = at the picture's edges, 3 = in a centred 21:9 area, 1 = in a 16:9 area (a narrower picture keeps its own edges), 0 = the original 4:3 layout (2) | `Core/SkiesSettings.cpp` -> `ws_hud_aspect` (0x80002E9C: 0, 64:27, 16:9, -1) |
 | `FrameMode` | 0 = 30 fps, 1 = 60 fps interpolated (first boot: the old switches); 2 = Display refresh, an in-between picture for every refresh (the new engine only; the Dolphin engine treats it as 1) | `FrameInterpolator::RequestEnabled`; new engine: `interp60.cpp`, `video.cpp` *FrameMode 2* |
+| `Smooth30` | new engine, Windows and Linux: 1 with `FrameMode` 0 = "30 fps, smooth" (0) | `video.cpp` `VideoSetSmooth30` (*Smooth 30 on Windows*, at the end) |
 | `MaxFrameRate` | new engine, FrameMode 2: at most this many pictures a second (0 = the display's rate; no menu row) | `video.cpp` `DisplayPeriod` |
 | `CameraControl` | 1 = hold Z to move the camera, 0 = the game's only (1) | `SkiesMenu.cpp` -> `cam_input` (0x80002EC0) |
 | `MouseCamera` | new engine, desktop: 1 = a click takes the mouse for the camera, 0 = off (0) | `menu.cpp` (namespaces `mouse`, `camera::ApplyMouse`) |
 | `ControllerLight` | new engine: 0 = left alone, 1 = a colour light follows the game (field / world map / battle), 2 = fixed (`FieldLight` everywhere) (1) | `menu.cpp` `ControllerLight` -> Aurora's `PADSetColor` |
 | `LightBrightness` | new engine: controller RGB LED brightness in percent: 25, 50, 75, 100 (100) | `menu.cpp` `ControllerLight` |
 | `MenuLight` | new engine: controller RGB LED while the in-game menu is open: 0 = keep, 1 = dim (25%), 2 = off (0) | `menu.cpp` `ControllerLight` |
-| `LowHpLight` | new engine: 1 = pulse red in battle when a party member is at 25% HP or lower, 0 = off (0) | `menu.cpp` `ControllerLight` |
+| `LowHpLight` | new engine: 1 = pulse red in battles on foot when a party member is at 25% HP or lower, 0 = off (0) | `menu.cpp` `ControllerLight` |
 | `FieldLight` | new engine: field (and Fixed) RGB colour: 0 = Original, 1 = Sky, 2 = Red, 3 = Amber, 4 = Green, 5 = Purple, 6 = Silver (0) | `menu.cpp` `ControllerLight` |
 | `WorldMapLight` | new engine: world map RGB colour: 0 = Original, 1 = Blue, 2 = Red, 3 = Amber, 4 = Green, 5 = Purple, 6 = Silver (0) | `menu.cpp` `ControllerLight` |
+| `BattleLight` | new engine: RGB colour in battles, on foot and in ships: 0 = Original, 1 = Red, 2 = Amber, 3 = Green (0) | `menu.cpp` `ControllerLight` |
 | `Encounters` | percent of the encounter chance: 0, 25, 50, 100, 200, 400 (100) | `SkiesMenu.cpp` -> `qol_input` (0x80002EA0) |
 | `Exp`, `Gold`, `MagicExp` | percent of what battles give: 0, 50, 100, 200, 300, 400 (100) | same |
 | `ItemDrops` | percent of the chance that a beaten enemy leaves an item: 100, 500 = more often, 10000 = always (100); the new engine only | `menu.cpp` `qol::WriteDrops` (*Item drops*, at the end) |
@@ -234,8 +238,8 @@ windows: a rounded navy window over the dimmed game, **tabs** Saves (Save state,
 Graphics (Picture, HUD, Frame rate, Resolution 1 / 2 / 3 / 4 / 6x, Anti-aliasing = the backend's MSAA modes,
 Texture filtering, Anisotropic filtering, Scaling (since 2026-10-21, *Texture filtering, anisotropic
 filtering, scaling*), HD textures (since 2026-10-17; Off with a hint until a pack is imported), V-Sync, Show FPS), Gameplay (Camera, Battle speed, Field speed, Encounters, Hold B, EXP, Gold, Magic EXP, Item drops, Draw distance, Invincible),
-Language (since 2026-10-18; the European disc's four, a second A restarts the game in a new one), Sound (Volume), Dreamcast (since 2026-10-20: Music once a Dreamcast disc is imported, Uncensored once the game has converted files), Controls
-(Stick dead zone, Rumble, Button mapping since 0.10); each row a label, a value box (the selected one gold-edged
+Language (since 2026-10-18; the European disc's four, a second A restarts the game in a new one), Sound (Volume, Mute in background on desktop), Dreamcast (since 2026-10-20: Music once a Dreamcast disc is imported, Uncensored once the game has converted files), Controls
+(Stick dead zone, Rumble, Button mapping since 0.10, Controller light and, with a colour light connected, its colours and brightness, Speed shortcuts); each row a label, a value box (the selected one gold-edged
 with arrows) and the launchers' one-line description; a hint line for the selected row. **L / R** (digital,
 or the analog triggers most of the way) switch tabs from anywhere; **Up** from the first setting (or Down
 from the last) puts the focus on the tab bar, like the launchers: the current tab gets the gold edge,
@@ -2063,7 +2067,7 @@ pacing statistics' `s_last_picture_kind` side by side; `Present.cpp` already had
   WSL, `17b-ship-battle-baltor-commands.sav`: spread out puts the pieces at the edges, centred keeps the
   grid under the Spirit bar, the Item list box on screen in both.
 - **#19** gain 290 in its own `DCMusic.cpp` copy. F1 not ported: in the Dolphin build it's
-  `PlatformWin32`'s timestamped state file; the standalone has slot states and no keyboard state keys.
+  `PlatformWin32`'s timestamped state file; the standalone had slot states and no keyboard state keys then. (Since 2026-11-19 F1 saves to the menu's slot, since 2026-12-30 F2 loads it.)
 - **#18** the texture-change pairing pass in `interp60.cpp` (`SKIES_INTERP_REPAIR=0` skips it, the
   stats line counts it): first battle at 60 fps, 2.7-5.5 draws a blend paired, blend 0.4-0.8 ms. Pocket 5 (test
   app, Continue into the ship's hold at 60 fps, `env.txt` `SKIES_INTERP=1`; its Field speed 2x set to 1x for the
@@ -4346,17 +4350,17 @@ build (Dolphin's Vulkan backend on llvmpipe is right).
   chosen, HP / MP are full in memory at once but the party status box keeps the old numbers until the
   round plays out (the Spirit gauge fills at once). What that box is drawn from during command input
   isn't known; writing the battle HUD panel didn't change it. Knocked-out members aren't revived.
-- **A new release build refuses an older patched game root** (2026-10-11): the release runner only
+- (Cured 2026-12-28: *A game update without the disc on PC and Mac*; from v0.92.0 the disc is still needed.) **A new release build refuses an older patched game root** (2026-10-11): the release runner only
   patches the original `main.dol`; a game root made by an earlier release (the user's
   `%LOCALAPPDATA%\SkiesRecomp\games\GEAE8P`, ws10) fails the SHA-256 check, so the disc has to be
   picked again (Select Disc refreshes `sys/` and keeps saves, states and settings). Since 0.10 the
   launcher and the runner tell the player so (*Launcher and release*). Doing it without the disc would
   need the old patches' outputs as accepted inputs (or a kept original, as on Android).
-- **An auto-save costs a hitch of a few frames on the Retroid** (2026-10-11): one second at 0.94-0.99x
-  when it saves (the state is captured on the CPU thread; compression and writing run on Dolphin's
-  own thread). None measurable on Windows. Every 10 minutes by default.
-- **Dolphin's save / load messages show file names** ("Saved State to state-skies-slot1.sav"): fine
-  for now, a shipped build would want its own wording.
+- **An auto-save costs a hitch of a few frames on the Retroid** (2026-10-11, the Dolphin build): one second at 0.94-0.99x
+  when it saves. Every 10 minutes by default. The new engine too copies the state on the game's thread, and packs and writes
+  it on another: 15 to 86 ms on a PC and Linux, by the size (57 to 78 MB). **[not measured]** on a phone.
+- (Closed: the new engine's messages name the slot, "Saved to slot 1".) **Dolphin's save / load messages show file names**
+  ("Saved State to state-skies-slot1.sav").
 - **Not checked yet**: the real controller's L3 / R3 press (automation can't press it), MP refill after
   casting magic with Invincible on, music at 2x-4x battle speed by ear, the menu on Windows after the
   2026-10-11 pulse fix (built, not looked at: Dolphin screenshots leave out the OSD), the launcher's
