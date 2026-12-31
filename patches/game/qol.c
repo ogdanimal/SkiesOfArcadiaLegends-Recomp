@@ -54,7 +54,7 @@
  *             plays its phases on a timeline of frames (lbl_803472E0), each phase's record
  *             (lbl_803472A4) giving the frames where the side acting first and the side acting
  *             second play their actions (lbl_80306E38, in that order); magic, a crew member's
- *             special, an enemy's special attack or the party's S-Cannon plays at normal speed. qol_normal_speed tells the frontend, which keeps frame interpolation on then.
+ *             special, a ship item (ws68: kits, waxes, bombs), an enemy's special attack or the party's S-Cannon plays at normal speed. qol_normal_speed tells the frontend, which keeps frame interpolation on then.
  *
  * qol_input sits at a fixed address (cave.ld) and is written by the frontend every poll
  * (VideoCommon/SkiesMenu.cpp); with no frontend its magic stays 0 and the game is unchanged. */
@@ -163,13 +163,17 @@ extern int fn_8022A854(int *state); /* the resident files into ARAM: one step, 1
 #define SHIP_TURN_PLAYING (*(volatile float *)0x803472DC)
 #define SHIP_PHASE_RECORD (*(const unsigned char *volatile *)0x803472A4)
 #define SHIP_ACTIONS ((const volatile unsigned char *)0x80306E38)
-/* Action kinds (fn_80159D48 names them): 4 a cannon, 5 magic, 7 a crew member's special, 8 an
+/* Action kinds (fn_80159D48 names them): 1 a ship item, 4 a cannon, 5 magic, 7 a crew member's special, 8 an
  * enemy's action (ids 3-7 its special attacks: Hull Ram, Red Ray, Fist of Grendel, Boulder Throw,
  * Stomp; 0-2 and 8 are messages and Flee). */
+#define SHIP_KIND_ITEM 1
 #define SHIP_KIND_CANNON 4
 #define SHIP_KIND_MAGIC 5
 #define SHIP_KIND_CREW 7
 #define SHIP_KIND_ENEMY 8
+/* The kinds always at normal speed as one word, whose bit 32 - kind asks: two instructions, as the two comparisons it
+ * replaces (the code behind keeps its place). A kind is below 9, or -1 (none). */
+#define SHIP_KINDS_NORMAL ((1u << (32 - SHIP_KIND_ITEM)) | (1u << (32 - SHIP_KIND_MAGIC)) | (1u << (32 - SHIP_KIND_CREW)))
 /* The party's weapons in a ship battle: SHIP_PARTY + 0x298, 0x22 each, item id +0x12. The
  * S-Cannons: Harpoon Cannon and MoonStone Cannon. */
 #define SHIP_WEAPON_ID(slot) (*(const volatile unsigned short *)(SHIP_PARTY + 0x298 + (slot) * 0x22 + 0x12))
@@ -367,7 +371,7 @@ TRK_CAVE static int qol_special_action(void) {
   return 0;
 }
 
-/* A ship battle playing magic, a crew special, a special attack or the S-Cannon. */
+/* A ship battle playing magic, a crew special, a ship item, a special attack or the S-Cannon. */
 TRK_CAVE static int qol_ship_special(void) {
   const unsigned char *const phase = SHIP_PHASE_RECORD;
   if (!qol_ship_battle() || SHIP_TURN_PLAYING != 1.0f || !qol_ram(phase))
@@ -383,7 +387,7 @@ TRK_CAVE static int qol_ship_special(void) {
   for (int i = 0; i < count && i < 8; i++) {
     const volatile unsigned char *const action = actions + 0x10 + i * 0x10;
     const int kind = (s8)action[0], id = *(const volatile short *)(action + 8);
-    if (kind == SHIP_KIND_MAGIC || kind == SHIP_KIND_CREW ||
+    if ((__builtin_rotateleft32(SHIP_KINDS_NORMAL, (u32)kind & 31) & 1) != 0 ||
         (kind == SHIP_KIND_ENEMY && id >= 3 && id <= 7))
       return 1;
     if (kind == SHIP_KIND_CANNON && action[1] == 0) {
