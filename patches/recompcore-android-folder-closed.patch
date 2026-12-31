@@ -1,0 +1,34 @@
+diff --git a/Source/Android/jni/SkiesImport.cpp b/Source/Android/jni/SkiesImport.cpp
+index af52600..c04e8c9 100644
+--- a/Source/Android/jni/SkiesImport.cpp
++++ b/Source/Android/jni/SkiesImport.cpp
+@@ -142,15 +142,20 @@ std::string Repatch(const fs::path& game_root, const fs::path& patch,
+   const fs::path staged = game_root / "sys" / "main.dol.new";
+   // Every release has the patch: missing, the launcher couldn't copy it out of the APK (full storage)
+   bool cant_write = PatchOutputSha256(patch).empty();
++  bool cant_open = false;  // a folder the app may not use (made over a cable): the disc wouldn't help
+   for (const fs::path& source : {dol, original})
+   {
+     std::error_code ec;
+     if (!fs::exists(source, ec))
++    {
++      cant_open |= ec == std::errc::permission_denied;
+       continue;
++    }
+     fs::copy_file(source, staged, fs::copy_options::overwrite_existing, ec);
+     if (ec)
+     {
+       cant_write |= ec == std::errc::no_space_on_device;
++      cant_open |= ec == std::errc::permission_denied;
+     }
+     else if (PatchDol(staged, patch, expected_dol_sha256, &cant_write).empty())
+     {
+@@ -163,6 +168,8 @@ std::string Repatch(const fs::path& game_root, const fs::path& patch,
+   }
+   return cant_write ?
+              "The update can't be saved. Is the disk full? Make room, then start again." :
++         cant_open ?
++             "The app can't open the game's files. Please check that it may use its folder. Your saves are still there." :
+              "This update needs your disc once more. Your saves and settings are kept.";
+ }
+ 
