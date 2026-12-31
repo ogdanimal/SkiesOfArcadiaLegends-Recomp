@@ -18,6 +18,6 @@
     {247, 0x72696486, 21550},  // me247a: Vigoro on his bridge; clean itself, but the camera goes on into the next one
     {247, 0x97FEB73A, 21550},  // me247a: it turns to the right, where beam and floor end; the bottom goes, under the text (issue #10)
     {250, 0x6BDCA2FA, 1630},  // me250a: the wall ends at the right
-    {250, 0x901665B2, 11575},  // me250a: the pink room; clean itself, but the camera goes on into the next one
-    {250, 0xE9567310, 11575},  // me250a: the wall leans at the left, sky behind it, most at the top; the top goes
+    {250, 0x901665B2, 1650},  // me250a: the pink room; clean itself, but the camera goes on into the next one
+    {250, 0xE9567310, 1650},  // me250a: the wall leans at the left, sky behind it; a small corner stays at the top, more would cut Clara's head
     {253, 0xA6C311B4, 0xFFFF},  // me253a: stands, left; its piece drawn once more (shots_twins.inc)
