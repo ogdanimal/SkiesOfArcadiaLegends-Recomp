@@ -2,7 +2,7 @@
  * that gives both in one frame lights the last picture of the old shot with the new one's light. The light's commands
  * only write records; the field hands all of them to the renderer once a frame, after the scripts
  * (fn_801DA0AC). In a frame with a camera command (a pose, or a path, which may stand right behind the pose)
- * and a light command (0x52 ambient, 0x53, or lights by keys, 0x83 to 0x85: a fire's flicker) it doesn't:
+ * and a light command (0x51 main, 0x52 ambient, 0x53, or lights by keys, 0x83 to 0x85: a fire's flicker) it doesn't:
  * the renderer keeps the old light for that picture, and gets the new one in the next frame, with the new camera.
  * Never two frames in a row.
  * An actor's shadow takes its direction from the light's record itself: in such a frame it gets the one the
@@ -97,6 +97,12 @@ cs_light_shadow_first:
 1:	addi 25, 11, cs_light_way@l
 	blr
 	.size cs_light_shadow_first, . - cs_light_shadow_first
+
+/* ws68: the command 0x51 too, which sets the main light at once. Three shots give it in the camera's frame without any of
+ * the others (75217C00 on map 17 a, 081756D8 and 8C7079CC on map 250 a); everywhere else one of the others stands beside it
+ * and holds all lights back. Behind the older code, which keeps its place. */
+	.section .trkcave5_light51, "ax"
+	LIGHT 51, fn_801D9A0C
 	.section .trkcave4_text, "ax"
 
 /* The fog at a camera cut (ws56). Scripts give the new shot's fog a frame after its camera. Fog and camera both show

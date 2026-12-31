@@ -118,6 +118,8 @@ SECTIONS
     *(.trkcave4_ws61_behind)
     /* again.S, ws64 */
     *(.trkcave5_again)
+    /* cutscene_light.S, ws68: 16 of the last 28 bytes */
+    *(.trkcave5_light51)
   }
   ASSERT(. <= 0x802537EC, "code doesn't fit in the sixth area (0x80253560-0x802537EC)")
   /* ws49: a fourth code area, 0x802537EC-0x80254228 (0xA3C bytes): MetroTRK's buffer, packet and memory-access helpers
