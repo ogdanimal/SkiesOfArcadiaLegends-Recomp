@@ -922,7 +922,12 @@ std::string Smooth30Text(bool vsync)
     std::snprintf(text, sizeof(text), "This is made for 60 Hz screens. Yours is at %.0f Hz, so nothing changes.", hz);
     return text;
   }
+#if defined(__linux__)
+  return "Shows each picture for the same time, so walking and flying look more even. For 60 Hz screens. "
+         "Does nothing with NVIDIA's own driver.";
+#else
   return "Shows each picture for the same time, so walking and flying look more even. For 60 Hz screens.";
+#endif
 }
 
 std::string ResolutionText(int scale)
@@ -4081,7 +4086,7 @@ void Draw(float scale)
         return {"Low HP light", "No RGB LED",
                 "Needs a controller with an RGB light (such as DualShock 4 or DualSense)."};
       return {"Low HP light", v.low_hp_light ? "On" : "Off",
-              "Pulse red in battle when a party member is at 25% HP or lower."};
+              "Pulses red in battles on foot when someone is at 25% HP or lower. Not while Controller light is off."};
     case Option::FieldLight:
     {
       if (!v.pad_has_led)
@@ -4098,7 +4103,7 @@ void Draw(float scale)
                 "Needs a controller with an RGB light (such as DualShock 4 or DualSense)."};
       static constexpr const char* names[] = {"Original", "Blue", "Red", "Amber", "Green", "Purple", "Silver"};
       return {"World map light", names[v.world_map_light],
-              "World map colour when Controller light is enabled."};
+              "Colour on the world map, while Controller light is By the game."};
     }
     case Option::BattleLight:
     {
@@ -4106,7 +4111,7 @@ void Draw(float scale)
         return {"Battle light", "No RGB LED",
                 "Needs a controller with an RGB light (such as DualShock 4 or DualSense)."};
       static constexpr const char* names[] = {"Original", "Red", "Amber", "Green"};
-      return {"Battle light", names[v.battle_light], "Battle colour when Controller light is enabled."};
+      return {"Battle light", names[v.battle_light], "Colour in battles, on foot and in ships, while Controller light is By the game."};
     }
     case Option::ControllerLight:
     {

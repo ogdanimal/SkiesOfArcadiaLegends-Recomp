@@ -60,8 +60,8 @@ index 7e33df8..0378765 100644
 +          option("Frame rate", "##skies_frame_rate", SKIES_FRAME_MODE, &skies_frame_mode,
 +                 config.frame_interpolation ? 1 : 0, frame_rates,
 +                 "30 fps is the original. Smooth shows each picture for the same time, so walking and flying "
-+                 "look more even: for 60 Hz screens, with V-Sync off. 60 fps adds in-between pictures. Display "
-+                 "refresh is for fast screens, a frame later.");
++                 "look more even: for 60 Hz screens, with V-Sync off, not with NVIDIA's own driver on Linux. 60 fps "
++                 "adds in-between pictures. Display refresh is for fast screens, a frame later.");
 +#else
            option("Frame rate", "##skies_frame_rate", SKIES_FRAME_MODE, &skies_frame_mode,
                   config.frame_interpolation ? 1 : 0, frame_rates,
