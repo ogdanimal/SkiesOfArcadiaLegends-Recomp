@@ -598,7 +598,7 @@ void ApplyPadFileKeyboard()
     any = !PadFileControl(row, InputSlot::Keyboard).empty();
   if (!any)
   {
-    aurora_backend_pad_default_keys(PAD_CHAN0);
+    EnsureKeyboardActive();  // keys changed before the first controller stay
     for (int row = 0; row < static_cast<int>(MAP_ROWS.size()); ++row)
       WritePadFile(row, InputSlot::Keyboard);
     SettingSet(SettingFile::Pad, SkiesBindings::HOTKEY_SECTION, "Version", SkiesBindings::DEFAULTS_VERSION);
@@ -620,6 +620,12 @@ void WritePadFile(int row, InputSlot slot)
 {
   if (SettingsConfigDir().empty())
     return;
+#if defined(__ANDROID__)
+  // Never had a controller: no profile yet, and Aurora's own file keeps the keys. With keys alone in it the file would
+  // count as whole at the next start (PadFilePresent), and the app's profile would leave those buttons out
+  if (slot == InputSlot::Keyboard && !PadFilePresent())
+    return;
+#endif
   const SkiesBindings::Input& input = SkiesBindings::Inputs()[row];
   const MapRow& r = MAP_ROWS[row];
   const auto set = [](const char* key, const std::string& expression) {
