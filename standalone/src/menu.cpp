@@ -1701,7 +1701,9 @@ void ControllerLight()
   u8 c[3];
   for (int i = 0; i < 3; ++i)
     c[i] = static_cast<u8>(std::clamp(std::lround(s_color[i] * scale), 0l, 255l));
-  if (s_was_on && c[0] == s_sent[0] && c[1] == s_sent[1] && c[2] == s_sent[2])
+  // The same colour again every two seconds: a controller that comes back, or a second one, starts out white
+  static u64 s_sent_at = 0;
+  if (s_was_on && now - s_sent_at < CPU_HZ * 2 && c[0] == s_sent[0] && c[1] == s_sent[1] && c[2] == s_sent[2])
     return;
   // Nobody has a colour light: asked again twice a second, not at every picture
   static u64 s_none = 0;
@@ -1714,6 +1716,7 @@ void ControllerLight()
   }
   s_none = 0;
   s_was_on = true;
+  s_sent_at = now;
   std::memcpy(s_sent, c, 3);
 }
 
