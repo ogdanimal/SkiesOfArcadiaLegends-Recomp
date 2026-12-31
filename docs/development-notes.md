@@ -6583,3 +6583,8 @@ imitated there: `MODERNGEKKO_NO_FMA3=1`, and FMA and AVX2 off in glibc. Medians.
 - Now the version is noted when every file is there. With under 24 MB free the last version's stay in use, and each start looks once whether there is room. A file is written under another name first, so a kill in the middle leaves no half one.
 - Log: `Sys written in N ms`, `NOT complete`, `(what was missing)`, `Sys waits for room`.
 - **[run]**, Pocket 5: written in 1.3 s; killed after 0.9 s, the next start added what was missing in 0.8 s, and the one after it wrote nothing. **[not run]:** full storage.
+
+## The keyboard moves beside a connected controller (2026-12-30)
+- With a controller connected, W A S D and I J K L did nothing: `PADRead` wrote the controller's sticks and triggers over the keys'. The buttons were joined and worked. All systems.
+- Now each axis takes the one pushed further, each trigger the larger one (`recompcore-aurora-keys-beside-pad.patch`). No sum. Without a key held the numbers are the controller's own, -128 included **[calculated, all values]**.
+- A key counts as all the way (127). The game cuts 15 off and limits to a circle of 56, so every stick past 71 is the same to it. **[not run]**

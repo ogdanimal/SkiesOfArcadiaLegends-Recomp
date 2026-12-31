@@ -1,0 +1,53 @@
+diff --git a/GXRuntime/graphics/aurora/lib/dolphin/pad/pad.cpp b/GXRuntime/graphics/aurora/lib/dolphin/pad/pad.cpp
+index 515f4e1..29e1592 100644
+--- a/GXRuntime/graphics/aurora/lib/dolphin/pad/pad.cpp
++++ b/GXRuntime/graphics/aurora/lib/dolphin/pad/pad.cpp
+@@ -662,6 +662,15 @@ static int dominant_axis_value(const int physical, const int virtualValue, const
+   return std::clamp(std::abs(virtualValue) > std::abs(physical) ? virtualValue : physical, min, max);
+ }
+ 
++// The keys' value stands in `value`: the further one stays. No key: the controller's own number (a stick all the way
++// down reads -128, which dominant_axis_value would cut)
++template <typename T>
++static void keep_further(T& value, const T controllerValue) {
++  if (std::abs(static_cast<int>(value)) <= std::abs(static_cast<int>(controllerValue))) {
++    value = controllerValue;
++  }
++}
++
+ static void merge_virtual_status(PADStatus& status, const PADStatus& virtualStatus) {
+   status.button |= virtualStatus.button;
+   status.extButton |= virtualStatus.extButton;
+@@ -841,8 +850,8 @@ u32 PADRead(PADStatus* status) {
+         yl = static_cast<Sint16>(-(yl + 1u) / 256u);
+       }
+ 
+-      status[i].stickX = static_cast<int8_t>(xl);
+-      status[i].stickY = static_cast<int8_t>(yl);
++      keep_further(status[i].stickX, static_cast<s8>(xl));
++      keep_further(status[i].stickY, static_cast<s8>(yl));
+ 
+       const auto xrPos = _get_axis_value(controller, PAD_AXIS_RIGHT_X_POS);
+       const auto xrNeg = _get_axis_value(controller, PAD_AXIS_RIGHT_X_NEG);
+@@ -869,8 +878,8 @@ u32 PADRead(PADStatus* status) {
+         yr = static_cast<Sint16>(-(yr + 1u) / 256u);
+       }
+ 
+-      status[i].substickX = static_cast<int8_t>(xr);
+-      status[i].substickY = static_cast<int8_t>(yr);
++      keep_further(status[i].substickX, static_cast<s8>(xr));
++      keep_further(status[i].substickY, static_cast<s8>(yr));
+ 
+       Sint16 tl = std::max(static_cast<Sint16>(0), _get_axis_value(controller, PAD_AXIS_TRIGGER_L));
+       Sint16 tr = std::max(static_cast<Sint16>(0), _get_axis_value(controller, PAD_AXIS_TRIGGER_R));
+@@ -886,8 +895,8 @@ u32 PADRead(PADStatus* status) {
+       tl /= 128;
+       tr /= 128;
+ 
+-      status[i].triggerLeft = static_cast<int8_t>(tl);
+-      status[i].triggerRight = static_cast<int8_t>(tr);
++      keep_further(status[i].triggerLeft, static_cast<u8>(tl));
++      keep_further(status[i].triggerRight, static_cast<u8>(tr));
+ 
+       // If the digital button is activated, set the analog value to max.
+       if (status[i].button & PAD_TRIGGER_L) {
