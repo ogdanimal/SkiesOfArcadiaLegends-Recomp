@@ -25,7 +25,7 @@
     "skin.c", "pieces.c", "shards.S", "search.c",
     "late_tasks.S", "farthest.S", "trees.c",
     "behind.S", "shots.S",
-    "left_out.S", "again.S", "idle.S"
+    "left_out.S", "again.S", "idle.S", "sheet.S"
   ],
   "symbols": {
     "FontIsReady": "0x801E34AC",
@@ -460,6 +460,12 @@
       "word": "D0190020",
       "to": "ws_behind",
       "why": "stfs f0, 0x20(r25) in eff_putmodel3's task: the glow over the floor of me109a draws late, not before the floor, when its middle is behind the camera (behind.S)"
+    },
+    {
+      "site": "0x8005EB94",
+      "word": "807E0068",
+      "to": "ws_sheet",
+      "why": "lwz r3, 0x68(r30), right after an attack command has given its model the size: Justice Shield's sheets of light as wide as the picture (sheet.S, issue #68)"
     },
     {
       "site": "0x80211344",

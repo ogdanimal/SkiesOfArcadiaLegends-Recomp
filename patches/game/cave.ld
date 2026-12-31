@@ -177,6 +177,8 @@ SECTIONS
     *(.trkcave_ws40)
     /* ws47's (battle_load.S). */
     *(.trkcave_ws47)
+    /* sheet.S, ws68: 48 of the last 52 bytes */
+    *(.trkcave_sheet)
   }
   ASSERT(. <= 0x80257AF8, "patch code doesn't fit in the MetroTRK area (0x802548E8-0x80257AF8)")
   /DISCARD/ : { *(.comment) *(.eh_frame) *(.note*) }
