@@ -9,17 +9,19 @@ diff --git a/tools/moderngekko_launcher.cpp b/tools/moderngekko_launcher.cpp
  constexpr std::array<LauncherChoice, 6> ENCOUNTER_CHOICES{
      {{0, "Off"}, {25, "1/4"}, {50, "1/2"}, {100, "Normal"}, {200, "2x"}, {400, "4x"}}};
  constexpr std::array<LauncherChoice, 6> REWARD_CHOICES{
-@@ -1446,6 +1447,9 @@
+@@ -1446,6 +1447,11 @@
    SettingValue dc_intro = setting({"Dolphin.ini", "Skies", "DreamcastIntro"}, 1);
    SettingValue uncensored = setting({"Dolphin.ini", "Skies", "Uncensored"}, 0);
    SettingValue camera = setting({"Dolphin.ini", "Skies", "CameraControl"}, 1);
 +  SettingValue mouse_camera = setting({"Dolphin.ini", "Skies", "MouseCamera"}, 0);
 +  SettingValue controller_light = setting({"Dolphin.ini", "Skies", "ControllerLight"}, 1);
++  // A number typed into the file shows as the choice it acts like, as in the game's menu (-1: not set)
++  controller_light.value = controller_light.value > 2 ? 2 : controller_light.value < -1 ? 0 : controller_light.value;
 +  SettingValue mute_in_background = setting({"Dolphin.ini", "Skies", "MuteInBackground"}, 0);
    SettingValue encounters = setting({"Dolphin.ini", "Skies", "Encounters"}, 100);
    SettingValue exp = setting({"Dolphin.ini", "Skies", "Exp"}, 100);
    SettingValue gold = setting({"Dolphin.ini", "Skies", "Gold"}, 100);
-@@ -1564,6 +1568,7 @@
+@@ -1564,6 +1570,7 @@
    bool open_data_prompt = false;        // the prompt opens in the Disc tab's frame
    // The first portable start with earlier data: Settings opens on the Disc tab with the prompt
    bool open_settings_on_disc = false;
@@ -27,7 +29,7 @@ diff --git a/tools/moderngekko_launcher.cpp b/tools/moderngekko_launcher.cpp
    if (offer_earlier_data)
    {
      data_source = earlier_user_directory;
-@@ -1790,6 +1795,44 @@
+@@ -1790,6 +1797,44 @@
        ImGui_ImplSDL3_ProcessEvent(&event);
        if (event.type == SDL_EVENT_QUIT || event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED)
          done = true;
@@ -72,7 +74,7 @@ diff --git a/tools/moderngekko_launcher.cpp b/tools/moderngekko_launcher.cpp
        if (event.type == SDL_EVENT_JOYSTICK_ADDED || event.type == SDL_EVENT_JOYSTICK_REMOVED ||
            event.type == SDL_EVENT_GAMEPAD_REMAPPED)
        {
-@@ -3465,7 +3508,7 @@
+@@ -3465,7 +3510,7 @@
          }
        }
        ImGui::PopStyleVar();
@@ -81,7 +83,7 @@ diff --git a/tools/moderngekko_launcher.cpp b/tools/moderngekko_launcher.cpp
          ImGui::OpenPopup("Settings");
        ImGui::PushFont(ui_font, 16.0f);
        if (extraction.running)
-@@ -3554,6 +3597,11 @@
+@@ -3554,6 +3599,11 @@
          ImGui::Spacing();
          const auto tab = [&](const char* label, const auto& draw, ImGuiTabItemFlags flags = 0)
          {
@@ -93,7 +95,7 @@ diff --git a/tools/moderngekko_launcher.cpp b/tools/moderngekko_launcher.cpp
            if (ImGui::BeginTabItem(label, nullptr, flags))
            {
              ImGui::BeginChild("##tab", ImVec2(0, -ImGui::GetTextLineHeightWithSpacing()));
-@@ -3594,6 +3642,11 @@
+@@ -3594,6 +3644,11 @@
                  setting_row("Camera", "##camera", camera, CAMERA_CHOICES,
                              "Hold Z, then tilt with the C-stick and zoom with L / R. Original keeps "
                              "the game's fixed camera.");
@@ -105,7 +107,7 @@ diff --git a/tools/moderngekko_launcher.cpp b/tools/moderngekko_launcher.cpp
                  setting_row("Battle speed", "##battle_speed", battle_speed, SPEED_CHOICES,
                              "Plays battles faster. Tap Z during a battle to switch speeds.");
                  setting_row("Field speed", "##field_speed", field_speed, FIELD_SPEED_CHOICES,
-@@ -3646,6 +3699,10 @@
+@@ -3646,6 +3701,10 @@
            tab("Sound", [&]
                {
                  setting_row("Volume", "##volume", volume, VOLUME_CHOICES, "Music and sound effects.");
@@ -116,7 +118,7 @@ diff --git a/tools/moderngekko_launcher.cpp b/tools/moderngekko_launcher.cpp
                });
  #ifdef HAVE_DCMUSIC
            // The Dreamcast disc imports and what they give: its music and the uncensored models
-@@ -3660,6 +3717,12 @@
+@@ -3660,6 +3719,12 @@
                          "Ignores small stick movements. Raise it if a stick drifts.");
                  pad_row("Rumble", "##rumble", &rumble, ON_OFF, {"Rumble/Motor/Range"}, 100,
                          "Controller vibration.");

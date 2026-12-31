@@ -1703,8 +1703,16 @@ void ControllerLight()
     c[i] = static_cast<u8>(std::clamp(std::lround(s_color[i] * scale), 0l, 255l));
   if (s_was_on && c[0] == s_sent[0] && c[1] == s_sent[1] && c[2] == s_sent[2])
     return;
-  if (!VideoPadColor(c[0], c[1], c[2]))
+  // Nobody has a colour light: asked again twice a second, not at every picture
+  static u64 s_none = 0;
+  if (s_none != 0 && now - s_none < CPU_HZ / 2)
     return;
+  if (!VideoPadColor(c[0], c[1], c[2]))
+  {
+    s_none = VideoPadHasLED() ? 0 : now;
+    return;
+  }
+  s_none = 0;
   s_was_on = true;
   std::memcpy(s_sent, c, 3);
 }
