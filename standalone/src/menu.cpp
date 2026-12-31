@@ -188,7 +188,7 @@ constexpr std::array CONTROLS_ROWS_PLAIN{Option::Mapping,       Option::DeadZone
 constexpr std::array CONTROLS_ROWS_PLAIN{Option::Mapping, Option::DeadZone, Option::Rumble, Option::ControllerLight,
                                          Option::SpeedShortcuts};
 #endif
-bool s_light_rows = false;  // set as the menu opens
+bool s_light_rows = false;  // set as the menu opens, and by LightRowsFollow
 struct Tab
 {
   const char* name;
@@ -2735,6 +2735,29 @@ PadStatus FilterMapping(const PadStatus& raw)
   return Released(raw);
 }
 
+// A controller with a colour light, plugged in while the menu is open: its rows come at once. The chosen setting stays
+// chosen (those below the light's rows move down). Pulled out again, the rows stay until the menu closes and say "No RGB LED"
+void LightRowsFollow()
+{
+  static Clock::time_point s_asked{};
+  const Clock::time_point now = Clock::now();
+  if (now - s_asked < std::chrono::milliseconds(500))
+    return;
+  s_asked = now;
+  const bool has = VideoPadHasLED();
+  s_current.pad_has_led = s_staged.pad_has_led = has;
+  if (!has || s_light_rows)
+    return;
+  const std::span<const Option> before = TabRows(s_tab);
+  const bool on_row = s_selected != TAB_BAR && s_selected < static_cast<int>(before.size());
+  const Option chosen = on_row ? before[s_selected] : Option::ControllerLight;
+  s_light_rows = true;
+  const std::span<const Option> after = TabRows(s_tab);
+  if (const auto it = std::find(after.begin(), after.end(), chosen); on_row && it != after.end())
+    s_selected = static_cast<int>(it - after.begin());
+  Log("[menu] a controller with a colour light came: its rows are shown\n");
+}
+
 PadStatus FilterOpen(const PadStatus& raw)
 {
   s_keyboard_hints = InputKeyboardInUse();
@@ -2743,6 +2766,7 @@ PadStatus FilterOpen(const PadStatus& raw)
     s_tap.store(0);  // the mapping page takes the controller only
     return FilterMapping(raw);
   }
+  LightRowsFollow();
   // A tap or click: select what it hit, then act on it as the matching button
   u16 tapped = 0;
   if (const int tap = s_tap.exchange(0); tap != 0)
