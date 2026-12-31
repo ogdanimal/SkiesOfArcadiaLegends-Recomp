@@ -198,8 +198,11 @@ SECTIONS
     *(.trkcave4_ws59_rodata)
     /* shots.S: last, the list grows. Where ws61 had it: skin.c has become shorter (ws62), and this code keeps its speed
      * profile. */
-    ASSERT(. <= ADDR(.trkcave4) + 0x1818, "code runs into shots.S")
-    . = ADDR(.trkcave4) + 0x1818;
+    ASSERT(. <= ADDR(.trkcave4) + 0x1814, "code runs into the old empty list before shots.S")
+    /* skin.c's empty list of strips stood here until ws60. The game's table of stored lists in an older build's save state can
+     * still point at it: an empty list stays here (ws68). */
+    . = ADDR(.trkcave4) + 0x1814;
+    LONG(0x00FF00FF)
     *(.trkcave4_ws61_shots)
   }
   ASSERT(. <= 0x80259480, "code doesn't fit in the fifth area (0x80257C00-0x80259480)")
