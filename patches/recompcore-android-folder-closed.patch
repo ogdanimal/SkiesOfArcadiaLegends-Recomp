@@ -1,3 +1,36 @@
+diff --git a/Source/Android/app/src/main/java/org/dolphinemu/dolphinemu/skies/SkiesLauncherActivity.kt b/Source/Android/app/src/main/java/org/dolphinemu/dolphinemu/skies/SkiesLauncherActivity.kt
+index 9b476f7..5487c7a 100644
+--- a/Source/Android/app/src/main/java/org/dolphinemu/dolphinemu/skies/SkiesLauncherActivity.kt
++++ b/Source/Android/app/src/main/java/org/dolphinemu/dolphinemu/skies/SkiesLauncherActivity.kt
+@@ -793,6 +793,13 @@ class SkiesLauncherActivity : FragmentActivity() {
+     private val gameRoot get() = File(userDirectory, "Games/$gameId")
+     private val mainDol get() = File(gameRoot, "sys/main.dol")
+ 
++    /** The disc whose game folder is there but closed to the app (made over a cable), else null. */
++    private fun closedGameId() = listOf("GEAE8P", "GEAP8P", "GEAJ8P").firstOrNull { id ->
++        listOf("Games", "Games/$id", "Games/$id/sys").any {
++            File(userDirectory, it).run { isDirectory && list() == null }
++        }
++    }
++
+     /** The SHA-256 of the build [id]'s module was made from ("" if the APK has no module for it). */
+     private fun dolSha256(id: String): String =
+         getString(when (id) {
+@@ -894,10 +901,11 @@ class SkiesLauncherActivity : FragmentActivity() {
+         buttons.removeAllViews()
+         // Imported by an earlier version of the app: bring main.dol up to this version's build.
+         var repatchError = ""
+-        if (mainDol.isFile && !gameReady()) {
+-            val id = gameId
++        // One in a folder the app may not look into isn't seen at all: repatch says so then
++        val id = if (gameReady()) null else if (mainDol.isFile) gameId else closedGameId()
++        if (id != null) {
+             repatchError = SkiesNative.repatch(
+-                gameRoot.absolutePath, File(bundledPatches(), SkiesNative.patchName(id)).absolutePath,
++                File(userDirectory, "Games/$id").absolutePath, File(bundledPatches(), SkiesNative.patchName(id)).absolutePath,
+                 dolSha256(id)
+             )
+         }
 diff --git a/Source/Android/jni/SkiesImport.cpp b/Source/Android/jni/SkiesImport.cpp
 index af52600..c04e8c9 100644
 --- a/Source/Android/jni/SkiesImport.cpp
