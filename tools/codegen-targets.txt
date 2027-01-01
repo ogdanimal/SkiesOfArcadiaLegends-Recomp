@@ -7,8 +7,8 @@
 # lists the names too), under a key with the target's line: a line added or changed here
 # regenerates only that target. linux-v3 is the second module per game of the Linux packages (v3/), which
 # the runner picks on processors with x86-64-v3 (standalone/src/frontend.cpp).
-windows  ws67     -           x86_64-pc-windows-msvc
-linux    ws67     -           x86_64-pc-linux-gnu
-linux-v3 ws67     x86-64-v3   x86_64-pc-linux-gnu
-android  ws67     cortex-a77  aarch64-unknown-linux-android24  --targets=aarch64
-macos    ws67     apple-m1    arm64-apple-macosx13.0           --targets=aarch64
+windows  ws68     -           x86_64-pc-windows-msvc
+linux    ws68     -           x86_64-pc-linux-gnu
+linux-v3 ws68     x86-64-v3   x86_64-pc-linux-gnu
+android  ws68     cortex-a77  aarch64-unknown-linux-android24  --targets=aarch64
+macos    ws68     apple-m1    arm64-apple-macosx13.0           --targets=aarch64
