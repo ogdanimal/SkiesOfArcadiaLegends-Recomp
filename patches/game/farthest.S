@@ -1,19 +1,17 @@
-/* ws62: the farthest vertex of a model's list, looked for once.
- *
- * float ws_farthest(u32 *list, u32 *end, float 0): the distance from the origin, squared and rounded up by at most 1 in 32768.
- * The end word of every list on the three discs is 0x000000FF, and the game reads only its low byte. So the number, a float,
- * goes into the word with its last byte set to 0xFF: that rounds it up, and the word is still an end. skin.c takes it from
- * there from then on. */
+/* Squared distance to the farthest vertex, rounded up by at most 1 in 32768.
+ * The sky and cloud color passes need the entire list terminator to equal 255.
+ * Round in the caller's scratch float so the model stays read-only (#72).
+ * r3 = list, r4 = scratch, f1 = initial distance squared (zero). */
 	.section .trkcave6_farthest, "ax"
 	.global ws_farthest
 	.type ws_farthest, @function
 ws_farthest:
-1:	cmplw 3, 4
-	beq 3f
-	lwz 5, 0(3)	/* type (low byte), size in words behind this one (high half) */
+1:	lwz 5, 0(3)	/* type (low byte), size in words behind this one (high half) */
 	addi 3, 3, 4
 	clrlwi. 0, 5, 24
-	beq 1b
+	beq 1b		/* padding */
+	cmplwi 0, 255
+	beq 3f
 	srwi 5, 5, 16
 	mr 7, 3
 	slwi 8, 5, 2

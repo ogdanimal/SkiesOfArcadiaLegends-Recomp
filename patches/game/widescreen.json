@@ -23,7 +23,7 @@
     "turn.c",
     "wide56.c", "uv_scroll.S",
     "skin.c", "pieces.c", "shards.S", "search.c",
-    "late_tasks.S", "farthest.S", "trees.c",
+    "late_tasks.S", "farthest.S", "sky_list.S", "trees.c",
     "behind.S", "shots.S",
     "left_out.S", "again.S", "idle.S", "sheet.S"
   ],
@@ -537,6 +537,9 @@
     {"site": "0x80047B54", "word": "801F0008", "to": "ws_shard", "why": "lwz r0, 8(r31): the shard is moved and turned, fn_80047A68, the shards of a model that breaks (shards.S, ws60)"},
     {"site": "0x80047B58", "word": "28000000", "value": "41810158", "why": "after it: bgt to the pop, the shard is drawn"},
     {"site": "0x80098EE0", "word": "3BC00000", "to": "ws_pieces_start", "why": "fn_80098DA4, li r30, 0: the pieces of the screen at a fight's start, once a picture (pieces.c)"},
+    {"site": "0x80099C8C", "word": "80840000", "to": "ws_cloud_list", "why": "cloud colors, check the end of a list from an older state (#72)"},
+    {"site": "0x8009A024", "word": "83030000", "to": "ws_sky_list", "why": "sky colors at the script position (#72)"},
+    {"site": "0x8009A834", "word": "83030000", "to": "ws_sky_list", "why": "sky colors at the player position (#72)"},
     {"site": "0x802890C4", "word": "41820028", "value": "60000000", "why": "a model function: beq, the draw state asks for the picture test (ws_model_outside asks now)"},
     {"site": "0x802890D4", "word": "40810018", "value": "60000000", "why": "the same function: ble, the model has a radius"},
     {"site": "0x802873D8", "word": "41820028", "value": "60000000", "why": "a model function: beq, the draw state asks for the picture test (ws_model_outside asks now)"},

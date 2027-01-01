@@ -195,9 +195,15 @@ SECTIONS
     *pieces.c.o(.rodata .rodata.*)
     /* uv_scroll.S, ws57 */
     *(.trkcave4_ws57)
-    /* skin.c, ws59 */
+    /* The shorter bounds test must not move ws_skin_untested, the pieces routines
+     * or the empty strip list that older states can still point to (#72). */
+    *(.trkcave4_ws59_bounds)
+    *(.trkcave4_sky_check)
+    ASSERT(. <= ADDR(.trkcave4) + 0x160C, "bounds test overlaps ws_skin_untested")
+    . = ADDR(.trkcave4) + 0x160C;
     *(.trkcave4_ws59)
     *(.trkcave4_ws59_rodata)
+    *(.trkcave4_sky_entries)
     /* shots.S: last, the list grows. Where ws61 had it: skin.c has become shorter (ws62), and this code keeps its speed
      * profile. */
     ASSERT(. <= ADDR(.trkcave4) + 0x1814, "code runs into the old empty list before shots.S")

@@ -48,9 +48,9 @@ extern volatile float ws_edge; /* the same */
  * cycles on the world map). 3 = on. 2 = for tests: each thing is judged, but drawn all the same, and wrong
  * counts those judged to be outside that sent a strip or that have another number of parts than counted here (it has to
  * stay 0).
- * farthest_off: 0 and 1 = skin.c looks for a list's farthest vertex anew each time. 3 = once (0 meant that before ws66). */
+ * Keep the former distance cache switch reserved for compatibility with older states. */
 __attribute__((section(".late_bss_ws62"), used)) volatile struct {
-  u32 off, left_out, asked, wrong, farthest_off;
+  u32 off, left_out, asked, wrong, reserved;
 } ws_trees;
 
 #pragma clang section text = ".trkcave6_trees" rodata = ".trkcave6_trees_rodata"

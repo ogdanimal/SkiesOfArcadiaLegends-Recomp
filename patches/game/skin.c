@@ -42,23 +42,16 @@ extern volatile float ws_edge; /* widescreen.c */
 extern float ws_sides[4];      /* turn.c */
 extern float ws_step;          /* the same */
 
-/* farthest.S: looks for a list's farthest vertex and keeps the distance in the list's end word */
-extern float ws_farthest(u32 *list, u32 *end, float zero);
-/* trees.c; the last word: 3 = look for it once; else anew each time (ws66) */
-extern volatile struct {
-  u32 off, left_out, asked, wrong, farthest_off;
-} ws_trees;
-/* A shape motion writes a model's vertices anew into this buffer in every picture, and copies the end word of the model's
- * own list behind them: a distance kept there isn't theirs. */
-#define SHAPE_BUFFER (*(u32 *volatile *)0x80347FB8)
+/* farthest.S walks the chunks once and rounds in private storage. */
+extern float ws_farthest(const u32 *list, float *scratch, float zero);
 
-#pragma clang section text = ".trkcave4_ws59" rodata = ".trkcave4_ws59_rodata"
+#pragma clang section text = ".trkcave4_ws59_bounds" rodata = ".trkcave4_ws59_rodata"
 
 __attribute__((aligned(4))) static const u16 ws_no_strips[2] = {0x00FF, 0x00FF};
 
 /* The sides that all of this node's vertices are beyond, by a sphere around its origin that holds them: the game's form
  * (fn_80288C68), the sides as ws_model_outside has them. */
-static u32 ws_node_beyond(u32 *const list) {
+static u32 ws_node_beyond(const u32 *list) {
   const float *const m = *(const float *const *)0x80347EB4; /* the node's matrix, object to view */
   const float *const block = (const float *)0x80345850;
   const u32 edge = *(volatile u32 *)&ws_edge;
@@ -90,14 +83,8 @@ static u32 ws_node_beyond(u32 *const list) {
   if (beyond == 0)
     return 0;
 
-  {
-    u32 *end = list;
-    while ((*end & 0xFF) != 0xFF)
-      end += (*end & 0xFF) == 0 ? 1 : (*end >> 16) + 1;
-    if (list == SHAPE_BUFFER)
-      *end = 0xFF;
-    reach = (*end >> 16) != 0 && ws_trees.farthest_off == 3 ? *(const float *)end : ws_farthest(list, end, 0.0f);
-  }
+  float scratch;
+  reach = ws_farthest(list, &scratch, 0.0f);
   /* never less than the matrix stretches a length, squared */
   for (i = 0; i < 3; i++) {
     const int j = i == 2 ? 0 : i + 1, k = i == 0 ? 2 : i - 1;
@@ -157,6 +144,8 @@ void ws_skin_node(const Model *model) {
       ((const u16 **)0x803458A8)[*strips >> 8] = ws_no_strips;
   ws_skin.left_out += draws;
 }
+
+#pragma clang section text = ".trkcave4_ws59"
 
 /* The draw state doesn't ask for the game's test. People in the field: judged here, 1 = leave this part out. All else (the
  * shattering screen, effects, a fighter's weapon) is drawn as ever, and nothing of a skin in it is left out. */
