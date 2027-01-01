@@ -8,6 +8,7 @@ Items now play at normal speed in fast battles, **F2** loads your quick save, an
 
 ## Saves
 
+- **Daccat’s Island** — Fixed a freeze that could happen when you left the cave and the Armada appeared ([#72](https://github.com/ogdanimal/SkiesOfArcadiaLegends-Recomp/issues/72)). If you got stuck there, try loading your save again.
 - **F2 loads your quick save.** Press it once to see the date of the save. Press it again within three seconds to load it. F1 still saves.
 - If you already use F2 for something else, it keeps doing that.
 
