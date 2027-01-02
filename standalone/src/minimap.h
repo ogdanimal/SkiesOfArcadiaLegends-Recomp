@@ -12,6 +12,21 @@ namespace host
 bool MinimapUpdate(bool visible);
 #ifdef __ANDROID__
 bool MinimapThor();
+int MinimapMode();
+u32 MinimapAreaEntry();
+// Suppress only the active map actor's draw for this dispatch. Restore the
+// player's Start setting before servicing input, interrupts or save requests.
+class ScopedAreaDisplay
+{
+public:
+  explicit ScopedAreaDisplay(u32 task);
+  ~ScopedAreaDisplay();
+  ScopedAreaDisplay(const ScopedAreaDisplay&) = delete;
+  ScopedAreaDisplay& operator=(const ScopedAreaDisplay&) = delete;
+
+private:
+  u32 m_address = 0;
+};
 #endif
 // Inside the overlay's ImGui frame, under the messages: what MinimapUpdate found. below_fps: the FPS counter
 // is in the corner

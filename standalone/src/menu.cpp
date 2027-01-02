@@ -744,7 +744,11 @@ Values ReadValues()
   values.show_fps = Get(SHOW_FPS) != 0;
   values.camera = Get(CAMERA_CONTROL) != 0 ? 1 : 0;
   values.mouse_camera = Get(MOUSE_CAMERA) != 0 ? 1 : 0;
+#if defined(__ANDROID__) && defined(SKIES_STANDALONE_AURORA)
+  values.minimap = std::clamp(MinimapMode(), 0, 2);
+#else
   values.minimap = std::clamp(Get(MINIMAP), 0, 2);
+#endif
   values.minimap_places = Get(MINIMAP_PLACES) != 0 ? 1 : 0;
   values.fast_travel = Get(FAST_TRAVEL) != 0 ? 1 : 0;
   values.encounters = Get(ENCOUNTERS);
@@ -4085,7 +4089,7 @@ void Draw(float scale)
 #ifdef __ANDROID__
       if (MinimapThor())
         return {"Map display", v.minimap == 2 ? "Lower screen" : v.minimap ? "Map in the corner" : "Compass only",
-                "Lower screen shows sailing, town and dungeon maps where available. Start toggles local maps."};
+                "Lower screen moves maps below the game when available. Start toggles local maps."};
 #endif
       return {"World map", v.minimap ? "Map in the corner" : "Compass only",
               "While sailing, shows the world map in the top right corner with your ship on it."};

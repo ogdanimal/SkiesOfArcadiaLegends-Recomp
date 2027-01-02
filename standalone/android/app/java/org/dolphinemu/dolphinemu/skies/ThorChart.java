@@ -13,6 +13,7 @@ import android.hardware.display.DisplayManager;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.util.Log;
 import android.view.Display;
 import android.view.View;
@@ -91,8 +92,10 @@ final class ThorChart implements DisplayManager.DisplayListener, Runnable {
   }
 
   private void close() {
-    if (window != null)
+    if (window != null) {
+      SkiesGameActivity.nativeChart(state, pixels, revision, false);
       window.dismiss();
+    }
     window = null;
     view = null;
   }
@@ -117,7 +120,7 @@ final class ThorChart implements DisplayManager.DisplayListener, Runnable {
         window.getDisplay().getDisplayId() != lower.getDisplayId()))
       close();
     int next = lower == null ? 0 :
-        SkiesGameActivity.nativeChart(state, pixels, revision, window != null && view.isShown());
+        SkiesGameActivity.nativeChart(state, pixels, revision, window != null && view.presenting());
     if (next == 0) {
       close();
     } else {
@@ -154,6 +157,13 @@ final class ThorChart implements DisplayManager.DisplayListener, Runnable {
 
   private final class ChartView extends View {
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+    private long lastDraw;
+    private int drawnRevision;
+
+    boolean presenting() {
+      return isShown() && drawnRevision == revision && SystemClock.uptimeMillis() - lastDraw < 150;
+    }
+
     private final Path ship = new Path();
     private final RectF bounds = new RectF(0, 0, WIDTH, HEIGHT);
     private final RectF square = new RectF(0, 0, AREA, AREA);
@@ -195,6 +205,8 @@ final class ThorChart implements DisplayManager.DisplayListener, Runnable {
       paint.setColor(0xfffff5dd);
       canvas.drawPath(ship, paint);
       canvas.restore();
+      drawnRevision = revision;
+      lastDraw = SystemClock.uptimeMillis();
     }
 
     private void drawWorld(Canvas canvas) {

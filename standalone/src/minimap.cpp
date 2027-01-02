@@ -676,6 +676,7 @@ struct LowerMap
 {
   std::shared_ptr<const MapPixels> pixels;
   int revision = 0;
+  u32 task = 0, scene = 0, placement = 0;
   std::array<jfloat, 4 + SQUARE_COLUMNS * SQUARE_ROWS + 2 * PLACES> state{};
   MapClock::time_point updated{};
 };
@@ -829,6 +830,9 @@ void ReadArea(LowerMap& map)
     art = std::move(pixels);
     --revision;
   }
+  map.task = task;
+  map.scene = Read32(MAP_ID);
+  map.placement = placement;
   map.pixels = art;
   map.revision = revision;
   map.updated = MapClock::now();
@@ -862,10 +866,11 @@ void PublishLowerMap(bool wanted, bool on_foot = false)
     }
   }
   std::lock_guard lock(s_lower_lock);
-  s_lower = std::move(next);
-  if (!s_lower.pixels || on_foot)
+  if (!next.pixels || next.task != s_lower.task || next.scene != s_lower.scene || next.placement != s_lower.placement)
     s_acknowledged = {};
-  else if (s_lower.updated - s_acknowledged < std::chrono::milliseconds(250))
+  s_lower = std::move(next);
+  if (s_lower.pixels && !on_foot && s_acknowledged != MapClock::time_point{} &&
+      s_lower.updated - s_acknowledged < std::chrono::milliseconds(250))
     s_shown.map = false;  // Fall back to the corner if the second window stops responding.
 }
 #endif
@@ -970,6 +975,42 @@ bool MinimapThor()
   return s_thor.load(std::memory_order_relaxed);
 }
 
+int MinimapMode()
+{
+  return SettingGet(SettingFile::Main, "Skies", "Minimap", MinimapThor() ? 2 : 1);
+}
+
+u32 MinimapAreaEntry()
+{
+  return AREA_DRAW;
+}
+
+ScopedAreaDisplay::ScopedAreaDisplay(u32 task)
+{
+  if (!MinimapThor() || !task || Read32(AREA_SLOT) != task || !InRam(task, 0x28) ||
+      Read32(task) != AREA_DRAW || Read8(task + TASK_STATE) != 2 || Read32(AREA_HIDDEN) != 0 ||
+      Read32(GAME_MODE) != 6 || Read32(FADE) == 1 || MinimapMode() != 2)
+    return;
+  const u32 actor = Read32(task + 0x24);
+  if (!InRam(actor, 0x1cc) || Read16(actor + 0x17a) != Read16(AREA_SLOT + 4))
+    return;
+  std::lock_guard lock(s_lower_lock);
+  if (s_lower.task != task || s_lower.scene != Read32(MAP_ID) ||
+      s_lower.placement != Read32(actor + 0x1c8) || !s_lower.pixels ||
+      s_acknowledged == MapClock::time_point{} || MapClock::now() - s_acknowledged >= std::chrono::milliseconds(250))
+    return;
+  // Use the game's own no-draw path. Discovery still runs, and the task
+  // continues publishing its live map. No setting or state file is changed.
+  m_address = AREA_HIDDEN;
+  Write32(m_address, 0xffffffffu);
+}
+
+ScopedAreaDisplay::~ScopedAreaDisplay()
+{
+  if (m_address)
+    Write32(m_address, 0);
+}
+
 extern "C" JNIEXPORT void JNICALL
 Java_org_dolphinemu_dolphinemu_skies_SkiesGameActivity_nativeThor(JNIEnv*, jclass, jboolean active)
 {
@@ -1010,7 +1051,10 @@ Java_org_dolphinemu_dolphinemu_skies_SkiesGameActivity_nativeChart(JNIEnv* env, 
     std::lock_guard lock(s_lower_lock);
     if (!s_lower.pixels || s_lower.revision != snapshot.revision)
       return 0;
-    s_acknowledged = showing && snapshot.revision > 0 ? MapClock::now() : MapClock::time_point{};
+    if (!showing)
+      s_acknowledged = {};
+    else if (revision == snapshot.revision)
+      s_acknowledged = MapClock::now();
   }
   return snapshot.revision;
 }
@@ -1023,11 +1067,15 @@ bool MinimapUpdate(bool visible)
   {
 #ifdef __ANDROID__
     if (MinimapThor())
-      PublishLowerMap(false, visible && SettingGet(SettingFile::Main, "Skies", "Minimap", 1) == 2);
+      PublishLowerMap(false, visible && MinimapMode() == 2);
 #endif
     return false;
   }
+#ifdef __ANDROID__
+  const int mode = MinimapMode();
+#else
   const int mode = SettingGet(SettingFile::Main, "Skies", "Minimap", 1);
+#endif
   s_shown.map = mode != 0 && ReadSailing(&s_shown);
   MapState map;
   Place place;

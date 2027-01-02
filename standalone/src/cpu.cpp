@@ -11,6 +11,9 @@
 #include "vertexloop.h"
 #include "dsphle/sound_blocks.h"
 #include "state.h"
+#if defined(__ANDROID__) && defined(SKIES_STANDALONE_AURORA)
+#include "minimap.h"
+#endif
 
 #include "StaticRecompABI.h"
 #include "interp/interp.h"
@@ -1734,6 +1737,16 @@ void RunCpu()
   if (FindTuningDisc(ModuleGameId()))
     LogPlaces(disc, waits);
   AddPlaces(disc, waits);
+#if defined(__ANDROID__) && defined(SKIES_STANDALONE_AURORA)
+  const u32 area_entry = MinimapAreaEntry();
+  // The module can yield inside the layer loop, even between the last
+  // layer and the arrow. Cover the whole region through the last visibility
+  // read. The task is in r3 at entry and r30 here on all three discs.
+  constexpr u32 area_begin = 0x2a8, area_end = 0x358;
+  s_special.Add(area_entry);
+  for (u32 offset = area_begin; offset <= area_end; offset += 4)
+    s_special.Add(area_entry + offset);
+#endif
   u64 dispatches = 0;
   while (!s_quit)
   {
@@ -1770,6 +1783,17 @@ void RunCpu()
       ++dispatches;
       continue;
     }
+
+#if defined(__ANDROID__) && defined(SKIES_STANDALONE_AURORA)
+    const u32 area_offset = pc - area_entry;
+    if (area_offset == 0 || (area_offset >= area_begin && area_offset <= area_end))
+    {
+      ScopedAreaDisplay display(c.gpr[area_offset == 0 ? 3 : 30]);
+      RunModule(c, pc);
+      ++dispatches;
+      continue;
+    }
+#endif
 
     if (dspwait::deadline &&
         dspwait::wait(disc, c, pc, g_cycles, g_next_event, [](u32 a) { return Read32(a); }))

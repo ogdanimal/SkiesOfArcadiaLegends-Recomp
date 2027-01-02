@@ -527,8 +527,9 @@ twice that at 200%. Ground battles unchanged (30 / 61 / 92, Invincible). Decomp 
 
 ### Sailing and local maps and fast travel (standalone host)
 
-The Gameplay menu stores three settings under `[Skies]`. `Minimap` defaults to 1 for the corner and 0 keeps
-only the compass. `MinimapPlaces` defaults to 1. `FastTravel` defaults to 0. No game patch or launcher changes.
+The Gameplay menu stores three settings under `[Skies]`. An absent `Minimap` selects 2 on the AYN Thor
+and 1 for the corner elsewhere. Explicit choices take priority. A value of 0 keeps only the compass while
+sailing. `MinimapPlaces` defaults to 1. `FastTravel` defaults to 0. No game patch or launcher changes.
 
 - **Lower screen.** On an AYN Thor, `Minimap=2` requests the built-in Screen-2 presentation. The branded
   activity checks the display name, size, state and flags. It requires exactly one match and the game on
@@ -537,12 +538,17 @@ only the compass. `MinimapPlaces` defaults to 1. `FastTravel` defaults to 0. No 
   at about 30 Hz. It draws simple dots and a solid grid. After 250 ms without an acknowledgement the
   corner returns. The window closes when the activity pauses, the chart hides or data is over 500 ms old.
 - **On foot.** With Lower screen selected, the Thor also enlarges the local map in towns and dungeons
-  where the game shows one. The original corner remains visible. Start controls both. The active room
+  where the game shows one. Start controls visibility. The active room
   supplies two 128×128 layers and the projection for the arrow. Static layers may be CMPR. An RGB5A3
   foreground must match the live exploration buffer. Missing, hidden or unrecognized maps clear the
   presentation. Compare both layers by content because a room or state load can reuse the same addresses.
   Negative revisions contain two consecutive square images, positive revisions contain the sailing chart.
   Zero closes the presentation. Only sailing uses the 14×12 cover grid, place markers and travel controls.
+- **Upper display fallback.** The lower view acknowledges the drawn revision. Without a recent acknowledgement
+  for this map, the original stays visible. On Thor, the CPU loop uses the game's hidden-map path for
+  one dispatch at a time, including continuations during fog updates. The host restores the original
+  visibility word before the next dispatch, input, interrupt or state request. It never hides the player's
+  map by changing a saved preference. A change of task, room or placement requires a new acknowledgement.
 - **Sailing artwork.** The host assembles a 448×384 chart from the player's corresponding `field/sekai2NN.mld`.
   The game thread resolves the filename before the worker starts. A state load can replace the file table.
   The worker owns the path and reads the full file independently. The chapter selects artwork and the
