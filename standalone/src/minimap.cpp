@@ -239,14 +239,14 @@ bool ShipObjectAt(u32 slot)
   if (!InRam(slot, 4))
     return false;
   const u32 ship = Read32(slot);
-  if (!InRam(ship, SHIP_SCALE + 12))
+  if ((ship & 3) != 0 || !InRam(ship, SHIP_SCALE + 12))
     return false;
   for (u32 i = 0; i < 3; ++i)
   {
-    if (ReadFloat(ship + SHIP_SCALE + 4 * i) != 1.0f)
+    if (ReadFloat(ship + SHIP_SCALE + 4 * i) != 1.0f || !std::isfinite(ReadFloat(ship + SHIP_POSITION + 4 * i)))
       return false;
   }
-  return std::isfinite(ReadFloat(ship + SHIP_POSITION)) && std::isfinite(ReadFloat(ship + SHIP_POSITION + 8));
+  return true;
 }
 
 // The ship: that, and the field camera looks at it
@@ -322,12 +322,19 @@ bool ReadMap(MapState* map)
   return true;
 }
 
-bool ReadSailing(Shown* shown)
+// A map task can still exist during a transition. Check the live event and
+// encounter state before displaying the sailing chart or accepting a jump.
+bool SailingBlocked()
 {
   constexpr u32 event = 0x43F;
-  if (Read32(CAMERA_MANAGER + 8) != FIELD_CAMERA_EYE || Read8(STORY + 0x11) == 2 ||
-      (Read32(STORY + STORY_FLAGS + 4 * (event / 32)) & (1u << (event % 32))) ||
-      Read32(ENCOUNTER) || Read32(PARTY_MENU) || Read32(FIELD_BUSY) || Read32(FADE) == 1 ||
+  return Read8(STORY + 0x11) == 2 || (Read32(STORY + STORY_FLAGS + 4 * (event / 32)) & (1u << (event % 32))) ||
+         Read32(ENCOUNTER) || Read32(FADE) == 1;
+}
+
+bool ReadSailing(Shown* shown)
+{
+  if (Read32(CAMERA_MANAGER + 8) != FIELD_CAMERA_EYE || SailingBlocked() || Read32(PARTY_MENU) ||
+      Read32(FIELD_BUSY) ||
       !CompassAt(COMPASS_SLOT) || Read8(Read32(COMPASS_SLOT) + TASK_STATE) != 1)
     return false;
   const u32 compass = Read32(COMPASS_SLOT);
@@ -359,17 +366,18 @@ u32 TravelShip()
 // The known place under the map view's cursor; false when there's none or the map view isn't open
 bool PlaceUnderCursor(MapState* map, Place* place)
 {
-  if (!OnWorldMap() || TravelShip() == 0 || !ReadMap(map) || map->data == 0 ||
+  if (!OnWorldMap() || SailingBlocked() || TravelShip() == 0 || !ReadMap(map) || map->data == 0 ||
       Read32(WORLD_MAP_SLOT - MAP_VIEW_BEFORE_SLOT) != 1 ||
       Read32(map->data + WM_STAGE) != static_cast<u32>(map->stage + 1) ||
       Read16(map->data + WM_VARIANT) != map->variant)
   {
     return false;
   }
+  // The quick menu itself holds FIELD_BUSY while the map accepts input.
   // The active bit also covers the opening and closing fades. Only the running cursor accepts Y.
   const u32 task = Read32(WORLD_MAP_SLOT + 4);
   if (!InRam(task, 0x28) || Read32(task) != WORLD_MAP_FN || Read8(task + TASK_STATE) != 2 ||
-      Read32(task + 0x24) != map->data || Read32(FADE) == 1)
+      Read32(task + 0x24) != map->data)
   {
     return false;
   }
@@ -397,7 +405,7 @@ void TravelTo(const MapState& map, const Place& place)
     place_z -= WRAP;
   float away_x = ReadFloat(ship + SHIP_POSITION) - place_x;
   float away_z = ReadFloat(ship + SHIP_POSITION + 8) - place_z;
-  const float length = std::sqrt(away_x * away_x + away_z * away_z);
+  const double length = std::hypot(static_cast<double>(away_x), static_cast<double>(away_z));
   if (length < 1.0f)
   {
     away_x = 0.0f;
@@ -405,8 +413,8 @@ void TravelTo(const MapState& map, const Place& place)
   }
   else
   {
-    away_x /= length;
-    away_z /= length;
+    away_x = static_cast<float>(away_x / length);
+    away_z = static_cast<float>(away_z / length);
   }
   const float x = place_x + away_x * ARRIVE_SHORT;
   const float z = place_z + away_z * ARRIVE_SHORT;

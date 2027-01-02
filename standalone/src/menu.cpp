@@ -4091,11 +4091,11 @@ void Draw(float scale)
               "While sailing, shows the world map in the top right corner with your ship on it."};
     case Option::MinimapPlaces:
       return {"Known places", OnOff(v.minimap_places != 0),
-              "Marks the places you know on the world map in the corner."};
+              "Marks known places on the sailing map."};
     case Option::FastTravel:
       return {"Fast travel", OnOff(v.fast_travel != 0),
-              "Off by default, still being tried out. In the world map's map view (Z, Map), point at a "
-              "place you know and press Y: your ship goes there."};
+              "Experimental. Open the map with Z, select a known place and press Y. "
+              "Check for obstacles on arrival. Your altitude stays the same."};
     case Option::BattleSpeed:
       return {"Battle speed", SpeedText(v.battle_speed),
               "Plays battles faster. With Speed shortcuts enabled, tap Z to switch speeds."};
