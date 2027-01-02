@@ -2131,6 +2131,20 @@ void MoveNewcomers(const Frame& cur_frame, const Frame& prev_frame, const std::v
   Log("[newcomer] %llu by up to %.2f degrees,%s\n", static_cast<unsigned long long>(cur_frame.serial), furthest * 57.29578f, text.c_str());
 }
 
+bool BattleEntryEnabled()
+{
+  static const bool enabled = [] {
+    const char* value = std::getenv("SKIES_INTERP_BATTLE_FADE");
+    return !value || value[0] != '0';
+  }();
+  return enabled;
+}
+
+u32 BattleEntryActor(const TuningDisc* disc)
+{
+  return disc->id == "GEAP8P" ? 0x800229C4 : 0x80022850;
+}
+
 // At battle entry a model can switch from recorded pairs of strips to direct draws
 // one material at a time. The copies can repeat in several blocks, not two halves.
 // Keep the still-recorded pairs. Match the rest in their original submission order.
@@ -2140,11 +2154,7 @@ void MatchBattleEntry(const Frame& cur, const Frame& prev, const FrameLists& now
   if (!cur.entry_task || cur.entry_task != prev.entry_task || cur.shot != prev.shot ||
       cur.camera_mode != 7 || prev.camera_mode != 7)
     return;
-  static const bool enabled = [] {
-    const char* value = std::getenv("SKIES_INTERP_BATTLE_FADE");
-    return !value || value[0] != '0';
-  }();
-  if (!enabled)
+  if (!BattleEntryEnabled())
     return;
 
   const auto layout = [](const Prim& a, const Prim& b) {
@@ -5598,7 +5608,7 @@ void NoteCamera(Frame* frame)
       return;
     // Capture the actor function while the game is in its opening phase.
     if (Read32(disc->phase) == 0)
-      frame->entry_task = disc->id == "GEAP8P" ? 0x800229C4 : 0x80022850;
+      frame->entry_task = BattleEntryActor(disc);
     eye = disc->battle_camera + 0x4C;
     for (u32 k = 0; k < 3; ++k)
       frame->look[k] = read(disc->battle_camera + 0x20 + 4 * k);
@@ -6259,7 +6269,16 @@ void InterpDisplayListRecorded(u32 base)
     block = {object, task ? s_task_blocks[PairName(object)]++ : 0u, parts, parts, 0};
     s_dl_recorded = &block;
     s_dl_recorded_base = base;
-    s_dl_last_part = Read32(WS_PART) != 0 ? Read32(WS_PART + 8) : 0;
+    const u32 owner = Read32(WS_PART);
+    s_dl_last_part = owner ? Read32(WS_PART + 8) : 0;
+    // A fighter can start recording before publishing its own first model.
+    // An equal part number left by another task must not suppress that burst.
+    if (s_dl_last_part && task && owner != task && BattleEntryEnabled())
+    {
+      const TuningDisc* disc = FindTuningDisc(ModuleGameId());
+      if (disc && Read32(task) == BattleEntryActor(disc) && Read32(disc->mode) == 7 && Read32(disc->phase) == 0)
+        s_dl_last_part = 0;
+    }
   }
   else
     s_dl_recorded = nullptr;
