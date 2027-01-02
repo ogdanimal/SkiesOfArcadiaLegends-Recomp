@@ -237,6 +237,7 @@ struct Frame
   // [Skies] The game's own camera of this picture (NoteCamera): the game's mode it belongs to (0 not known), the eye, the
   // direction, and in battle which attack's or spell's camera it is
   u32 camera_mode = 0, shot = 0;
+  bool grendel_field = false;
   OrderStep order = OrderStep::None;
   float eye[3] = {};
   double look[3] = {};
@@ -265,7 +266,7 @@ struct Frame
     texture_frame = 0;
     camera_mode = 0, shot = 0;
     order = OrderStep::None;
-    around = view_known = results = false;
+    around = view_known = results = grendel_field = false;
   }
 };
 
@@ -1687,6 +1688,7 @@ struct BlendPlan
   // Position matrices without a partner that follow it too, by place in Frame::loads (the world map's cloud wall: the one
   // thing there whose points aren't in the view already, so MoveNewcomers can't move its new sections)
   std::vector<u32> turn_new;
+  std::vector<u32> pose;  // view-space strips kept together through a fast turn
   size_t total = 0;
   size_t before = 0;  // the same of the picture before
   bool cut = false;  // [Skies] the camera cut to another shot: no in-between (ApplyPlan's false)
@@ -4225,6 +4227,7 @@ void DecideTurn(const Frame& cur_frame, const Frame& prev_frame, BlendPlan* plan
   }();
   plan->turn = Turn{};
   plan->turn_new.clear();
+  plan->pose.clear();
   if (!on || plan->cut || !cur_frame.view_known || !prev_frame.view_known || cur_frame.camera_mode != prev_frame.camera_mode)
     return;
   plan->turn = MakeTurn(ViewMotion(cur_frame.view, prev_frame.view));
@@ -4400,7 +4403,44 @@ void DecideTurn(const Frame& cur_frame, const Frame& prev_frame, BlendPlan* plan
     through |= std::min(at.old, at.now) < BESIDE && at.middle < 0.5 * std::min(at.old, at.now);
   if (through)
     plan->cut = true;
+  // [Skies] Grendel raises both arms during a fast pan (#60). A jump takes the arm and chest textures
+  // to the new pose while the waist still blends. For that field actor only, carry the complete pose
+  // with the camera. Include strips that just came into view and have no previous partner.
+  if (!plan->cut && cur_frame.grendel_field && prev_frame.grendel_field && !plan->triggers.empty())
+  {
+    static const bool together = [] {
+      const char* env = std::getenv("SKIES_INTERP_GRENDEL");
+      return !env || env[0] != '0';
+    }();
+    if (together)
+      for (const auto& pair : plan->prims)
+      {
+        const Prim& p = cur_frame.prims[pair.index];
+        // fldAct_man in the US, European and Japanese executables. A high part bit means that the
+        // model test was skipped. Require a single model for the task and direct view-space geometry.
+        if (!pair.jumps || !p.task || !p.model || !(p.part & 0x80000000u) ||
+            (p.func != 0x800F87A0 && p.func != 0x800F8E04 && p.func != 0x800F8780) ||
+            p.task != pair.old->task || p.model != pair.old->model || p.func != pair.old->func)
+          continue;
+        for (size_t i = 0; i < cur_frame.prims.size(); ++i)
+        {
+          const Prim& q = cur_frame.prims[i];
+          if (q.task != p.task)
+            continue;
+          if (q.func != p.func || q.model != p.model || !q.in_view || q.pos_format != FORMAT_FLOAT || q.pos_count != 3)
+          {
+            plan->pose.clear();
+            break;
+          }
+          plan->pose.push_back(static_cast<u32>(i));
+        }
+        break;
+      }
+  }
   static const bool cut_log = std::getenv("SKIES_INTERP_CUT_LOG") != nullptr;
+  if (cut_log && !plan->pose.empty())
+    Log("[cutlog] %llu Grendel: %zu strips follow the view\n", static_cast<unsigned long long>(cur_frame.serial),
+        plan->pose.size());
   if (cut_log)
     Log("[cutlog] %llu turn %.1f degrees: %u draws and matrices with it, %u not, %zu new matrices%s\n",
         static_cast<unsigned long long>(cur_frame.serial), turn.angle * 57.29578, with, without, plan->turn_new.size(),
@@ -5312,6 +5352,18 @@ bool ApplyPlan(const Frame& cur_frame, const Frame& prev_frame, const BlendPlan&
         WriteFloat(out->data() + at + k * 4, p[k] + (c[k] - p[k]) * tt);
     }
   }
+  for (u32 i : plan.pose)
+  {
+    const Prim& prim = cur_frame.prims[i];
+    for (u32 v = 0; v < prim.num_vertices; ++v)
+    {
+      const u32 at = prim.data_offset + v * prim.vertex_size + prim.pos_offset;
+      const u8* q = cur_frame.stream.data() + at;
+      const auto pos = seen({ReadFloat(q), ReadFloat(q + 4), ReadFloat(q + 8)});
+      for (u32 k = 0; k < 3; ++k)
+        WriteFloat(out->data() + at + k * 4, static_cast<float>(pos[k]));
+    }
+  }
   if (StrictTest())
   {
     // A new position or texture matrix zeroed (its draws collapse to a point); a new draw's vertices all at its first
@@ -5458,6 +5510,7 @@ void NoteCamera(Frame* frame)
       return;
   }
   frame->camera_mode = game;
+  frame->grendel_field = game == 6 && Read32(disc->map) == 215;
   // The world map's follow camera (camera.c's too): the manager copies the eye from the field camera's object, and the ship
   // stands 0x58 before it there
   constexpr u32 WORLD_MAP = 0x63, FOLLOWS = 2;
