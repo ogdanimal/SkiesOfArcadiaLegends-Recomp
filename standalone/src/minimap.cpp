@@ -25,11 +25,12 @@
 #include <cmath>
 #include <cstring>
 #include <memory>
-#include <mutex>
+#include <fstream>
+#include <future>
 #include <string>
 #include <string_view>
 #include <system_error>
-#include <thread>
+#include <utility>
 #include <vector>
 
 #include <imgui.h>
@@ -45,11 +46,6 @@ namespace host
 namespace
 {
 constexpr u16 PAD_BUTTON_Y = 0x0800;
-
-bool IsEurope()
-{
-  return DiscHeader()[3] == 'P';
-}
 
 struct RegionAddress
 {
@@ -77,9 +73,12 @@ const RegionAddress FIELD_CAMERA_EYE{0x80302F94, 0x80306614, 0x80302A14};
 // (a Ninja object: position, angles, scale), both small-data pointers (European game: r13 - 0x7630, r13 - 0x7278; USA
 // and Japanese: r13 - 0x7670, r13 - 0x72D0)
 const RegionAddress COMPASS_FN{0x8016C204, 0x8016CBA8, 0x8016C1E4};
-const RegionAddress COMPASS_SLOT_GUESS{0x803470B0, 0x8034A7B0, 0x80346B30};
-const RegionAddress SHIP_SLOT_GUESS{0x80347450, 0x8034AB68, 0x80346ED0};
-constexpr u32 SEARCH_RANGE = 0x200;  // bytes either side of a guess
+const RegionAddress COMPASS_SLOT{0x803470B0, 0x8034A7B0, 0x80346B30};
+const RegionAddress SHIP_SLOT{0x80347450, 0x8034AB68, 0x80346ED0};
+const RegionAddress ENCOUNTER{0x803473DC, 0x8034AAF4, 0x80346E5C};
+const RegionAddress PARTY_MENU{0x803473E4, 0x8034AAFC, 0x80346E64};
+const RegionAddress FIELD_BUSY{0x80347444, 0x8034AB5C, 0x80346EC4};
+const RegionAddress FADE{0x80347508, 0x8034AC20, 0x80346F88};
 constexpr u32 TASK_STATE = 25;       // the compass task's byte: 1 = shown (2 = going)
 // The compass task's +0x24 points at its state; the state's byte +1 is set while the game hides the compass (in
 // scenes): it draws the compass only while it's 0 (fn_8016C36C)
@@ -123,7 +122,7 @@ constexpr float WRAP = 14400.0f;
 // The world map's own data (r13 - 0x78CC, USA and Japanese r13 - 0x790C; set up by fn_800EEBA0 as the world map loads):
 // the map's stage (1-3), the cursor (the magnifier, 640x480 screen units), the number of its sekai2NN.mld and that
 // file's stage, and a byte per place: 1 = the player knows it, so it has a pin
-const RegionAddress WORLD_MAP_SLOT_GUESS{0x80346E14, 0x8034A514, 0x80346894};
+const RegionAddress WORLD_MAP_SLOT{0x80346E14, 0x8034A514, 0x80346894};
 constexpr u32 WM_STAGE = 0x0;
 constexpr u32 WM_CURSOR_X = 0xC;
 constexpr u32 WM_CURSOR_Y = 0x10;
@@ -133,11 +132,10 @@ constexpr u32 WM_KNOWN = 0x314;
 constexpr u32 WM_SIZE = 0x334 + 8 * 29;
 constexpr u32 MAP_VIEW_BEFORE_SLOT = 0x10;  // a word this far before the pointer is 1 while the map view is open
 // The tables behind it: an entry per sekai2NN.mld (its stage, halfword, then a pointer to its file name), then
-// the places' map points per stage (29 x, y float pairs, -1 = no place on that map). Found by the first file's
-// name on the other discs.
+// the places' map points per stage (29 x, y float pairs, -1 = no place on that map).
 constexpr int VARIANTS = 17;
 constexpr int PLACES = 29;
-constexpr u32 MAP_TABLES_EUROPE = 0x802E2A40;
+const RegionAddress MAP_TABLES{0x802E3E68, 0x802E2A40, 0x802E3988};
 constexpr u32 MAP_TABLE_ENTRY = 8;
 constexpr u32 PLACE_TABLE = MAP_TABLE_ENTRY * VARIANTS;
 constexpr u32 PLACE_TABLE_STAGE = 8 * PLACES;
@@ -198,12 +196,6 @@ struct Shown
 };
 Shown s_shown;
 
-// Found addresses, checked again at each use
-u32 s_compass_slot = 0;
-u32 s_world_map_slot = 0;
-u32 s_ship_slot = 0;
-u32 s_map_tables = 0;
-bool s_map_tables_searched = false;
 bool s_y_down = false;
 
 bool Enabled(const char* key, int fallback = 1)
@@ -220,19 +212,6 @@ bool InRam(u32 address, u32 size)
 float ReadFloat(u32 address)
 {
   return std::bit_cast<float>(Read32(address));
-}
-
-template <typename Check>
-u32 Find(u32 guess, Check check)
-{
-  for (u32 offset = 0; offset <= SEARCH_RANGE; offset += 4)
-  {
-    if (check(guess + offset))
-      return guess + offset;
-    if (offset != 0 && check(guess - offset))
-      return guess - offset;
-  }
-  return 0;
 }
 
 bool OnWorldMap()
@@ -303,45 +282,19 @@ bool MapTablesAt(u32 tables)
   return true;
 }
 
-// The map tables: at the European game's address, or (looked for once) found by the first map file's name and
-// the entry pointing at it
-u32 MapTables()
-{
-  if (MapTablesAt(s_map_tables))
-    return s_map_tables;
-  if (MapTablesAt(MAP_TABLES_EUROPE))
-    return s_map_tables = MAP_TABLES_EUROPE;
-  if (s_map_tables_searched)
-    return 0;
-  s_map_tables_searched = true;
-  constexpr u32 START = 0x80200000, END = 0x80380000;
-  const std::string_view area(reinterpret_cast<const char*>(RamPtr(START, END - START)), END - START);
-  const std::size_t name = area.find(std::string_view(FIRST_MAP_FILE.data(), FIRST_MAP_FILE.size() + 1));
-  if (name != std::string_view::npos)
-  {
-    const u32 address = START + static_cast<u32>(name);
-    for (u32 at = START; at + 8 <= END; at += 4)
-    {
-      if (Read32(at + 4) == address && MapTablesAt(at))
-        return s_map_tables = at;
-    }
-  }
-  Log("[minimap] the world map's tables weren't found\n");
-  return 0;
-}
-
-// Which map the story is at and the places the player knows on it; false when it can't be told
 bool ReadMap(MapState* map)
 {
-  const u32 tables = MapTables();
+  const u32 tables = MAP_TABLES;
   const u32 variant = Read8(STORY + STORY_VARIANT);
-  if (tables == 0 || variant >= VARIANTS)
+  if (variant >= VARIANTS || !MapTablesAt(tables))
     return false;
   map->variant = static_cast<int>(variant);
-  map->stage = Read16(tables + MAP_TABLE_ENTRY * variant) - 1;
-  if (!WorldMapAt(s_world_map_slot))
-    s_world_map_slot = Find(WORLD_MAP_SLOT_GUESS, WorldMapAt);
-  map->data = s_world_map_slot != 0 ? Read32(s_world_map_slot) : 0;
+  // Artwork follows the chapter. The ship, pins and exploration flags use the active chart.
+  const u8 chart = Read8(STORY + 0x30);
+  if (chart >= PROJECTIONS.size())
+    return false;
+  map->stage = chart;
+  map->data = WorldMapAt(WORLD_MAP_SLOT) ? Read32(WORLD_MAP_SLOT) : 0;
 
   const u32 points = tables + PLACE_TABLE + PLACE_TABLE_STAGE * static_cast<u32>(map->stage);
   const u32 flags = STORY + STORY_FLAGS;
@@ -364,20 +317,20 @@ bool ReadMap(MapState* map)
 
 bool ReadSailing(Shown* shown)
 {
-  if (Read32(CAMERA_MANAGER + 8) != FIELD_CAMERA_EYE)
+  constexpr u32 event = 0x43F;
+  if (Read32(CAMERA_MANAGER + 8) != FIELD_CAMERA_EYE || Read8(STORY + 0x11) == 2 ||
+      (Read32(STORY + STORY_FLAGS + 4 * (event / 32)) & (1u << (event % 32))) ||
+      Read32(ENCOUNTER) || Read32(PARTY_MENU) || Read32(FIELD_BUSY) || Read32(FADE) == 1 ||
+      !CompassAt(COMPASS_SLOT) || Read8(Read32(COMPASS_SLOT) + TASK_STATE) != 1)
     return false;
-  if (!CompassAt(s_compass_slot))
-    s_compass_slot = Find(COMPASS_SLOT_GUESS, CompassAt);
-  if (s_compass_slot == 0 || Read8(Read32(s_compass_slot) + TASK_STATE) != 1)
+  const u32 compass = Read32(COMPASS_SLOT);
+  if (!InRam(compass, COMPASS_STATE + 4))
     return false;
-  const u32 state = Read32(Read32(s_compass_slot) + COMPASS_STATE);
-  if (!InRam(state, COMPASS_HIDDEN + 1) || Read8(state + COMPASS_HIDDEN) != 0)
+  const u32 state = Read32(compass + COMPASS_STATE);
+  if (!InRam(state, COMPASS_HIDDEN + 1) || Read8(state + COMPASS_HIDDEN) != 0 ||
+      !ShipAt(SHIP_SLOT) || !ReadMap(&shown->state))
     return false;
-  if (!ShipAt(s_ship_slot))
-    s_ship_slot = Find(SHIP_SLOT_GUESS, ShipAt);
-  if (s_ship_slot == 0 || !ReadMap(&shown->state))
-    return false;
-  const u32 ship = Read32(s_ship_slot);
+  const u32 ship = Read32(SHIP_SLOT);
   shown->x = ReadFloat(ship + SHIP_POSITION);
   shown->z = ReadFloat(ship + SHIP_POSITION + 8);
   shown->yaw = Read32(ship + SHIP_YAW) & 0xFFFF;
@@ -389,20 +342,20 @@ bool ReadSailing(Shown* shown)
 
 // ---- fast travel ---------------------------------------------------------------------------------------
 
-// The ship's object while the map view is open: where the minimap found it, or the European game's own pointer
-// (a state loaded with the map view open)
+// Map view has its own camera. Resolve the ship from the disc's exact slot, even on a fresh
+// load with the corner map disabled. Never use a nearby object for writes.
 u32 TravelShip()
 {
-  if (ShipObjectAt(s_ship_slot))
-    return Read32(s_ship_slot);
-  return IsEurope() && ShipObjectAt(SHIP_SLOT_GUESS) ? Read32(SHIP_SLOT_GUESS) : 0;
+  return ShipObjectAt(SHIP_SLOT) ? Read32(SHIP_SLOT) : 0;
 }
 
 // The known place under the map view's cursor; false when there's none or the map view isn't open
 bool PlaceUnderCursor(MapState* map, Place* place)
 {
   if (!OnWorldMap() || TravelShip() == 0 || !ReadMap(map) || map->data == 0 ||
-      Read32(s_world_map_slot - MAP_VIEW_BEFORE_SLOT) != 1)
+      Read32(WORLD_MAP_SLOT - MAP_VIEW_BEFORE_SLOT) != 1 ||
+      Read32(map->data + WM_STAGE) != static_cast<u32>(map->stage + 1) ||
+      Read16(map->data + WM_VARIANT) != map->variant)
   {
     return false;
   }
@@ -410,7 +363,8 @@ bool PlaceUnderCursor(MapState* map, Place* place)
   const float cy = static_cast<float>(static_cast<s32>(Read32(map->data + WM_CURSOR_Y)));
   for (const Place& p : map->places)
   {
-    if (std::abs(p.x + MAP_SCREEN_X - cx) < PIN_REACH && std::abs(p.y + MAP_SCREEN_Y - PIN_LIFT - cy) < PIN_REACH)
+    if (Read8(map->data + WM_KNOWN + p.id) == 1 && std::abs(p.x + MAP_SCREEN_X - cx) < PIN_REACH &&
+        std::abs(p.y + MAP_SCREEN_Y - PIN_LIFT - cy) < PIN_REACH)
     {
       *place = p;
       return true;
@@ -631,13 +585,17 @@ struct Decoded
   std::string message;  // logged by the game's thread
 };
 
-Decoded Decode(int variant)
+Decoded Decode(int variant, const std::string& path)
 {
   Decoded out;
   out.variant = variant;
   const std::string name = "sekai" + std::to_string(200 + variant) + ".mld";
   std::vector<u8> file, data;
-  if (!DiscReadFile("field/" + name, &file) ||
+  std::ifstream input(path, std::ios::binary | std::ios::ate);
+  const std::streamoff size = input.tellg();
+  if (size > 0 && size <= RAM_SIZE)
+    file.resize(static_cast<std::size_t>(size));
+  if (file.empty() || !input.seekg(0).read(reinterpret_cast<char*>(file.data()), size) ||
       !DiscIO::SkiesUncensor::AklzDecompress(file.data(), file.size(), &data))
   {
     out.message = "[minimap] can't read field/" + name + "\n";
@@ -673,9 +631,8 @@ Decoded Decode(int variant)
 // The stage asked for last, and whether its textures are up; the pin, the cover and the logo once
 int s_map_variant = -1;
 bool s_map_ready = false, s_pin_ready = false, s_cover_ready = false, s_logo_ready = false;
-bool s_decoding = false;  // a thread is at it (the game's thread's view)
-std::mutex s_decoded_lock;
-std::unique_ptr<Decoded> s_decoded;  // what the thread finished
+// A worker owns its path and result. The last future waits on shutdown, before static teardown.
+std::future<Decoded> s_decode;
 
 void Upload(u32 id, int width, int height, const void* rgba)
 {
@@ -689,30 +646,34 @@ void Upload(u32 id, int width, int height, const void* rgba)
 // Uploads what the thread finished, if it's still the stage wanted
 void TakeTextures()
 {
-  std::unique_ptr<Decoded> done;
+  if (!s_decode.valid() || s_decode.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
+    return;
+  Decoded done;
+  try
   {
-    std::lock_guard lock(s_decoded_lock);
-    done = std::move(s_decoded);
+    done = s_decode.get();
   }
-  if (!done)
-    return;
-  s_decoding = false;
-  Log("%s", done->message.c_str());
-  if (done->variant != s_map_variant)
-    return;
-  if (!done->map.empty())
+  catch (const std::exception& e)
   {
-    Upload(TEXTURE_MAP, MAP_WIDTH, MAP_HEIGHT, done->map.data());
+    Log("[minimap] decode failed: %s\n", e.what());
+    return;
+  }
+  Log("%s", done.message.c_str());
+  if (done.variant != s_map_variant)
+    return;
+  if (!done.map.empty())
+  {
+    Upload(TEXTURE_MAP, MAP_WIDTH, MAP_HEIGHT, done.map.data());
     s_map_ready = true;
   }
-  if (!s_pin_ready && !done->pin.empty())
+  if (!s_pin_ready && !done.pin.empty())
   {
-    Upload(TEXTURE_PIN, PIN_W, PIN_H, done->pin.data());
+    Upload(TEXTURE_PIN, PIN_W, PIN_H, done.pin.data());
     s_pin_ready = true;
   }
-  if (!s_cover_ready && !done->cover.empty())
+  if (!s_cover_ready && !done.cover.empty())
   {
-    Upload(TEXTURE_COVER, SQUARE, SQUARE, done->cover.data());
+    Upload(TEXTURE_COVER, SQUARE, SQUARE, done.cover.data());
     s_cover_ready = true;
   }
 }
@@ -726,25 +687,18 @@ void RequestTextures(int variant)
     Upload(TEXTURE_LOGO, SKIES_LOGO_WIDTH, SKIES_LOGO_HEIGHT, SKIES_LOGO_RGBA);
     s_logo_ready = true;
   }
-  if (s_decoding || s_map_variant == variant)
+  if (s_decode.valid() || s_map_variant == variant)
     return;
   s_map_variant = variant;
   s_map_ready = false;
-  s_decoding = true;
+  const std::string path = DiscFilePath("field/sekai" + std::to_string(200 + variant) + ".mld");
   try
   {
-    std::thread([variant] {
-      auto done = std::make_unique<Decoded>(Decode(variant));
-      std::lock_guard lock(s_decoded_lock);
-      s_decoded = std::move(done);
-    }).detach();
+    s_decode = std::async(std::launch::async, Decode, variant, path);
   }
-  catch (const std::system_error&)
+  catch (const std::system_error& e)
   {
-    // No thread: read here, once
-    auto done = std::make_unique<Decoded>(Decode(variant));
-    std::lock_guard lock(s_decoded_lock);
-    s_decoded = std::move(done);
+    Log("[minimap] cannot start reader: %s\n", e.what());
   }
 }
 

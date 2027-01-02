@@ -501,21 +501,12 @@ const std::vector<u8>& DiscDol()
   return s_dol;
 }
 
-bool DiscReadFile(const std::string& path, std::vector<u8>* out)
+std::string DiscFilePath(const std::string& path)
 {
   const std::string end = (std::filesystem::path("files") / std::filesystem::path(path).make_preferred()).string();
   const auto it = std::find_if(s_extents.begin(), s_extents.end(),
                                [&](const Extent& e) { return e.data.empty() && e.path.ends_with(end); });
-  if (it == s_extents.end())
-    return false;
-  // Its own stream, not DiscRead's: the minimap reads on a thread of its own, and DiscRead's open files are the game
-  // thread's. The file list doesn't change once the game runs.
-  std::ifstream f(it->path, std::ios::binary);
-  if (!f)
-    return false;
-  out->assign(it->size, 0);
-  f.read(reinterpret_cast<char*>(out->data()), static_cast<std::streamsize>(out->size()));
-  return f.gcount() > 0;
+  return it == s_extents.end() ? std::string{} : it->path;
 }
 
 std::string DiscPathAt(u64 offset, u64* place)
