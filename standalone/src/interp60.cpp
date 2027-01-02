@@ -1826,6 +1826,35 @@ BlendPlan::Moved ViewMotion(const double* cur, const double* prev)
   return motion;
 }
 
+// [Skies] Two decorations on a Rixis wall (#60) trade places at the edge of the view. The repair pass
+// ignores texture changes for animated draws. A recorded model number is only the last one tested, so
+// also require a large miss after taking out the camera motion before rejecting a wall pair.
+bool DifferentWallPieces(const Frame& frame, const Frame& before, const Prim& p, const Prim& q,
+                         const u8* cur, const u8* prev)
+{
+  if (p.texture == q.texture || !p.late_model || !q.late_model || p.late_model == q.late_model ||
+      !p.task || p.task != q.task || p.func != q.func || !p.in_view || !q.in_view ||
+      p.pos_count != 3 || q.pos_count != 3 || !frame.view_known || !before.view_known ||
+      frame.camera_mode != 6 || before.camera_mode != 6)
+    return false;
+  // fldAct_wall (US, EU, JP). Scrolling walls and effects have their own tasks.
+  if (p.func != 0x8010427C && p.func != 0x801048E0 && p.func != 0x8010425C)
+    return false;
+
+  const float point[3] = {ReadFloat(cur), ReadFloat(cur + 4), ReadFloat(cur + 8)};
+  const auto back = MoveBack(ViewMotion(frame.view, before.view), point);
+  float miss2 = 0.0f, old2 = 0.0f, back2 = 0.0f;
+  for (u32 k = 0; k < 3; ++k)
+  {
+    const float old = ReadFloat(prev + k * 4);
+    miss2 += (back[k] - old) * (back[k] - old);
+    old2 += old * old;
+    back2 += back[k] * back[k];
+  }
+  // VertexJumps' 10% allowance, without its 50-unit floor that spans much of this room.
+  return miss2 > 0.01f * std::max(old2, back2);
+}
+
 // [Skies] A point of the previous picture in the current one's view, had only the camera moved
 std::array<double, 3> TurnForward(const Turn& turn, const std::array<double, 3>& p)
 {
@@ -3078,7 +3107,7 @@ void BuildPlan(const Frame& cur_frame, const Frame& prev_frame, BlendPlan* plan)
             if (apart(prim, old))
               continue;
             const u8* prev = first_position(prev_frame, old);
-            if (VertexJumps(cur, prev, prim.pos_count))
+            if (VertexJumps(cur, prev, prim.pos_count) || DifferentWallPieces(cur_frame, prev_frame, prim, old, cur, prev))
               continue;
             // [Skies] Every vertex, when the shapes match: a flame is two crossed quads whose first vertices are 3
             // apart, so by the first vertex alone one flame's quads swapped (and collapsed, issue #18).
