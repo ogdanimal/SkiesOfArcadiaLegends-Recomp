@@ -297,7 +297,7 @@ constexpr std::array BATTLE_LIGHTS{0, 1, 2, 3};
 // The world map's minimap, its pins, and Y in the map view (minimap.cpp reads the keys)
 constexpr Key MINIMAP{SettingFile::Main, "Skies", "Minimap", 1};
 constexpr Key MINIMAP_PLACES{SettingFile::Main, "Skies", "MinimapPlaces", 1};
-constexpr Key FAST_TRAVEL{SettingFile::Main, "Skies", "FastTravel", 1};
+constexpr Key FAST_TRAVEL{SettingFile::Main, "Skies", "FastTravel", 0};
 constexpr Key CONTROLLER_LIGHT{SettingFile::Main, "Skies", "ControllerLight", 1};  // 0 off, 1 game, 2 fixed
 constexpr std::array CONTROLLER_LIGHTS{0, 1, 2};
 constexpr Key ENCOUNTERS{SettingFile::Main, "Skies", "Encounters", 100};
@@ -411,7 +411,7 @@ struct Values
   int mouse_camera = 0;
   int minimap = 1;
   int minimap_places = 1;
-  int fast_travel = 1;
+  int fast_travel = 0;
   int encounters = 100;
   int hold_b = 0;
   int exp = 100;
@@ -4081,8 +4081,8 @@ void Draw(float scale)
               "Marks the places you know on the world map in the corner."};
     case Option::FastTravel:
       return {"Fast travel", OnOff(v.fast_travel != 0),
-              "In the world map's map view (Z, Map), point at a place you know and press Y: your ship "
-              "goes there."};
+              "Off by default, still being tried out. In the world map's map view (Z, Map), point at a "
+              "place you know and press Y: your ship goes there."};
     case Option::BattleSpeed:
       return {"Battle speed", SpeedText(v.battle_speed),
               "Plays battles faster. With Speed shortcuts enabled, tap Z to switch speeds."};

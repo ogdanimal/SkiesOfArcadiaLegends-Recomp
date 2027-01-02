@@ -171,8 +171,9 @@ press Start**), or in the launcher's **Settings** window.
   outside battle. A desktop PC holds 2x everywhere; 3x needs a fast one. Where a device can't keep
   up, it steps down by itself to what that device holds (a Retroid Pocket 5: about 1.25x-1.5x).
 - **World map minimap:** while sailing, the game's own map in the top right corner with your ship and the
-  places you know on it, and **fast travel**: open the map (Z, Map), point at a place you know and press Y.
-  Each can be turned off in the in-game menu's Gameplay tab.
+  places you know on it. The parts you haven't sailed to yet stay covered, as in the game's map, and it hides
+  with the compass. **Fast travel** (off by default, still being tried out): open the map (Z, Map), point at a
+  place you know and press Y. Each can be turned on or off in the in-game menu's Gameplay tab.
 - **Options:** random encounter rate (off to 4x), Hold B for no random battles, EXP / gold / magic
   EXP (off to 4x), item drops (normal, more often, always), draw distance on the world map (original,
   far), and Invincible (your party's HP and MP stay full in battles, and attacks that knock someone out at

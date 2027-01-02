@@ -528,27 +528,40 @@ twice that at 200%. Ground battles unchanged (30 / 61 / 92, Invincible). Decomp 
 ### World map minimap and fast travel (2026-12-16, `standalone/src/minimap.cpp`)
 
 New engine only, no game patch change. In-game menu, Gameplay: **World map** (`[Skies] Minimap`), **Known places**
-(`MinimapPlaces`), **Fast travel** (`FastTravel`), all on by default; no launcher rows yet.
+(`MinimapPlaces`), **Fast travel** (`FastTravel`); the first two on by default, fast travel off (the ship lands at its
+old height and nothing checks the spot is free: not all 29 places tried yet); no launcher rows yet.
 
 - **The map** is the world map menu's own, decoded from the disc: `field/sekai200.mld` .. `sekai216.mld` (AKLZ), three
-  256x256 CMPR textures `ts0041N0`-`N2`, each two 224x128 strips, 448x384 in all. Which file: the byte at `0x803140A2`
-  (European game), in the save data, as `fn_800EEBA0` reads it, so a loaded state shows its own map; the file's stage
-  (1-3, how much of the world is open) from the table at `0x802E2A40`.
+  256x256 CMPR textures `ts0041N0`-`N2`, each two 224x128 strips, 448x384 in all. Read and decoded on a thread of its
+  own (`DiscReadFile` opens the file itself, so it's safe off the game's thread); the minimap shows once it's in.
+  Which file: the byte at `0x803140A2` (European game), in the save data, as `fn_800EEBA0` reads it, so a loaded state
+  shows its own map; the file's stage (1-3, how much of the world is open) from the table at `0x802E2A40`.
 - **The ship**: `fn_800EDF04`'s projection per stage (whole world: x = 232 - x / 37, y = 256 - z / 37, z wrapped from
   (-7200, -4800)). **Places**: the points at `0x802E2AC8` (29 per stage), known when event flag 1280 + i is set, with
   `fn_800EF634`'s exceptions (places 3, 4, 5, 26). Pins are the map view's (`ts004003`); Crescent Isle (20) is the emblem
   of `release/skies-logo.png` (`minimap_logo.inc`).
-- **Shown** while the compass's task is in state 1 and the camera manager follows the field camera, so not in
-  battles, cutscenes, the Z menu or the map view. It sits at the HUD's right edge (`ws_hud_aspect`).
+- **Cover**: the map view covers the squares not sailed to yet. 14 x 12 squares of 32 px, event flags 0x520 + k
+  (k = 0 the bottom right square, then leftwards and up: k = (11 - row) * 14 + (13 - column)), which `fn_800EEBA0`
+  copies to the table at `0x802E3038` as the world map loads. The minimap reads the flags live and draws the map view's
+  parchment (`ts004000`, 32x32 RGB5A3) on each covered square, with the grid's lines (not its soft-edge pieces).
+  Checked against the game's table and pieces (data + 0x74) with a pattern poked into the flags.
+- **Shown** while the compass's task is in state 1, the compass isn't hidden (the byte at + 1 of what the task's +
+  0x24 points to is 0, as the compass's draw checks, `fn_8016C36C` at `0x8016C8CC`: scenes set it), and the camera
+  manager follows the field camera, so not in battles, cutscenes, the Z menu or the map view. It sits at the HUD's
+  right edge (`ws_hud_aspect`).
 - **Fast travel**: while the map view is open (the word `0x10` before the world map data's pointer is 1), Y on a known
   place (`fn_800EF570`'s hit test) writes the ship's x, z and yaw: 700 units short of the place on the side it came
   from, facing it, its height kept.
-- **The other discs**: the USA and Japanese addresses are derived (not tested). The compass, the ship and the tables are
-  checked by what they hold; the save data's are used once they gave the same map and places as the game's own data,
-  so there the minimap shows after the map view was opened once.
+- **The other discs**: the save data at `0x80310A1C` (USA) and `0x8031049C` (Japan), `0x8031409C` in Europe (each DOL's
+  most built address; the first version had USA and Japan 0x10 too low, so no map showed there). The small-data
+  pointers are r13 - 0x7670 (compass), r13 - 0x72D0 (ship) and r13 - 0x790C (world map data) in the USA and Japanese
+  games, matched by the code around each European use; still checked by what they hold.
 - Checked on the European disc (Linux, Vulkan on the CPU), from a late-game state warped to `me099a`: all 17 maps load;
   the ship and pins match the map view; fast travel to Maramba and Crescent Isle; 16:9, 4:3, 21:9 with the HUD in the
-  16:9 area; 60 fps with the FPS counter; each setting; the headless build.
+  16:9 area; 60 fps with the FPS counter; each setting; the headless build. After the review (2027-01-02): USA (a save
+  brought over from the European game, warped to the world map) and Japan (a new game, warped there: all covered
+  but the start) show the map; the cover matches the game's on the European disc; the compass hidden by hand hides the
+  minimap too.
 
 ### Launcher and release (bring your own disc)
 
