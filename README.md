@@ -172,8 +172,10 @@ press Start**), or in the launcher's **Settings** window.
   up, it steps down by itself to what that device holds (a Retroid Pocket 5: about 1.25x-1.5x).
 - **World map while sailing.** In **Gameplay → World map**, choose **Compass only** or **Map in the corner**.
   The map follows your ship and keeps unexplored areas covered. **Known places** controls the pins.
-  On an AYN Thor, choose **Lower screen** to move the map below the game. The controls stay on the main screen.
-  If the lower screen is unavailable, the map returns to the corner.
+  On the AYN Thor, use **Gameplay → Map display → Lower screen**. The sailing chart moves below the game
+  and returns to the corner if the screen is unavailable. In towns and dungeons with a local map, the lower
+  screen also shows a larger copy with your current position and the same explored areas. Press Start to
+  hide or show both local maps. Other settings leave the game's original on-foot map alone.
 - **Fast travel** is experimental and off by default. Enable it in **Gameplay**, open the map with Z, point at a
   known place and press Y. Close the map with B. The ship keeps its altitude and may arrive near terrain.
   On empty water, Y still closes the map.

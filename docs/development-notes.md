@@ -525,7 +525,7 @@ turn without it); won the normal way, the battle goes on to Nasr with 410 EXP / 
 twice that at 200%. Ground battles unchanged (30 / 61 / 92, Invincible). Decomp `docs/qol_cheats.md`
 *Ship battles*.
 
-### World map minimap and fast travel (standalone host)
+### Sailing and local maps and fast travel (standalone host)
 
 The Gameplay menu stores three settings under `[Skies]`. `Minimap` defaults to 1 for the corner and 0 keeps
 only the compass. `MinimapPlaces` defaults to 1. `FastTravel` defaults to 0. No game patch or launcher changes.
@@ -536,7 +536,14 @@ only the compass. `MinimapPlaces` defaults to 1. `FastTravel` defaults to 0. No 
   `ThorChart` receives the artwork on revision changes, then reads the ship, heading, cover and known pins
   at about 30 Hz. It draws simple dots and a solid grid. After 250 ms without an acknowledgement the
   corner returns. The window closes when the activity pauses, the chart hides or data is over 500 ms old.
-- **Artwork.** The host assembles a 448×384 chart from the player's corresponding `field/sekai2NN.mld`.
+- **On foot.** With Lower screen selected, the Thor also enlarges the local map in towns and dungeons
+  where the game shows one. The original corner remains visible. Start controls both. The active room
+  supplies two 128×128 layers and the projection for the arrow. Static layers may be CMPR. An RGB5A3
+  foreground must match the live exploration buffer. Missing, hidden or unrecognized maps clear the
+  presentation. Compare both layers by content because a room or state load can reuse the same addresses.
+  Negative revisions contain two consecutive square images, positive revisions contain the sailing chart.
+  Zero closes the presentation. Only sailing uses the 14×12 cover grid, place markers and travel controls.
+- **Sailing artwork.** The host assembles a 448×384 chart from the player's corresponding `field/sekai2NN.mld`.
   The game thread resolves the filename before the worker starts. A state load can replace the file table.
   The worker owns the path and reads the full file independently. The chapter selects artwork and the
   saved chart byte at story offset `0x30` selects the projection. Debug chapter jumps can leave them out of sync.

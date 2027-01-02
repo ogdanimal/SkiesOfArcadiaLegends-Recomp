@@ -686,10 +686,160 @@ LowerMap s_lower;
 MapClock::time_point s_acknowledged{};
 std::atomic<bool> s_thor{false};
 
-void PublishLowerMap(bool wanted)
+jint AndroidColor(u32 c)
+{
+  return static_cast<jint>((c & 0xff00ff00u) | ((c & 255) << 16) | ((c >> 16) & 255));
+}
+
+// On foot the guest already selected the floor and drew the explored portion. Read only
+// the two bound textures, on the game thread. No room index, discovery flags or disc I/O.
+constexpr int AREA_SIDE = 128;
+constexpr int AREA_PIXELS = AREA_SIDE * AREA_SIDE;
+const RegionAddress AREA_SLOT{0x80346DBC, 0x8034A4BC, 0x8034683C};
+const RegionAddress AREA_DRAW{0x800E23B0, 0x800E28B4, 0x800E239C};
+const RegionAddress AREA_HIDDEN{0x803473A4, 0x8034AABC, 0x80346E24};
+const RegionAddress FIELD_TEXT{0x80346E64, 0x8034A564, 0x803468E4};
+
+struct AreaLayer
+{
+  const u8* data = nullptr;
+  u32 bytes = 0;
+};
+
+bool BoundLayer(u32 row, AreaLayer& layer)
+{
+  const u32 binding = Read32(row + 8);
+  if (!(Read32(row + 4) & 0x200000) || !InRam(binding, 16))
+    return false;
+  const u32 image = Read32(binding + 12);
+  if (!InRam(image, 0x24) || Read32(image) == 0xffffffffu ||
+      Read32(image + 16) != AREA_SIDE || Read32(image + 20) != AREA_SIDE)
+    return false;
+  const u32 format = Read32(image + 4);
+  if (format != 5 && format != 14)
+    return false;
+  layer.bytes = format == 5 ? AREA_PIXELS * 2 : AREA_PIXELS / 2;
+  const u32 data = Read32(image + 32);
+  if (Read32(image + 24) != layer.bytes || !InRam(data, layer.bytes))
+    return false;
+  layer.data = RamPtr(data, layer.bytes);
+  return true;
+}
+
+bool AreaMarker(u32 params, u32 player, LowerMap& map)
+{
+  if (!InRam(params, 64) || Read32(params) < 15 || !InRam(player, SHIP_YAW + 4))
+    return false;
+  const auto value = [params](int index) { return static_cast<int>(Read32(params + 4 + 4 * index)); };
+  const int scale = value(12), plane = value(13), degrees = value(14);
+  if (scale <= 0 || plane < 0 || plane > 4 || degrees % 90 != 0)
+    return false;
+
+  // Express everything relative to the artwork, independent of the region's HUD offset.
+  const float x = ReadFloat(player + SHIP_POSITION);
+  const float y = ReadFloat(player + SHIP_POSITION + 4);
+  const float z = ReadFloat(player + SHIP_POSITION + 8);
+  const float across = plane < 2 ? x : plane == 2 ? z : -z;
+  const float dx = float(value(8)) - 64 + across / scale;
+  const float dy = float(value(9)) - 64 + (plane == 0 ? z : -y) / scale;
+  const int turn = (degrees / 90) & 3;
+  const std::array<float, 4> axes{dx, dy, -dx, -dy};
+  const float u = 64 + axes[turn], v = 64 + axes[(turn + 1) % 4];
+  if (!(u >= 0 && u <= AREA_SIDE && v >= 0 && v <= AREA_SIDE))
+    return false;
+
+  // The Android arrow points up at zero and rotates counterclockwise. In a side
+  // view the game's arrow only points left or right.
+  int heading = int(Read32(player + SHIP_YAW) & 0xffff) + turn * 16384 - 32768;
+  if (plane != 0)
+  {
+    const unsigned angle = unsigned(-heading) & 0xffff;
+    const bool right = plane % 2 ? angle < 32768 : (angle >= 16384 && angle <= 49152);
+    heading = right != (plane > 2) ? -16384 : 16384;
+  }
+  map.state[0] = u;
+  map.state[1] = v;
+  map.state[2] = float(heading);
+  return true;
+}
+
+void ReadArea(LowerMap& map)
+{
+  const u16 text = Read16(FIELD_TEXT);
+  if (Read32(GAME_MODE) != 6 || Read32(AREA_HIDDEN) || (text >= 2 && text < 8) ||
+      Read32(PARTY_MENU) || Read32(FIELD_BUSY) || Read32(ENCOUNTER) || Read32(FADE) == 1 ||
+      (Read32(STORY + STORY_FLAGS + 4 * 0x22) & 0x40))
+    return;
+  const u32 task = Read32(AREA_SLOT);
+  if (!InRam(task, 0x28) || Read32(task) != AREA_DRAW || Read8(task + TASK_STATE) != 2)
+    return;
+  const u32 actor = Read32(task + 0x24);
+  if (!InRam(actor, 0x268) || Read16(actor + 0x17a) != Read16(AREA_SLOT + 4))
+    return;
+  const u32 placement = Read32(actor + 0x1c8);
+  if (!InRam(placement, 0x24) || !AreaMarker(Read32(placement + 16), Read32(SHIP_SLOT), map))
+    return;
+  const u32 list = Read32(placement + 32);
+  if (!InRam(list, 8) || Read32(list + 4) != 3)
+    return;
+  const u32 rows = Read32(list);
+  std::array<AreaLayer, 2> layers;
+  if (!InRam(rows, 24) || !BoundLayer(rows, layers[0]) || !BoundLayer(rows + 12, layers[1]))
+    return;
+
+  // RGB5A3 foregrounds use a mutable exploration buffer. Require an exact match
+  // before displaying anything, including across state loads. CMPR maps are static.
+  const u32 visible = Read32(actor + 0x260);
+  if (layers[1].bytes == AREA_PIXELS * 2)
+  {
+    if (!InRam(visible, layers[1].bytes) || Read32(actor + 0x210) != layers[1].bytes ||
+        visible == Read32(actor + 0x264) ||
+        std::memcmp(layers[1].data, RamPtr(visible, layers[1].bytes), layers[1].bytes) != 0)
+      return;
+  }
+  else if (visible || Read32(actor + 0x264))
+    return;
+
+  // Reused addresses don't imply reused art. Compare the bytes, then decode only
+  // when the room or coverage changes. Negative revisions distinguish area maps
+  // from the cached sailing chart, including when returning to the same chart.
+  static std::array<std::vector<u8>, 2> previous;
+  static std::shared_ptr<const MapPixels> art;
+  static int revision = 0;
+  bool changed = false;
+  for (size_t i = 0; i < layers.size(); ++i)
+    changed |= previous[i].size() != layers[i].bytes ||
+               std::memcmp(previous[i].data(), layers[i].data, layers[i].bytes) != 0;
+  if (changed)
+  {
+    auto pixels = std::make_shared<MapPixels>();
+    pixels->reserve(2 * AREA_PIXELS);
+    std::vector<u32> rgba(AREA_PIXELS);
+    for (size_t i = 0; i < layers.size(); ++i)
+    {
+      const auto& layer = layers[i];
+      previous[i].assign(layer.data, layer.data + layer.bytes);
+      if (layer.bytes == AREA_PIXELS * 2)
+        DecodeRgb5a3(layer.data, AREA_SIDE, AREA_SIDE, &rgba);
+      else
+        DecodeCmprPart(layer.data, AREA_SIDE, AREA_SIDE, 0, 0, AREA_SIDE, AREA_SIDE, 0, 0, &rgba, AREA_SIDE);
+      for (u32 c : rgba)
+        pixels->push_back(AndroidColor(c));
+    }
+    art = std::move(pixels);
+    --revision;
+  }
+  map.pixels = art;
+  map.revision = revision;
+  map.updated = MapClock::now();
+}
+
+void PublishLowerMap(bool wanted, bool on_foot = false)
 {
   LowerMap next;
-  if (wanted && s_shown.map && s_art)
+  if (on_foot)
+    ReadArea(next);
+  else if (wanted && s_shown.map && s_art)
   {
     const ImVec2 point = ShipOnChart();
     next.pixels = s_art;
@@ -713,7 +863,7 @@ void PublishLowerMap(bool wanted)
   }
   std::lock_guard lock(s_lower_lock);
   s_lower = std::move(next);
-  if (!s_lower.pixels)
+  if (!s_lower.pixels || on_foot)
     s_acknowledged = {};
   else if (s_lower.updated - s_acknowledged < std::chrono::milliseconds(250))
     s_shown.map = false;  // Fall back to the corner if the second window stops responding.
@@ -756,7 +906,7 @@ void TakeTextures()
       auto pixels = std::make_shared<MapPixels>();
       pixels->reserve(done.map.size());
       for (u32 c : done.map)
-        pixels->push_back(static_cast<jint>((c & 0xff00ff00u) | ((c & 255) << 16) | ((c >> 16) & 255)));
+        pixels->push_back(AndroidColor(c));
       s_art = std::move(pixels);
       ++s_revision;
     }
@@ -848,7 +998,8 @@ Java_org_dolphinemu_dolphinemu_skies_SkiesGameActivity_nativeChart(JNIEnv* env, 
     snapshot = s_lower;
   }
   if (env->GetArrayLength(state) != static_cast<jsize>(snapshot.state.size()) ||
-      env->GetArrayLength(pixels) != static_cast<jsize>(snapshot.pixels->size()))
+      env->GetArrayLength(pixels) != MAP_WIDTH * MAP_HEIGHT ||
+      snapshot.pixels->size() > MAP_WIDTH * MAP_HEIGHT)
     return 0;
   env->SetFloatArrayRegion(state, 0, static_cast<jsize>(snapshot.state.size()), snapshot.state.data());
   if (snapshot.revision != revision && !env->ExceptionCheck())
@@ -859,7 +1010,7 @@ Java_org_dolphinemu_dolphinemu_skies_SkiesGameActivity_nativeChart(JNIEnv* env, 
     std::lock_guard lock(s_lower_lock);
     if (!s_lower.pixels || s_lower.revision != snapshot.revision)
       return 0;
-    s_acknowledged = showing ? MapClock::now() : MapClock::time_point{};
+    s_acknowledged = showing && snapshot.revision > 0 ? MapClock::now() : MapClock::time_point{};
   }
   return snapshot.revision;
 }
@@ -872,7 +1023,7 @@ bool MinimapUpdate(bool visible)
   {
 #ifdef __ANDROID__
     if (MinimapThor())
-      PublishLowerMap(false);
+      PublishLowerMap(false, visible && SettingGet(SettingFile::Main, "Skies", "Minimap", 1) == 2);
 #endif
     return false;
   }

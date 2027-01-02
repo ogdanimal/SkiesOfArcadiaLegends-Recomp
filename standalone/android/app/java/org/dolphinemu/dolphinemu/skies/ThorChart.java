@@ -20,14 +20,17 @@ import android.view.WindowManager;
 
 /** Read-only chart on the Thor's built-in lower display. The game keeps the controls and focus. */
 final class ThorChart implements DisplayManager.DisplayListener, Runnable {
-  private static final int WIDTH = 448, HEIGHT = 384, CELLS = 14 * 12;
+  private static final int WIDTH = 448, HEIGHT = 384, AREA = 128, CELLS = 14 * 12;
   private final SkiesGameActivity owner;
   private final DisplayManager displays;
   private final Handler handler = new Handler(Looper.getMainLooper());
-  // ship x/y/yaw, number of known places, cover mask, then place coordinates
+  // Player or ship x/y/heading, then (sailing only) number of known places, cover mask, then place coordinates
   private final float[] state = new float[4 + CELLS + 2 * 29];
   private final int[] pixels = new int[WIDTH * HEIGHT];
   private final Bitmap chart = Bitmap.createBitmap(WIDTH, HEIGHT, Bitmap.Config.ARGB_8888);
+  // Negative revisions carry two square layers in the same transfer buffer.
+  private final Bitmap ground = Bitmap.createBitmap(AREA, AREA, Bitmap.Config.ARGB_8888);
+  private final Bitmap detail = Bitmap.createBitmap(AREA, AREA, Bitmap.Config.ARGB_8888);
   private int revision;
   private boolean active;
   private Display lower;
@@ -119,7 +122,12 @@ final class ThorChart implements DisplayManager.DisplayListener, Runnable {
       close();
     } else {
       if (revision != next) {
-        chart.setPixels(pixels, 0, WIDTH, 0, 0, WIDTH, HEIGHT);
+        if (next < 0) {
+          ground.setPixels(pixels, 0, AREA, 0, 0, AREA, AREA);
+          detail.setPixels(pixels, AREA * AREA, AREA, 0, 0, AREA, AREA);
+        } else {
+          chart.setPixels(pixels, 0, WIDTH, 0, 0, WIDTH, HEIGHT);
+        }
         revision = next;
       }
       if (window == null) {
@@ -130,7 +138,7 @@ final class ThorChart implements DisplayManager.DisplayListener, Runnable {
           view = new ChartView(window.getContext());
           window.setContentView(view);
           window.show();
-          Log.i("ThorChart", "Sailing chart on display " + lower.getDisplayId());
+          Log.i("ThorChart", "Map on display " + lower.getDisplayId());
         } catch (WindowManager.InvalidDisplayException | WindowManager.BadTokenException | SecurityException e) {
           Log.w("ThorChart", "Lower display unavailable", e);
           close();
@@ -148,6 +156,8 @@ final class ThorChart implements DisplayManager.DisplayListener, Runnable {
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
     private final Path ship = new Path();
     private final RectF bounds = new RectF(0, 0, WIDTH, HEIGHT);
+    private final RectF square = new RectF(0, 0, AREA, AREA);
+
     ChartView(Context context) {
       super(context);
       setBackgroundColor(Color.rgb(33, 24, 16));
@@ -160,12 +170,34 @@ final class ThorChart implements DisplayManager.DisplayListener, Runnable {
 
     @Override protected void onDraw(Canvas canvas) {
       super.onDraw(canvas);
-      float scale = Math.min(getWidth() / (WIDTH + 4f), getHeight() / (HEIGHT + 4f));
+      boolean local = revision < 0;
+      RectF rect = local ? square : bounds;
+      float scale = Math.min(getWidth() / (rect.width() + 4f), getHeight() / (rect.height() + 4f));
       canvas.save();
-      canvas.translate((getWidth() - scale * WIDTH) / 2f, (getHeight() - scale * HEIGHT) / 2f);
+      canvas.translate((getWidth() - scale * rect.width()) / 2f, (getHeight() - scale * rect.height()) / 2f);
       canvas.scale(scale, scale);
       paint.setStyle(Paint.Style.FILL);
       paint.setColor(Color.WHITE);
+      if (local) {
+        canvas.drawBitmap(ground, null, square, paint);
+        canvas.drawBitmap(detail, null, square, paint);
+      } else {
+        drawWorld(canvas);
+      }
+      canvas.translate(state[0], state[1]);
+      canvas.rotate(-state[2] * (360f / 65536));
+      if (local)
+        canvas.scale(.65f, .65f);
+      paint.setColor(0xffdd2715);
+      canvas.drawPath(ship, paint);
+      paint.setStyle(Paint.Style.STROKE);
+      paint.setStrokeWidth(1.25f);
+      paint.setColor(0xfffff5dd);
+      canvas.drawPath(ship, paint);
+      canvas.restore();
+    }
+
+    private void drawWorld(Canvas canvas) {
       canvas.drawBitmap(chart, null, bounds, paint);
       // Draw opaque parchment before markers. Overlap the edges to prevent seams at fractional scales.
       for (int i = 0; i < CELLS; i++) {
@@ -187,15 +219,6 @@ final class ThorChart implements DisplayManager.DisplayListener, Runnable {
         paint.setColor(0xff922917);
         canvas.drawCircle(state[j], state[j + 1], 2.8f, paint);
       }
-      canvas.translate(state[0], state[1]);
-      canvas.rotate(-state[2] * (360f / 65536));
-      paint.setColor(0xffdd2715);
-      canvas.drawPath(ship, paint);
-      paint.setStyle(Paint.Style.STROKE);
-      paint.setStrokeWidth(1.25f);
-      paint.setColor(0xfffff5dd);
-      canvas.drawPath(ship, paint);
-      canvas.restore();
     }
   }
 }

@@ -4084,8 +4084,8 @@ void Draw(float scale)
     case Option::Minimap:
 #ifdef __ANDROID__
       if (MinimapThor())
-        return {"World map", v.minimap == 2 ? "Lower screen" : v.minimap ? "Map in the corner" : "Compass only",
-                "Show the sailing map on the AYN Thor's lower screen. If unavailable, use the corner."};
+        return {"Map display", v.minimap == 2 ? "Lower screen" : v.minimap ? "Map in the corner" : "Compass only",
+                "Lower screen shows sailing, town and dungeon maps where available. Start toggles local maps."};
 #endif
       return {"World map", v.minimap ? "Map in the corner" : "Compass only",
               "While sailing, shows the world map in the top right corner with your ship on it."};
