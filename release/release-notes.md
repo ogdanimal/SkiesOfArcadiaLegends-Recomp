@@ -1,44 +1,27 @@
-Items now play at normal speed in fast battles, **F2** loads your quick save, and you can customize your controller’s light. There’s also a smoother 30 fps option for Windows, Linux and Steam Deck.
+**0.96.0-beta** adds a sailing map, brings maps to the AYN Thor’s lower screen and fixes several animation glitches at higher frame rates.
 
-## Battles
+## Maps
 
-- At **2× to 4× battle speed**, items like Pyrum Box now play at normal speed, just like spells. The rest of the battle stays fast.
-- **Repair Kits** now play at normal speed in fast ship battles too.
-- **Invincible** now protects your party from instant-death attacks. Story battles you’re meant to lose still play out as before.
+- **Map in the corner** shows your ship and heading as you sail. Unexplored areas stay covered. Turn off **Known places** to hide the pins.
+- Prefer the compass on its own? Choose **Gameplay → World map → Compass only** in the in-game menu.
+- **Fast travel** is experimental and off by default. To try it, save first and turn it on under **Gameplay**. Press **Z**, open **Map**, point to a known place and press **Y**. Close the map with **B**.
+  - Your ship stops short of the destination at its current altitude. Check for obstacles before flying on.
 
-## Saves
+## AYN Thor
 
-- Fixed a freeze that could happen when you left the cave on **Daccat’s Island** and the Armada appeared ([#72](https://github.com/ogdanimal/SkiesOfArcadiaLegends-Recomp/issues/72)). If you got stuck there, try loading your save again.
-- **F2** loads your quick save. Press it once to see the date of the save, then again within three seconds to load it. **F1** still saves.
-  - If you already use F2 for something else, it keeps doing that.
-- Improved compatibility with **quick saves from 0.95.5**.
-
-## Controller and keyboard
-
-- **Controller light** settings are under **Controls** in the game menu. On supported controllers like the DualSense and DualShock 4, you can adjust brightness and choose separate colors for towns and dungeons, the world map, and battles.
-  - **Low HP light** makes the light pulse red in battles on foot when a party member has a quarter of their HP or less.
-  - Your controller’s color returns when you reconnect it.
-  - Android users need version 12 or newer. Some Linux and Android devices don’t let the game control the light. The menu then shows **No RGB LED**.
-- **Keyboard and controller** now work together. You can use the keyboard to walk and move the camera while a controller is connected.
+- The sailing map and available town and dungeon maps appear on the **lower screen** automatically unless you’ve already chosen a setting. You can change it under **Gameplay → Map display**.
+- The upper map disappears once the lower one is drawing. If the lower screen is unavailable, the map stays on the upper screen.
+- Press **Start** on foot to hide or show the local map.
 
 ## Picture
 
-- **30 fps, smooth** is a new option under **Frame rate** on Windows, Linux and Steam Deck. It makes walking and flying look more even on 60 Hz screens.
-  - Turn **V-Sync** off to use it. On Linux, it doesn’t work with NVIDIA’s own driver yet.
-- **Justice Shield** and **Galcian’s Terminal** now light up the full picture in widescreen ([#68](https://github.com/ogdanimal/SkiesOfArcadiaLegends-Recomp/issues/68)).
-- **Widescreen cutscenes** no longer show past the edge of the scenery on Vigoro’s bridge, in the throne hall and in three other shots ([#10](https://github.com/ogdanimal/SkiesOfArcadiaLegends-Recomp/issues/10)).
-- **Cutscene lighting** now looks right from the first frame in three shots.
+With frame interpolation on, we fixed three glitches reported in [#60](https://github.com/ogdanimal/SkiesOfArcadiaLegends-Recomp/issues/60).
 
-## Sound
+- A bright streak could flash across the ruins in **Rixis**.
+- **Grendel’s** arms and waist could come apart as he raised his hands.
+- Parts of party members and enemies could separate as they faded into view at the start of a battle.
 
-- **Mute in background** is a new option under **Sound** on Windows, Linux and macOS. Turn it on to silence the game while you use another window.
-
-## Android
-
-- **Keyboard controls** work again after you’ve used a controller. You can also remap the keys in the menu.
-- **Game folder** errors now tell you when Android won’t let the app open the folder. Previously, the game asked for your disc.
-
-Thanks to Katkat95 for the controller light, the mute setting and F2 ([#66](https://github.com/ogdanimal/SkiesOfArcadiaLegends-Recomp/pull/66), [#69](https://github.com/ogdanimal/SkiesOfArcadiaLegends-Recomp/pull/69)).
+Thanks to TheSilviteElders for the sailing map and fast travel ([#46](https://github.com/ogdanimal/SkiesOfArcadiaLegends-Recomp/pull/46)).
 
 > [!NOTE]
 > **Updating on Windows, Linux or macOS**

@@ -99,6 +99,15 @@ Japanese).
 - **Field speed** 1.5x, 2x or 3x for cutscenes, towns, dungeons and sailing: hold Z and press X
   outside battle. A desktop PC holds 2x everywhere; 3x needs a fast one. Where a device can't keep
   up, it steps down by itself to what that device holds (a Retroid Pocket 5: about 1.25x-1.5x).
+- **World map while sailing.** In **Gameplay → World map**, choose **Compass only** or **Map in the corner**.
+  The map follows your ship and keeps unexplored areas covered. **Known places** controls the pins.
+  On the AYN Thor, **Gameplay → Map display** defaults to **Lower screen** unless you already chose a setting.
+  The sailing chart and available town and dungeon maps move below the game. The corner map returns if
+  the lower display is unavailable. Press Start to hide or show the local map. **Map in the corner** and
+  **Compass only** keep the game's original on-foot map on the upper screen.
+- **Fast travel** is experimental and off by default. Save first. Enable it in **Gameplay**, press Z, open **Map**, point at a
+  known place and press Y. Close the map with B. The ship keeps its altitude and may arrive near terrain.
+  On empty water, Y still closes the map.
 - **Options:** random encounter rate (off to 4x), Hold B for no random battles, EXP / gold / magic
   EXP (off to 4x), item drops (normal, more often, always), draw distance on the world map (original,
   far), and Invincible (press L3 or R3 to toggle).
@@ -234,6 +243,7 @@ The game's own controls are unchanged; on top of them:
 | Hold Z + R / L | zoom out / in |
 | Tap Z in battle | battle speed: Normal, 2x, 3x, 4x (off with **Controls → Speed shortcuts** in this menu) |
 | Hold Z and press X outside battle | field speed (cutscenes, walking, sailing): Normal, 1.5x, 2x, 3x (off with **Speed shortcuts** too) |
+| Y on a known place, in the world map's map view (Z, Map) | With Fast travel on under Gameplay, move the ship just short of that place |
 | L3 or R3 (a stick click) | Invincible on / off (a key for it can be set in Button mapping) |
 
 Nearly every setting is also in the launcher's **Settings** window, with a short description of each.

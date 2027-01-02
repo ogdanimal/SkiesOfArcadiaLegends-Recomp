@@ -525,6 +525,19 @@ turn without it); won the normal way, the battle goes on to Nasr with 410 EXP / 
 twice that at 200%. Ground battles unchanged (30 / 61 / 92, Invincible). Decomp `docs/qol_cheats.md`
 *Ship battles*.
 
+### Frame interpolation in 0.96.0-beta (issue 60)
+
+The three changes in `interp60.cpp` affect how the host pairs recorded draws for extra frames.
+The game patch and regional modules remain at ws69.
+
+- Rixis. Check the moving camera in shot 9036F376 at offset +177. Compare the generated
+  frame at 0.312 with both originals. A texture change alone cannot identify a matching wall.
+- Grendel. Inspect AE916B93 at +29 and +30. Check the arm motion as well as the waist.
+  Holding the pose together without blending the arms left two visible steps.
+- Battle entry. Check party and enemy fades separately. A fighter can render in multiple
+  passes, and a reused task can carry an earlier part number. Compare matched camera routes
+  because the starting formation can change between launches.
+
 ### Sailing and local maps and fast travel (standalone host)
 
 The Gameplay menu stores three settings under `[Skies]`. An absent `Minimap` selects 2 on the AYN Thor

@@ -10,14 +10,14 @@ No build contains the game. You need your own copy of the disc.
 
 ## Where the project stands
 
-### 🚀 What's Next (as of December 27, 2026)
+### What's Next
 
 Upcoming releases will focus on stability, rendering accuracy, performance,
 and quality-of-life improvements.
 
 | Release | Target Date | Focus | Planned Improvements |
 |---------|-------------|-------|----------------------|
-| **Future Release** | TBD | Features and Quality of Life | World map and discovery minimaps, and community-requested improvements |
+| **Future Release** | TBD | Features and Quality of Life | Discovery markers and community-requested improvements |
 
 📋 **[View the full development roadmap and track progress →](https://github.com/ogdanimal/SkiesOfArcadiaLegends-Recomp/discussions/52)**
 
@@ -136,13 +136,13 @@ The game's own controls are unchanged; on top of them:
 | Hold Z + R / L | Zoom out / in |
 | Tap Z in battle | Battle speed: Normal, 2x, 3x, 4x (off with **Controls → Speed shortcuts** in the in-game menu) |
 | Hold Z and press X outside battle | Field speed (cutscenes, walking, sailing): Normal, 1.5x, 2x, 3x (off with **Speed shortcuts** too) |
-| Y on a known place, in the world map's map view (Z, Map) | Fast travel, when it is on (in-game menu, Gameplay): the ship goes to just short of it |
+| Y on a known place, in the world map's map view (Z, Map) | With Fast travel on under Gameplay, move the ship just short of that place |
 | L3 or R3 (a stick click) | Invincible on / off (a key for it can be set in Button mapping) |
 | F1 on the keyboard | Save to the chosen slot |
 | F2 on the keyboard | Load the chosen slot: press it once to see its date, and again within 3 seconds to load it |
 
-Nearly every setting is also in the launcher's **Settings** window, with a short description of each (the world
-map's three, World map, Known places and Fast travel, are in the in-game menu only).
+The launcher’s **Settings** window also covers most options. Map display, known places and fast travel
+are in the in-game **Gameplay** menu only.
 **Settings → Controls** has the controller, every button and key, the stick dead zone and rumble.
 
 ## What It Adds
@@ -176,7 +176,7 @@ press Start**), or in the launcher's **Settings** window.
   The sailing chart and available town and dungeon maps move below the game. The corner map returns if
   the lower display is unavailable. Press Start to hide or show the local map. **Map in the corner** and
   **Compass only** keep the game's original on-foot map on the upper screen.
-- **Fast travel** is experimental and off by default. Enable it in **Gameplay**, open the map with Z, point at a
+- **Fast travel** is experimental and off by default. Save first. Enable it in **Gameplay**, press Z, open **Map**, point at a
   known place and press Y. Close the map with B. The ship keeps its altitude and may arrive near terrain.
   On empty water, Y still closes the map.
 - **Options:** random encounter rate (off to 4x), Hold B for no random battles, EXP / gold / magic
