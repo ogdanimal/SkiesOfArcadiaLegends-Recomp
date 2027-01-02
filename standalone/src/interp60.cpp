@@ -237,7 +237,7 @@ struct Frame
   u32 texture_frame = 0;
   // [Skies] The game's own camera of this picture (NoteCamera): the game's mode it belongs to (0 not known), the eye, the
   // direction, and in battle which attack's or spell's camera it is
-  u32 camera_mode = 0, shot = 0;
+  u32 camera_mode = 0, shot = 0, entry_task = 0;
   bool grendel_shot = false;
   OrderStep order = OrderStep::None;
   float eye[3] = {};
@@ -265,7 +265,7 @@ struct Frame
     serial = 0;
     has_start = false;
     texture_frame = 0;
-    camera_mode = 0, shot = 0;
+    camera_mode = 0, shot = 0, entry_task = 0;
     order = OrderStep::None;
     around = view_known = results = grendel_shot = false;
   }
@@ -2165,6 +2165,170 @@ void MoveNewcomers(const Frame& cur_frame, const Frame& prev_frame, const std::v
   Log("[newcomer] %llu by up to %.2f degrees,%s\n", static_cast<unsigned long long>(cur_frame.serial), furthest * 57.29578f, text.c_str());
 }
 
+bool BattleEntryEnabled()
+{
+  static const bool enabled = [] {
+    const char* value = std::getenv("SKIES_INTERP_BATTLE_FADE");
+    return !value || value[0] != '0';
+  }();
+  return enabled;
+}
+
+u32 BattleEntryActor(const TuningDisc* disc)
+{
+  return disc->id == "GEAP8P" ? 0x800229C4 : 0x80022850;
+}
+
+// At battle entry a model can switch from recorded pairs of strips to direct draws
+// one material at a time. The copies can repeat in several blocks, not two halves.
+// Keep the still-recorded pairs. Match the rest in their original submission order.
+void MatchBattleEntry(const Frame& cur, const Frame& prev, const FrameLists& now, const FrameLists& before,
+                      std::vector<const Prim*>& partner, std::vector<u8>& exact)
+{
+  if (!cur.entry_task || cur.entry_task != prev.entry_task || cur.shot != prev.shot ||
+      cur.camera_mode != 7 || prev.camera_mode != 7)
+    return;
+  if (!BattleEntryEnabled())
+    return;
+
+  const auto layout = [](const Prim& a, const Prim& b) {
+    return a.num_vertices == b.num_vertices && a.vertex_size == b.vertex_size && a.pos_offset == b.pos_offset;
+  };
+  const auto position = [](const Frame& frame, const Prim& p, u32 v) {
+    return frame.stream.data() + p.data_offset + p.pos_offset + v * p.vertex_size;
+  };
+  const auto same = [&](const Frame& frame, const Prim& a, const Prim& b) {
+    if (!layout(a, b) || a.texture != b.texture)
+      return false;
+    for (u32 v = 0; v < a.num_vertices; ++v)
+      if (std::memcmp(position(frame, a, v), position(frame, b, v), 12) != 0)
+        return false;
+    return true;
+  };
+  struct Copies
+  {
+    u32 first, second = ~0u;
+  };
+  struct Model
+  {
+    std::vector<Copies> faded, retained;
+    std::vector<u32> direct;
+  };
+  // Submission order of the first copy of each strip. Reject ambiguous duplicates.
+  const auto record = [&](const Frame& frame, std::vector<Copies>& list, u32 index) {
+    for (Copies& pair : list)
+    {
+      if (!same(frame, frame.prims[pair.first], frame.prims[index]))
+        continue;
+      if (pair.second != ~0u)
+        return false;
+      pair.second = index;
+      return true;
+    }
+    list.push_back({index});
+    return true;
+  };
+  // Only the first solid picture of a fighter. A task may own several models.
+  const auto match = [&](u32 task, size_t start, size_t end) {
+    auto it = std::lower_bound(before.by_object.begin(), before.by_object.end(), task,
+                               [&](u32 i, u32 t) { return prev.prims[i].task < t; });
+    if (it == before.by_object.end() || prev.prims[*it].task != task || !prev.prims[*it].late_part)
+      return;
+    std::map<u32, Model> models;
+    const auto actor = [&](const Prim& p) {
+      return p.func == cur.entry_task && p.pos_format == FORMAT_FLOAT && p.pos_count == 3 && p.num_vertices != 0;
+    };
+    for (; it != before.by_object.end() && prev.prims[*it].task == task; ++it)
+    {
+      const Prim& p = prev.prims[*it];
+      if (!actor(p) || !p.late_model || !p.late_part || p.part ||
+          !record(prev, models[p.late_model].faded, *it))
+        return;
+    }
+    std::vector<u32> fresh;
+    for (size_t k = start; k < end; ++k)
+    {
+      const u32 i = now.by_object[k];
+      const Prim& p = cur.prims[i];
+      if (!actor(p) || (p.part != 0) == (p.late_part != 0))
+        return;
+      const u32 model = p.part ? p.model : p.late_model;
+      if (!model)
+        return;
+      auto found = models.find(model);
+      if (found == models.end())
+        fresh.push_back(i);
+      else if (p.part)
+        found->second.direct.push_back(i);
+      else if (!record(cur, found->second.retained, i))
+        return;
+    }
+
+    std::vector<std::pair<u32, const Prim*>> pairs;
+    const auto accept = [&](u32 i, u32 j) {
+      const Prim& p = cur.prims[i];
+      const Prim& q = prev.prims[j];
+      if (!layout(p, q))
+        return false;
+      for (u32 v = 0; v < p.num_vertices; ++v)
+        if (VertexJumps(position(cur, p, v), position(prev, q, v), 3))
+          return false;
+      pairs.emplace_back(i, &q);
+      return true;
+    };
+    // Partition by material and layout, then require both sequences to agree
+    // completely. A retained face texture can animate during the transition.
+    for (const auto& [model, group] : models)
+    {
+      if (group.faded.size() != group.direct.size() + group.retained.size())
+        return;
+      size_t solid = 0, late = 0;
+      for (const Copies& s : group.faded)
+      {
+        if (s.second == ~0u)
+          return;
+        const Prim& old = prev.prims[s.first];
+        const auto direct = [&](u32 i) {
+          const Prim& p = cur.prims[i];
+          return p.texture == old.texture && layout(p, old);
+        };
+        if (std::any_of(group.direct.begin(), group.direct.end(), direct))
+        {
+          if (solid == group.direct.size() || !direct(group.direct[solid]) || !accept(group.direct[solid++], s.first))
+            return;
+        }
+        else
+        {
+          if (late == group.retained.size())
+            return;
+          const Copies& keep = group.retained[late++];
+          if (keep.second == ~0u || !accept(keep.first, s.first) || !accept(keep.second, s.second))
+            return;
+        }
+      }
+    }
+    if (pairs.empty())
+      return;
+    for (auto [index, old] : pairs)
+      partner[index] = old, exact[index] = 1;
+    for (u32 index : fresh)
+      partner[index] = nullptr, exact[index] = 0;  // use the existing object motion
+    static const bool trace = std::getenv("SKIES_INTERP_CUT_LOG") != nullptr;
+    if (trace)
+      Log("[battle-fade] %llu paired %zu new %zu\n", static_cast<unsigned long long>(cur.serial), pairs.size(), fresh.size());
+  };
+  for (size_t start = 0; start < now.by_object.size();)
+  {
+    const Prim& p = cur.prims[now.by_object[start]];
+    size_t end = start + 1;
+    while (end < now.by_object.size() && cur.prims[now.by_object[end]].task == p.task)
+      ++end;
+    if (p.part && p.func == cur.entry_task)
+      match(p.task, start, end);
+    start = end;
+  }
+}
+
 void DecideTurn(const Frame& cur_frame, const Frame& prev_frame, BlendPlan* plan);
 void FindFlat(const Frame& cur_frame, const Frame& prev_frame, BlendPlan* plan);
 
@@ -2496,6 +2660,10 @@ void BuildPlan(const Frame& cur_frame, const Frame& prev_frame, BlendPlan* plan)
     const char* env = std::getenv("SKIES_INTERP_PARTS");
     return !env || env[0] != '0';
   }();
+  static const bool fade_on = [] {
+    const char* env = std::getenv("SKIES_INTERP_FADE");
+    return !env || env[0] != '0';
+  }();
   if (parts_on)
   {
     using Part = FrameLists::Part;
@@ -2527,10 +2695,6 @@ void BuildPlan(const Frame& cur_frame, const Frame& prev_frame, BlendPlan* plan)
     // on from there. In the picture where one turns into the other (the end of a fade-in at a fight's start) nothing
     // paired by number, and strips went to others of the same character. Its models are found again by the model and by
     // where the camera's motion puts them (two of a kind have the same ones). SKIES_INTERP_FADE=0: not so (to compare).
-    static const bool fade_on = [] {
-      const char* env = std::getenv("SKIES_INTERP_FADE");
-      return !env || env[0] != '0';
-    }();
     if (fade_on)
     {
       struct Group
@@ -3144,6 +3308,8 @@ void BuildPlan(const Frame& cur_frame, const Frame& prev_frame, BlendPlan* plan)
     }
     s_stat_repaired += repaired;
   }
+  if (parts_on && fade_on)
+    MatchBattleEntry(cur_frame, prev_frame, cur_lists, prev_lists, partner, exact);
   // [Skies] An object's draws left without a partner of the same shape (issue #24: the game clips pier pieces of the
   // map to another vertex count as the camera turns, so they have no counterpart) were drawn a frame ahead, and a
   // released one snapped its texture's whole group with it. When the object's paired draws moved as one rigid
@@ -5697,6 +5863,9 @@ void NoteCamera(Frame* frame)
     frame->order = std::exchange(s_next_order, NextOrderStep(disc));
     if (state < 4 || state > 7)
       return;
+    // Capture the actor function while the game is in its opening phase.
+    if (Read32(disc->phase) == 0)
+      frame->entry_task = BattleEntryActor(disc);
     eye = disc->battle_camera + 0x4C;
     for (u32 k = 0; k < 3; ++k)
       frame->look[k] = read(disc->battle_camera + 0x20 + 4 * k);
@@ -6362,7 +6531,16 @@ void InterpDisplayListRecorded(u32 base)
     block = {object, task ? s_task_blocks[PairName(object)]++ : 0u, parts, parts, 0};
     s_dl_recorded = &block;
     s_dl_recorded_base = base;
-    s_dl_last_part = Read32(WS_PART) != 0 ? Read32(WS_PART + 8) : 0;
+    const u32 owner = Read32(WS_PART);
+    s_dl_last_part = owner ? Read32(WS_PART + 8) : 0;
+    // A fighter can start recording before publishing its own first model.
+    // An equal part number left by another task must not suppress that burst.
+    if (s_dl_last_part && task && owner != task && BattleEntryEnabled())
+    {
+      const TuningDisc* disc = FindTuningDisc(ModuleGameId());
+      if (disc && Read32(task) == BattleEntryActor(disc) && Read32(disc->mode) == 7 && Read32(disc->phase) == 0)
+        s_dl_last_part = 0;
+    }
   }
   else
     s_dl_recorded = nullptr;
