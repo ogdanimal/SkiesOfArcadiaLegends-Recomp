@@ -159,6 +159,7 @@ struct Prim
   TexAttr tex[4];
   // [Skies] In perspective and under the unit matrix: its positions are the view's (noted for NewcomersMode only)
   bool in_view = false;
+  bool normal_xyz = false;  // direct float normal following the position
   // [Skies] In the flat projection: its positions are the screen's
   bool on_screen = false;
   // [Skies] A letter of the game's text: which one (its picture and the half of it that is shown), 0 if none (NoteLetter)
@@ -237,7 +238,7 @@ struct Frame
   // [Skies] The game's own camera of this picture (NoteCamera): the game's mode it belongs to (0 not known), the eye, the
   // direction, and in battle which attack's or spell's camera it is
   u32 camera_mode = 0, shot = 0;
-  bool grendel_field = false;
+  bool grendel_shot = false;
   OrderStep order = OrderStep::None;
   float eye[3] = {};
   double look[3] = {};
@@ -266,7 +267,7 @@ struct Frame
     texture_frame = 0;
     camera_mode = 0, shot = 0;
     order = OrderStep::None;
-    around = view_known = results = grendel_field = false;
+    around = view_known = results = grendel_shot = false;
   }
 };
 
@@ -1689,6 +1690,8 @@ struct BlendPlan
   // thing there whose points aren't in the view already, so MoveNewcomers can't move its new sections)
   std::vector<u32> turn_new;
   std::vector<u32> pose;  // view-space strips kept together through a fast turn
+  std::vector<const Prim*> pose_from;  // previous strips in pose order, null for newly visible ones
+  std::array<double, 3> pose_shift{};
   size_t total = 0;
   size_t before = 0;  // the same of the picture before
   bool cut = false;  // [Skies] the camera cut to another shot: no in-between (ApplyPlan's false)
@@ -4213,6 +4216,132 @@ void BuildPlan(const Frame& cur_frame, const Frame& prev_frame, BlendPlan* plan)
   FindFlat(cur_frame, prev_frame, plan);
 }
 
+// [Skies] In the Grendel close-up the hands move far enough to fail the usual jump test. Use
+// the model's draw order only if the vertex layout and indexed texture coordinates still agree.
+// One contiguous group can enter the view. Keep the whole-pose fallback if the match is uncertain.
+void MatchGrendel(const Frame& cur, const Frame& prev, BlendPlan* plan)
+{
+  const auto& pose = plan->pose;
+  const Prim& actor = cur.prims[pose.front()];
+  auto& from = plan->pose_from;
+  for (const Prim& p : prev.prims)
+    if (p.task == actor.task)
+      from.push_back(&p);
+  if (from.empty() || from.size() > pose.size())
+  {
+    from.clear();
+    return;
+  }
+  const auto uv = [](const Frame& frame, const Prim& p) -> const ArrayCopy* {
+    const Draw& draw = frame.draws[p.draw];
+    for (u32 i = draw.arrays_begin; i < draw.arrays_end; ++i)
+      if (frame.array_copies[i].array == 4)
+        return &frame.array_copies[i];
+    return nullptr;
+  };
+  const auto same = [&](size_t i, size_t j) {
+    const Prim& a = cur.prims[pose[i]];
+    const Prim& b = *from[j];
+    if (a.key != b.key || a.texture != b.texture || a.func != b.func || a.model != b.model ||
+        a.part != b.part || a.normal_xyz != b.normal_xyz || !b.in_view || a.num_vertices != b.num_vertices || a.vertex_size != b.vertex_size ||
+        a.pos_offset != b.pos_offset || a.pos_count != b.pos_count || a.pos_format != b.pos_format)
+      return false;
+    const ArrayCopy *x = uv(cur, a), *y = uv(prev, b);
+    if (!x || !y || x->idx_size != y->idx_size || x->idx_off != y->idx_off || x->stride != y->stride ||
+        x->tex_format != y->tex_format || x->elems != y->elems || x->frac != y->frac ||
+        x->lo != y->lo || x->size != y->size || !x->size ||
+        std::memcmp(cur.array_data.data() + x->data_offset, prev.array_data.data() + y->data_offset, x->size))
+      return false;
+    for (u32 v = 0; v < a.num_vertices; ++v)
+    {
+      const u32 at = v * a.vertex_size + x->idx_off;
+      if (std::memcmp(cur.stream.data() + a.data_offset + at, prev.stream.data() + b.data_offset + at, x->idx_size))
+        return false;
+    }
+    return true;
+  };
+  size_t first = 0;
+  while (first < from.size() && same(first, first))
+    ++first;
+  if (pose.size() == from.size() && first == from.size())
+    return;
+  const size_t added = pose.size() - from.size();
+  // Reject a missing suffix, a large change, or an ambiguous boundary between identical strips.
+  if (!added || added > from.size() / 10 || first == 0 || first == from.size() || same(first + added - 1, first - 1))
+  {
+    from.clear();
+    return;
+  }
+  for (size_t i = first; i < from.size(); ++i)
+    if (!same(i + added, i))
+    {
+      from.clear();
+      return;
+    }
+  for (size_t i = first; i < first + added; ++i)
+  {
+    const Prim& extra = cur.prims[pose[i]];
+    if (extra.part != actor.part || extra.texture != cur.prims[pose[first]].texture)
+    {
+      from.clear();
+      return;
+    }
+  }
+  from.insert(from.begin() + first, added, nullptr);
+
+  // A small piece appears near the moving arm. Estimate its earlier position from the
+  // closest matched vertex, with camera motion removed. Move the entire piece together.
+  const auto point = [](const Frame& frame, const Prim& p, u32 v) -> std::array<double, 3> {
+    const u8* q = frame.stream.data() + p.data_offset + v * p.vertex_size + p.pos_offset;
+    return {ReadFloat(q), ReadFloat(q + 4), ReadFloat(q + 8)};
+  };
+  std::array<double, 3> centre{};
+  u32 count = 0;
+  for (size_t i = first; i < first + added; ++i)
+  {
+    const Prim& p = cur.prims[pose[i]];
+    for (u32 v = 0; v < p.num_vertices; ++v)
+    {
+      const auto x = point(cur, p, v);
+      for (u32 k = 0; k < 3; ++k)
+        centre[k] += x[k];
+      ++count;
+    }
+  }
+  if (!count)
+  {
+    from.clear();
+    return;
+  }
+  for (double& x : centre)
+    x /= count;
+  double best = 1e30;
+  for (size_t i = 0; i < pose.size(); ++i)
+  {
+    if (!from[i])
+      continue;
+    const Prim& p = cur.prims[pose[i]];
+    for (u32 v = 0; v < p.num_vertices; ++v)
+    {
+      const auto x = point(cur, p, v);
+      double distance = 0.0;
+      for (u32 k = 0; k < 3; ++k)
+        distance += (x[k] - centre[k]) * (x[k] - centre[k]);
+      if (distance < best)
+      {
+        best = distance;
+        const auto old = TurnForward(plan->turn, point(prev, *from[i], v));
+        for (u32 k = 0; k < 3; ++k)
+          plan->pose_shift[k] = old[k] - x[k];
+      }
+    }
+  }
+  // Do not attach an isolated object to a distant part of the model.
+  if (!(best < 0.01 * centre[2] * centre[2]))
+    from.clear();
+}
+
+
 // [Skies] What a fast camera turn takes along. Between two pictures every point went a straight way, in the camera's view:
 // in a turn of 50 degrees the whole world came 10% nearer to the axis in the middle, and what turns by itself as well by
 // another part (the ring under a fighter, two layers turning against each other: it was drawn as two rings). So where the
@@ -4228,6 +4357,7 @@ void DecideTurn(const Frame& cur_frame, const Frame& prev_frame, BlendPlan* plan
   plan->turn = Turn{};
   plan->turn_new.clear();
   plan->pose.clear();
+  plan->pose_from.clear();
   if (!on || plan->cut || !cur_frame.view_known || !prev_frame.view_known || cur_frame.camera_mode != prev_frame.camera_mode)
     return;
   plan->turn = MakeTurn(ViewMotion(cur_frame.view, prev_frame.view));
@@ -4404,9 +4534,9 @@ void DecideTurn(const Frame& cur_frame, const Frame& prev_frame, BlendPlan* plan
   if (through)
     plan->cut = true;
   // [Skies] Grendel raises both arms during a fast pan (#60). A jump takes the arm and chest textures
-  // to the new pose while the waist still blends. For that field actor only, carry the complete pose
-  // with the camera. Include strips that just came into view and have no previous partner.
-  if (!plan->cut && cur_frame.grendel_field && prev_frame.grendel_field && !plan->triggers.empty())
+  // to the new pose while the waist still blends. Keep the actor together, including the strips
+  // that just came into view. Carry one pose with the camera if the two poses cannot be matched.
+  if (!plan->cut && cur_frame.grendel_shot && prev_frame.grendel_shot && !plan->triggers.empty())
   {
     static const bool together = [] {
       const char* env = std::getenv("SKIES_INTERP_GRENDEL");
@@ -4438,6 +4568,19 @@ void DecideTurn(const Frame& cur_frame, const Frame& prev_frame, BlendPlan* plan
       }
   }
   static const bool cut_log = std::getenv("SKIES_INTERP_CUT_LOG") != nullptr;
+  if (!plan->pose.empty())
+  {
+    static const bool smooth = [] {
+      const char* env = std::getenv("SKIES_INTERP_GRENDEL_SMOOTH");
+      return !env || env[0] != '0';
+    }();
+    if (smooth)
+      MatchGrendel(cur_frame, prev_frame, plan);
+    if (cut_log)
+      Log("[grendel] %llu matched %zu/%zu strips, direct normals %d\n", static_cast<unsigned long long>(cur_frame.serial),
+          static_cast<size_t>(std::count_if(plan->pose_from.begin(), plan->pose_from.end(), [](const Prim* p) { return p != nullptr; })),
+          plan->pose.size(), cur_frame.prims[plan->pose.front()].normal_xyz);
+  }
   if (cut_log && !plan->pose.empty())
     Log("[cutlog] %llu Grendel: %zu strips follow the view\n", static_cast<unsigned long long>(cur_frame.serial),
         plan->pose.size());
@@ -5352,18 +5495,51 @@ bool ApplyPlan(const Frame& cur_frame, const Frame& prev_frame, const BlendPlan&
         WriteFloat(out->data() + at + k * 4, p[k] + (c[k] - p[k]) * tt);
     }
   }
-  for (u32 i : plan.pose)
+  for (size_t i = 0; i < plan.pose.size(); ++i)
   {
-    const Prim& prim = cur_frame.prims[i];
+    const Prim& prim = cur_frame.prims[plan.pose[i]];
+    const Prim* old = plan.pose_from.empty() ? nullptr : plan.pose_from[i];
     for (u32 v = 0; v < prim.num_vertices; ++v)
     {
       const u32 at = prim.data_offset + v * prim.vertex_size + prim.pos_offset;
       const u8* q = cur_frame.stream.data() + at;
-      const auto pos = seen({ReadFloat(q), ReadFloat(q + 4), ReadFloat(q + 8)});
+      std::array<double, 3> c{ReadFloat(q), ReadFloat(q + 4), ReadFloat(q + 8)};
+      std::array<double, 3> pos;
+      if (old)
+      {
+        const u8* p = prev_frame.stream.data() + old->data_offset + v * old->vertex_size + old->pos_offset;
+        pos = between(c, {ReadFloat(p), ReadFloat(p + 4), ReadFloat(p + 8)}, t);
+        // The normal is also in view space. Keep the lighting with the moving limb.
+        if (prim.normal_xyz && old->normal_xyz && t < 1)
+        {
+          std::array<double, 3> n{};
+          double length2 = 0;
+          for (u32 k = 0; k < 3; ++k)
+          {
+            const u32 off = 12 + k * 4;
+            n[k] = std::lerp(ReadFloat(p + off), ReadFloat(q + off), t);
+            length2 += n[k] * n[k];
+          }
+          if (length2 > 1e-6)
+          {
+            const double scale = t == 0 ? 1.0 : 1.0 / std::sqrt(length2);
+            for (u32 k = 0; k < 3; ++k)
+              WriteFloat(out->data() + at + 12 + k * 4, static_cast<float>(n[k] * scale));
+          }
+        }
+      }
+      else
+      {
+        if (!plan.pose_from.empty())
+          for (u32 k = 0; k < 3; ++k)
+            c[k] += plan.pose_shift[k] * (1.0 - t);
+        pos = seen(c);
+      }
       for (u32 k = 0; k < 3; ++k)
         WriteFloat(out->data() + at + k * 4, static_cast<float>(pos[k]));
     }
   }
+
   if (StrictTest())
   {
     // A new position or texture matrix zeroed (its draws collapse to a point); a new draw's vertices all at its first
@@ -5510,7 +5686,9 @@ void NoteCamera(Frame* frame)
       return;
   }
   frame->camera_mode = game;
-  frame->grendel_field = game == 6 && Read32(disc->map) == 215;
+  // Same patch marker and last field camera command as HeldCut in video.cpp.
+  frame->grendel_shot = game == 6 && Read32(disc->map) == 215 &&
+      Read32(0x80002A00) == 0x57534346 && Read32(0x80002BE0) == 0xAE916B93;
   // The world map's follow camera (camera.c's too): the manager copies the eye from the field camera's object, and the ship
   // stands 0x58 before it there
   constexpr u32 WORLD_MAP = 0x63, FOLLOWS = 2;
@@ -5757,6 +5935,8 @@ void NoteDraw(const u8* p, u32 len)
                                static_cast<u8>(pos_format), static_cast<u8>(pos_count), key, texture,
                                task, task ? Read32(object.task) : 0u, ordinal});
     frame.prims.back().draw = static_cast<u32>(frame.draws.size() - 1);
+    frame.prims.back().normal_xyz = nrm_type == 1 && !nbt && ((va >> 10) & 7) == FORMAT_FLOAT &&
+        direct_at[1] == pos_offset + 12 && size / num_vertices >= pos_offset + 24u;
     frame.prims.back().part = object.part;
     frame.prims.back().model = object.model;
     if (!s_in_dl && task != 0 && object.corners != 0)
