@@ -170,10 +170,13 @@ press Start**), or in the launcher's **Settings** window.
 - **Field speed** 1.5x, 2x or 3x for cutscenes, towns, dungeons and sailing: hold Z and press X
   outside battle. A desktop PC holds 2x everywhere; 3x needs a fast one. Where a device can't keep
   up, it steps down by itself to what that device holds (a Retroid Pocket 5: about 1.25x-1.5x).
-- **World map minimap:** while sailing, the game's own map in the top right corner with your ship and the
-  places you know on it. The parts you haven't sailed to yet stay covered, as in the game's map, and it hides
-  with the compass. **Fast travel** (off by default, still being tried out): open the map (Z, Map), point at a
-  place you know and press Y. Each can be turned on or off in the in-game menu's Gameplay tab.
+- **World map while sailing.** In **Gameplay → World map**, choose **Compass only** or **Map in the corner**.
+  The map follows your ship and keeps unexplored areas covered. **Known places** controls the pins.
+  On an AYN Thor, choose **Lower screen** to move the map below the game. The controls stay on the main screen.
+  If the lower screen is unavailable, the map returns to the corner.
+- **Fast travel** is experimental and off by default. Enable it in **Gameplay**, open the map with Z, point at a
+  known place and press Y. Close the map with B. The ship keeps its altitude and may arrive near terrain.
+  On empty water, Y still closes the map.
 - **Options:** random encounter rate (off to 4x), Hold B for no random battles, EXP / gold / magic
   EXP (off to 4x), item drops (normal, more often, always), draw distance on the world map (original,
   far), and Invincible (your party's HP and MP stay full in battles, and attacks that knock someone out at

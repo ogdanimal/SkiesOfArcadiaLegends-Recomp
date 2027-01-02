@@ -525,17 +525,21 @@ turn without it); won the normal way, the battle goes on to Nasr with 410 EXP / 
 twice that at 200%. Ground battles unchanged (30 / 61 / 92, Invincible). Decomp `docs/qol_cheats.md`
 *Ship battles*.
 
-### World map minimap and fast travel (2026-12-16, `standalone/src/minimap.cpp`)
+### World map minimap and fast travel (standalone host)
 
-New engine only, no game patch change. In-game menu, Gameplay: **World map** (`[Skies] Minimap`), **Known places**
-(`MinimapPlaces`), **Fast travel** (`FastTravel`); the first two on by default, fast travel off (the ship lands at its
-old height and nothing checks the spot is free: not all 29 places tried yet); no launcher rows yet.
+The Gameplay menu stores three settings under `[Skies]`. `Minimap` defaults to 1 for the corner and 0 keeps
+only the compass. `MinimapPlaces` defaults to 1. `FastTravel` defaults to 0. No game patch or launcher changes.
 
-- **The map** is the world map menu's own, decoded from the disc: `field/sekai200.mld` .. `sekai216.mld` (AKLZ), three
-  256x256 CMPR textures `ts0041N0`-`N2`, each two 224x128 strips, 448x384 in all. Read and decoded on a thread of its
-  own (`DiscReadFile` opens the file itself, so it's safe off the game's thread); the minimap shows once it's in.
-  Which file: the byte at `0x803140A2` (European game), in the save data, as `fn_800EEBA0` reads it, so a loaded state
-  shows its own map; the file's stage (1-3, how much of the world is open) from the table at `0x802E2A40`.
+- **Lower screen.** On an AYN Thor, `Minimap=2` requests the built-in Screen-2 presentation. The branded
+  activity checks the display name, size, state and flags. It requires exactly one match and the game on
+  the primary display. The window cannot take focus or touches. Only the game thread reads game memory.
+  `ThorChart` receives the artwork on revision changes, then reads the ship, heading, cover and known pins
+  at about 30 Hz. It draws simple dots and a solid grid. After 250 ms without an acknowledgement the
+  corner returns. The window closes when the activity pauses, the chart hides or data is over 500 ms old.
+- **Artwork.** The host assembles a 448×384 chart from the player's corresponding `field/sekai2NN.mld`.
+  The game thread resolves the filename before the worker starts. A state load can replace the file table.
+  The worker owns the path and reads the full file independently. The chapter selects artwork and the
+  saved chart byte at story offset `0x30` selects the projection. Debug chapter jumps can leave them out of sync.
 - **The ship**: `fn_800EDF04`'s projection per stage (whole world: x = 232 - x / 37, y = 256 - z / 37, z wrapped from
   (-7200, -4800)). **Places**: the points at `0x802E2AC8` (29 per stage), known when event flag 1280 + i is set, with
   `fn_800EF634`'s exceptions (places 3, 4, 5, 26). Pins are the map view's (`ts004003`); Crescent Isle (20) is the emblem
@@ -549,14 +553,16 @@ old height and nothing checks the spot is free: not all 29 places tried yet); no
   0x24 points to is 0, as the compass's draw checks, `fn_8016C36C` at `0x8016C8CC`: scenes set it), and the camera
   manager follows the field camera, so not in battles, cutscenes, the Z menu or the map view. It sits at the HUD's
   right edge (`ws_hud_aspect`).
-- **Fast travel**: while the map view is open (the word `0x10` before the world map data's pointer is 1), Y on a known
-  place (`fn_800EF570`'s hit test) writes the ship's x, z and yaw: 700 units short of the place on the side it came
-  from, facing it, its height kept.
+- **Fast travel.** Y normally closes the game map. With travel enabled the host consumes it only on
+  a known pin in the active cursor phase of a matching chart and chapter. The ship slot is resolved
+  independently of the overlay, using the exact address for the disc. One press updates only horizontal
+  position and heading. The target is 700 units short of the pin, facing it. Altitude is unchanged.
+  This estimate does not check terrain or guarantee a safe arrival at every location.
 - **The other discs**: the save data at `0x80310A1C` (USA) and `0x8031049C` (Japan), `0x8031409C` in Europe (each DOL's
   most built address; the first version had USA and Japan 0x10 too low, so no map showed there). The small-data
   pointers are r13 - 0x7670 (compass), r13 - 0x72D0 (ship) and r13 - 0x790C (world map data) in the USA and Japanese
   games, matched by the code around each European use; still checked by what they hold.
-- Checked on the European disc (Linux, Vulkan on the CPU), from a late-game state warped to `me099a`: all 17 maps load;
+- Original contributor tests on the European disc (Linux, Vulkan on the CPU), from a late-game state warped to `me099a`: all 17 maps load;
   the ship and pins match the map view; fast travel to Maramba and Crescent Isle; 16:9, 4:3, 21:9 with the HUD in the
   16:9 area; 60 fps with the FPS counter; each setting; the headless build. After the review (2027-01-02): USA (a save
   brought over from the European game, warped to the world map) and Japan (a new game, warped there: all covered

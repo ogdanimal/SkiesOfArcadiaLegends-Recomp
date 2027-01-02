@@ -128,6 +128,7 @@ constexpr float WRAP = 14400.0f;
 // the map's stage (1-3), the cursor (the magnifier, 640x480 screen units), the number of its sekai2NN.mld and that
 // file's stage, and a byte per place: 1 = the player knows it, so it has a pin
 const RegionAddress WORLD_MAP_SLOT{0x80346E14, 0x8034A514, 0x80346894};
+const RegionAddress WORLD_MAP_FN{0x800EDB70, 0x800EE1B0, 0x800EDB60};
 constexpr u32 WM_STAGE = 0x0;
 constexpr u32 WM_CURSOR_X = 0xC;
 constexpr u32 WM_CURSOR_Y = 0x10;
@@ -289,6 +290,7 @@ bool MapTablesAt(u32 tables)
 
 bool ReadMap(MapState* map)
 {
+  map->places.clear();
   const u32 tables = MAP_TABLES;
   const u32 variant = Read8(STORY + STORY_VARIANT);
   if (variant >= VARIANTS || !MapTablesAt(tables))
@@ -361,6 +363,13 @@ bool PlaceUnderCursor(MapState* map, Place* place)
       Read32(WORLD_MAP_SLOT - MAP_VIEW_BEFORE_SLOT) != 1 ||
       Read32(map->data + WM_STAGE) != static_cast<u32>(map->stage + 1) ||
       Read16(map->data + WM_VARIANT) != map->variant)
+  {
+    return false;
+  }
+  // The active bit also covers the opening and closing fades. Only the running cursor accepts Y.
+  const u32 task = Read32(WORLD_MAP_SLOT + 4);
+  if (!InRam(task, 0x28) || Read32(task) != WORLD_MAP_FN || Read8(task + TASK_STATE) != 2 ||
+      Read32(task + 0x24) != map->data || Read32(FADE) == 1)
   {
     return false;
   }
@@ -884,7 +893,7 @@ void MinimapFilterPad(PadStatus& pad)
   s_y_down = y;
   if (!y || !Enabled("FastTravel", 0))
     return;
-  // Y is the fast travel's while a known place is under the cursor (the map view doesn't use it)
+  // Y normally closes the map. Consume it only while fast travel can use the selected pin.
   MapState map;
   Place place;
   if (!PlaceUnderCursor(&map, &place))
