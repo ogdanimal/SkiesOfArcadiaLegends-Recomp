@@ -744,7 +744,7 @@ Values ReadValues()
   values.show_fps = Get(SHOW_FPS) != 0;
   values.camera = Get(CAMERA_CONTROL) != 0 ? 1 : 0;
   values.mouse_camera = Get(MOUSE_CAMERA) != 0 ? 1 : 0;
-  values.minimap = Get(MINIMAP) != 0 ? 1 : 0;
+  values.minimap = std::clamp(Get(MINIMAP), 0, 2);
   values.minimap_places = Get(MINIMAP_PLACES) != 0 ? 1 : 0;
   values.fast_travel = Get(FAST_TRAVEL) != 0 ? 1 : 0;
   values.encounters = Get(ENCOUNTERS);
@@ -1147,6 +1147,14 @@ void Change(Option option, int direction, bool wrap)
     v.mouse_camera = v.mouse_camera ? 0 : 1;
     break;
   case Option::Minimap:
+#if defined(__ANDROID__) && defined(SKIES_STANDALONE_AURORA)
+    if (MinimapThor())
+    {
+      constexpr std::array choices{0, 1, 2};
+      v.minimap = Step(choices, v.minimap, direction, wrap);
+      break;
+    }
+#endif
     v.minimap = v.minimap ? 0 : 1;
     break;
   case Option::MinimapPlaces:
@@ -4074,6 +4082,11 @@ void Draw(float scale)
               "Click the picture to turn the camera with the mouse (the wheel zooms). Esc or the menu "
               "lets the mouse go."};
     case Option::Minimap:
+#ifdef __ANDROID__
+      if (MinimapThor())
+        return {"World map", v.minimap == 2 ? "Lower screen" : v.minimap ? "Map in the corner" : "Compass only",
+                "Show the sailing map on the AYN Thor's lower screen. If unavailable, use the corner."};
+#endif
       return {"World map", v.minimap ? "Map in the corner" : "Compass only",
               "While sailing, shows the world map in the top right corner with your ship on it."};
     case Option::MinimapPlaces:
@@ -4548,7 +4561,7 @@ void MenuFrame()
   if (!VideoSurfaceSize(&width, &height) || width == 0 || height == 0)
     return;
   const bool show_fps = Get(SHOW_FPS) != 0;
-  const bool minimap = MinimapUpdate() && s_mode != Mode::Open;
+  const bool minimap = MinimapUpdate(s_mode != Mode::Open);
   const bool anything = s_mode == Mode::Open || !s_messages.empty() || show_fps || minimap;
   if (!anything)
   {

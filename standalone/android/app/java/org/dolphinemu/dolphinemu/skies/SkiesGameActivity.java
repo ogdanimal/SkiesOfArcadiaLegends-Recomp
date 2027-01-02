@@ -46,6 +46,9 @@ public class SkiesGameActivity extends SDLActivity {
 
   /** The in-game menu (Back, and the touch controls' menu button). */
   static native void nativeBack();
+  static native void nativeThor(boolean active);
+  static native int nativeChart(float[] state, int[] pixels, int revision, boolean showing);
+  private ThorChart mChart;
 
   /** A touch no touch control took, at (x, y) as fractions of the screen: true when the in-game menu took it. */
   static native boolean nativeMenuTap(float x, float y);
@@ -162,6 +165,8 @@ public class SkiesGameActivity extends SDLActivity {
     hideSystemBars();
     // The touch controls over the game's surface (SDL's layout holds it; null when the libraries didn't load)
     if (mLayout != null && !SDLActivity.mBrokenLibraries) {
+      if (ThorChart.supported())
+        mChart = new ThorChart(this);
       mTouch = new SkiesTouchControls(this);
       mLayout.addView(mTouch, new RelativeLayout.LayoutParams(RelativeLayout.LayoutParams.MATCH_PARENT,
                                                               RelativeLayout.LayoutParams.MATCH_PARENT));
@@ -230,6 +235,20 @@ public class SkiesGameActivity extends SDLActivity {
     return super.dispatchGenericMotionEvent(event);
   }
 
+  @Override
+  protected void onPause() {
+    if (mChart != null)
+      mChart.stop();
+    super.onPause();
+  }
+
+  @Override
+  protected void onResume() {
+    super.onResume();
+    if (mChart != null)
+      mChart.start();
+  }
+
   // To the background: SDL's thread sleeps until the app comes back, and a rumble that is on at that moment would go on
   // for seconds. It is ended here, on Android's thread: from SDL's own (its event watch) the call can wait for ever for
   // the controllers' lock. The game plays on for some pictures after this, hence again a little later.
@@ -275,6 +294,8 @@ public class SkiesGameActivity extends SDLActivity {
 
   @Override
   protected void onDestroy() {
+    if (mChart != null)
+      mChart.destroy();
     if (mTouch != null)
       mTouch.release();
     try {

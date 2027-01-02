@@ -18,6 +18,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "minimap.h"
 
+#ifdef __ANDROID__
+#include <jni.h>
+#include <mutex>
+#endif
+
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -634,6 +639,70 @@ bool s_map_ready = false, s_pin_ready = false, s_cover_ready = false, s_logo_rea
 // A worker owns its path and result. The last future waits on shutdown, before static teardown.
 std::future<Decoded> s_decode;
 
+// One snapshot for both displays. Only the game thread reads guest memory.
+ImVec2 ShipOnChart()
+{
+  const MapProjection& projection = PROJECTIONS[s_shown.state.stage];
+  float z = s_shown.z;
+  if (s_shown.state.stage == WHOLE_WORLD && z > WRAP_LOW && z < WRAP_HIGH)
+    z += WRAP;
+  return {std::clamp(projection.origin_x - s_shown.x / projection.scale, 0.0f, static_cast<float>(MAP_WIDTH)),
+          std::clamp(projection.origin_y - z / projection.scale, 0.0f, static_cast<float>(MAP_HEIGHT))};
+}
+
+#ifdef __ANDROID__
+// Java receives the art once per chart change, then just the position, heading, cover and pins.
+// The application thread never waits on disc I/O or calls into Android's window manager.
+using MapPixels = std::vector<jint>;
+using MapClock = std::chrono::steady_clock;
+struct LowerMap
+{
+  std::shared_ptr<const MapPixels> pixels;
+  int revision = 0;
+  std::array<jfloat, 4 + SQUARE_COLUMNS * SQUARE_ROWS + 2 * PLACES> state{};
+  MapClock::time_point updated{};
+};
+std::shared_ptr<const MapPixels> s_art;
+int s_revision = 0;
+std::mutex s_lower_lock;
+LowerMap s_lower;
+MapClock::time_point s_acknowledged{};
+std::atomic<bool> s_thor{false};
+
+void PublishLowerMap(bool wanted)
+{
+  LowerMap next;
+  if (wanted && s_shown.map && s_art)
+  {
+    const ImVec2 point = ShipOnChart();
+    next.pixels = s_art;
+    next.revision = s_revision;
+    next.updated = MapClock::now();
+    next.state[0] = point.x;
+    next.state[1] = point.y;
+    next.state[2] = static_cast<float>(s_shown.yaw);
+    size_t at = 4;
+    for (bool covered : s_shown.state.covered)
+      next.state[at++] = covered ? 1.0f : 0.0f;
+    if (Enabled("MinimapPlaces"))
+    {
+      next.state[3] = static_cast<float>(s_shown.state.places.size());
+      for (const Place& p : s_shown.state.places)
+      {
+        next.state[at++] = p.x;
+        next.state[at++] = p.y;
+      }
+    }
+  }
+  std::lock_guard lock(s_lower_lock);
+  s_lower = std::move(next);
+  if (!s_lower.pixels)
+    s_acknowledged = {};
+  else if (s_lower.updated - s_acknowledged < std::chrono::milliseconds(250))
+    s_shown.map = false;  // Fall back to the corner if the second window stops responding.
+}
+#endif
+
 void Upload(u32 id, int width, int height, const void* rgba)
 {
   const auto* bytes = static_cast<const u8*>(rgba);
@@ -664,6 +733,17 @@ void TakeTextures()
   if (!done.map.empty())
   {
     Upload(TEXTURE_MAP, MAP_WIDTH, MAP_HEIGHT, done.map.data());
+#ifdef __ANDROID__
+    if (MinimapThor())
+    {
+      auto pixels = std::make_shared<MapPixels>();
+      pixels->reserve(done.map.size());
+      for (u32 c : done.map)
+        pixels->push_back(static_cast<jint>((c & 0xff00ff00u) | ((c & 255) << 16) | ((c >> 16) & 255)));
+      s_art = std::move(pixels);
+      ++s_revision;
+    }
+#endif
     s_map_ready = true;
   }
   if (!s_pin_ready && !done.pin.empty())
@@ -717,12 +797,70 @@ void DrawHint(ImFont* font, const ImVec2& origin, float width, float height)
 }
 }  // namespace
 
-bool MinimapUpdate()
+#ifdef __ANDROID__
+bool MinimapThor()
+{
+  return s_thor.load(std::memory_order_relaxed);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_org_dolphinemu_dolphinemu_skies_SkiesGameActivity_nativeThor(JNIEnv*, jclass, jboolean active)
+{
+  s_thor.store(active, std::memory_order_relaxed);
+  if (!active)
+  {
+    std::lock_guard lock(s_lower_lock);
+    s_acknowledged = {};
+    s_lower = {};
+  }
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_org_dolphinemu_dolphinemu_skies_SkiesGameActivity_nativeChart(JNIEnv* env, jclass, jfloatArray state,
+                                                                  jintArray pixels, jint revision, jboolean showing)
+{
+  LowerMap snapshot;
+  {
+    std::lock_guard lock(s_lower_lock);
+    const auto now = MapClock::now();
+    if (!s_lower.pixels || now - s_lower.updated > std::chrono::milliseconds(500))
+    {
+      s_acknowledged = {};
+      return 0;
+    }
+    snapshot = s_lower;
+  }
+  if (env->GetArrayLength(state) != static_cast<jsize>(snapshot.state.size()) ||
+      env->GetArrayLength(pixels) != static_cast<jsize>(snapshot.pixels->size()))
+    return 0;
+  env->SetFloatArrayRegion(state, 0, static_cast<jsize>(snapshot.state.size()), snapshot.state.data());
+  if (snapshot.revision != revision && !env->ExceptionCheck())
+    env->SetIntArrayRegion(pixels, 0, static_cast<jsize>(snapshot.pixels->size()), snapshot.pixels->data());
+  if (env->ExceptionCheck())
+    return 0;
+  {
+    std::lock_guard lock(s_lower_lock);
+    if (!s_lower.pixels || s_lower.revision != snapshot.revision)
+      return 0;
+    s_acknowledged = showing ? MapClock::now() : MapClock::time_point{};
+  }
+  return snapshot.revision;
+}
+#endif
+
+bool MinimapUpdate(bool visible)
 {
   s_shown = {};
-  if (!OnWorldMap())
+  if (!visible || !OnWorldMap())
+  {
+#ifdef __ANDROID__
+    if (MinimapThor())
+      PublishLowerMap(false);
+#endif
     return false;
-  s_shown.map = Enabled("Minimap") && ReadSailing(&s_shown);
+  }
+  const int mode = SettingGet(SettingFile::Main, "Skies", "Minimap", 1);
+  s_shown.map = mode != 0 && ReadSailing(&s_shown);
   MapState map;
   Place place;
   s_shown.hint = !s_shown.map && Enabled("FastTravel", 0) && PlaceUnderCursor(&map, &place);
@@ -732,6 +870,10 @@ bool MinimapUpdate()
     RequestTextures(s_shown.state.variant);
     s_shown.map = s_map_ready && s_map_variant == s_shown.state.variant;
   }
+#ifdef __ANDROID__
+  if (MinimapThor())
+    PublishLowerMap(mode == 2);
+#endif
   return s_shown.map || s_shown.hint;
 }
 
@@ -836,13 +978,8 @@ void MinimapDraw(ImFont* font, bool below_fps)
   }
 
   // The ship, where the game's world map menu puts it
-  const MapProjection& projection = PROJECTIONS[s_shown.state.stage];
-  float z = s_shown.z;
-  if (s_shown.state.stage == WHOLE_WORLD && z > WRAP_LOW && z < WRAP_HIGH)
-    z += WRAP;
-  const ImVec2 ship =
-      on_map(std::clamp(projection.origin_x - s_shown.x / projection.scale, 0.0f, static_cast<float>(MAP_WIDTH)),
-             std::clamp(projection.origin_y - z / projection.scale, 0.0f, static_cast<float>(MAP_HEIGHT)));
+  const ImVec2 point = ShipOnChart();
+  const ImVec2 ship = on_map(point.x, point.y);
   // Heading: the world's +x and +z are the map's left and up
   const float angle = static_cast<float>(s_shown.yaw) * (6.28318530718f / 65536.0f);
   const ImVec2 dir(-std::sin(angle), -std::cos(angle));
